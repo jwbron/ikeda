@@ -23,3 +23,9 @@ The suite, as designed:
 ## Current state
 
 Design phase, no code. `docs/design/goals-and-shape.md` is the founding design doc: goals, the plugin suite, the architecture, the review pipeline, the external landscape, questioned patterns, new ideas, the open calls, and the definition of v0 and what follows it. It went through four review rounds before this repo existed; the review notes are under `docs/design/reviews/`, and git history covers revisions from here on. The research behind it is under `docs/research/`: three internal reports on the inputs it draws from and five external reports on orchestration, sandboxing and security, review and verification, context and cost, and libraries, with `docs/design/references.md` indexing the external sources by topic.
+
+The founding doc is expanded into a design document set under `docs/design/` (architecture, packages, protocol, sandbox and brokers, context discipline, review plane, contracts, roles and swarms, evals, observability and cost, security model, a glossary, and decision records under `docs/design/decisions/`), an engineering design under `docs/engineering/` (how the repo is built, checked, tested, released, and documented), and a plan-as-contract under `docs/plan/` that splits the work into milestones and one-PR slices. `docs/README.md` indexes everything and states the citation conventions. The eleven open calls are recorded as decision records with the design doc's defaults; the plan starts on those defaults and names what changes if the human chooses otherwise.
+
+## Working in this repo
+
+`AGENTS.md` (and `CLAUDE.md`, a symlink to it) is the short form of the norms for humans and agents; `docs/engineering/onboarding.md` goes from clone to first `/review` once milestone 0 has landed; `docs/plan/ikeda-plan.md` is where a contributor picks a slice.
