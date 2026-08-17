@@ -1,0 +1,106 @@
+pi-web-access	257972
+pi-subagents	244797
+@juicesharp/rpiv-ask-user-question	59612
+@gotgenes/pi-permission-system	26413
+pi-worktree	171
+pi-mcp-adapter	454453
+@mzwing/pi-permission-auto-review	982
+pi-intercom	23867
+pi-messenger	1156
+pi-mesh-extension	6574
+pi-sandbox	6339
+@nicknisi/pi-relay	708
+@bacnh85/pi-a2a	358
+pi-mail	329
+@erichll/pi-sandbox	1839
+@tryinget/pi-peer-messaging	391
+@the-agency/vmpi	141
+@igormaka/pi-sandbox	98
+pi-perm	761
+@christianmoesl/pi-sbx	508
+pi-gondolin-mount	285
+pi-container-sandbox	204
+pi-landstrip	13227
+@earendil-works/gondolin	75475
+@jerryan/pi-bash-wrap	89
+pi-os-guard	469
+pi-memory	28920
+pi-observational-memory	4338
+pi-hermes-memory	24717
+@anthropic-ai/sandbox-runtime	1099737
+pi-sessions	2334
+@gotgenes/pi-session-tools	221
+pi-fast-resume	1040
+pi-context-inspector	502
+pi-cache-optimizer	9785
+@gotgenes/pi-subagents	9546
+pi-goosedump	12481
+pi-crew	8601
+@gotgenes/pi-subagents-worktrees	525
+pi-maestro-flow	6449
+@nicknisi/pi-handoff	1224
+pi-custom-compaction	141
+pi-maestro-teammate	4265
+pi-squad	3493
+pi-messenger-swarm	1683
+pi-extensible-workflows	4894
+@gjczone/pi-swarm	599
+@quintinshaw/pi-dynamic-workflows	27843
+@giladbarnea/pi-simple-team	3700
+nervous-system	1558
+zob-harness	3542
+pi-fabric	32966
+@chankov/agent-fleet	2572
+@nicknisi/pi-subagents	991
+@zhushanwen/pi-subagent-workflow	4169
+pi-flows	1447
+@tintinweb/pi-subagents	40433
+pi-conductor	1600
+@narumitw/pi-subagents	8837
+pi-agent-fleet	640
+@pi9/subagent	3768
+@fyeeme/pi-hooks	220
+@nqbao/pi-json-schema	412
+@zhushanwen/pi-structured-output	1482
+pi-background-tasks	45745
+@pedro_klein/pi-baml	116
+@oddsjam/pi-sandbox	131
+pi-yaml-hooks	3592
+@ryan_nookpi/pi-extension-claude-hooks-bridge	503
+@thurstonsand/pi-permissions	1080
+pi-agent-board	696
+pi-web-ui	11553
+@damngamerz/pi-otel	969
+pi-observability	611
+@blackbelt-technology/pi-agent-dashboard	1733
+@zichuanlan/pi-subagents-lite	430
+ERR
+@spences10/pi-observability	1318
+ERR
+ERR
+ERR
+@desek/pi-opentelemetry	277
+ERR
+ERR
+ERR
+@langchain/langsmith-pi-extension	9032
+@raquezha/notrace	416
+ERR
+ERR
+@braintrust/pi-extension	23973
+pi-local-trace-viewer	208
+@grafana/agento11y-pi	989
+@estebanforge/pi-token-cost-ledger	784
+pi-cost	263
+ERR
+ERR
+ERR
+ERR
+ERR
+ERR
+ERR
+ERR
+ERR
+ERR
+ERR
+ERR

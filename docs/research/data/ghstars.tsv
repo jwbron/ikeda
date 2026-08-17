@@ -1,0 +1,83 @@
+gotgenes/pi-packages	154	2026-08-17T18:40:20Z	63	false	
+juicesharp/rpiv-mono	624	2026-08-17T12:16:25Z	32	false	MIT
+nicobailon/pi-subagents	3183	2026-08-17T06:29:51Z	8	false	MIT
+mzwing/pi-packages	1	2026-08-10T13:17:43Z	1	false	MIT
+nicobailon/pi-web-access	1138	2026-08-16T13:58:37Z	5	false	MIT
+nicobailon/pi-mcp-adapter	1248	2026-08-15T19:44:59Z	3	false	MIT
+frostime/pi-mail	0	2026-08-16T16:01:40Z	0	false	GPL-3.0
+nicknisi/pi-extensions	26	2026-08-16T01:16:25Z	0	false	MIT
+carderne/pi-sandbox	199	2026-08-16T11:03:42Z	13	false	MIT
+cgarrot/pi-mesh	2	2026-08-17T09:25:40Z	0	false	MIT
+nicobailon/pi-messenger	683	2026-07-30T22:57:05Z	0	false	
+bacnh85/pi-extensions	8	2026-08-17T15:13:23Z	2	false	
+tryingET/pi-extensions	1	2026-08-17T08:56:07Z	4	false	NOASSERTION
+DCRcoder/pi-perm	1	2026-07-27T09:41:08Z	0	false	MIT
+erichll/pi-packages	2	2026-08-17T03:28:36Z	1	false	MIT
+abobco/pi-gondolin-mount	1	2026-07-29T16:30:13Z	0	false	MIT
+landstrip/landstrip	66	2026-08-17T17:53:10Z	0	false	Apache-2.0
+oddsjam/pi-sandbox	10	2026-05-12T14:26:22Z	0	false	MIT
+TheGreatAxios/pi-extensions	13	2026-05-29T02:25:00Z	6	false	
+JoshMock/the-agency	22	2026-07-22T16:10:14Z	18	false	
+Oxel40/pi-os-guard	2	2026-08-03T20:19:27Z	0	false	MIT
+ChristianMoesl/pi-sbx	1	2026-08-13T06:53:56Z	1	false	MIT
+jayzeng/pi-memory	120	2026-08-11T06:16:03Z	2	false	MIT
+earendil-works/gondolin	1987	2026-07-06T10:21:13Z	40	false	Apache-2.0
+JerryAZR/pi-bash-wrap	1	2026-06-07T12:46:56Z	0	false	MIT
+anthropic-experimental/sandbox-runtime	4991	2026-08-17T18:50:28Z	160	false	Apache-2.0
+elpapi42/pi-observational-memory	452	2026-08-11T21:57:53Z	11	false	MIT
+chandra447/pi-hermes-memory	344	2026-08-17T11:11:06Z	9	false	MIT
+monotykamary/pi-fast-resume	4	2026-08-15T00:16:46Z	0	false	
+thurstonsand/pi-sessions	6	2026-08-17T05:32:27Z	1	false	MIT
+YuGiMob/pi-context-inspector	0	2026-08-13T20:15:56Z	0	false	MIT
+jiangge/pi-cache-optimizer	69	2026-08-17T13:29:16Z	1	false	MIT
+nicobailon/pi-custom-compaction	38	2026-04-04T19:11:43Z	1	false	MIT
+baphuongna/pi-crew	50	2026-08-17T17:35:18Z	1	false	MIT
+picassio/pi-squad	48	2026-08-15T05:21:41Z	0	false	MIT
+vekexasia/pi-extensible-workflows	180	2026-08-17T18:16:27Z	7	false	
+{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/repos#get-a-repository","status":"404"}
+monotykamary/pi-messenger-swarm	36	2026-07-27T16:27:56Z	8	false	
+cgarrot/zob-harness	31	2026-08-01T10:20:59Z	0	false	MIT
+10ego/NERVous-system	2	2026-07-29T16:18:16Z	1	false	
+monotykamary/pi-fabric	115	2026-08-17T08:27:23Z	3	false	MIT
+QuintinShaw/pi-dynamic-workflows	422	2026-08-16T17:16:50Z	16	false	MIT
+chankov/agent-fleet	7	2026-08-17T18:26:08Z	0	false	MIT
+sagarsrc/pi-agent-fleet	3	2026-08-09T16:58:08Z	2	false	MIT
+tintinweb/pi-subagents	897	2026-08-17T18:54:19Z	68	false	MIT
+narumiruna/pi-extensions	349	2026-08-17T15:50:43Z	6	false	MIT
+giladbarnea/pi-simple-team	1	2026-08-17T13:17:36Z	0	false	MIT
+ismailsaleekh/pi-background-tasks	9	2026-08-13T23:58:10Z	1	false	ISC
+Thulr/pi-flows	2	2026-08-17T15:34:22Z	2	false	MIT
+lynellf/pi-conductor	3	2026-08-09T14:58:13Z	0	false	MIT
+Chase-C/pi9	4	2026-08-13T21:01:54Z	0	false	MIT
+PedroKlein/pi-extensions	1	2026-08-17T18:49:16Z	0	false	
+KristjanPikhof/Pi-YAML-Hooks	13	2026-08-11T22:47:49Z	0	false	MIT
+Jonghakseo/pi-extension	22	2026-08-17T04:51:44Z	2	false	MIT
+rutvikchandla3/pi-agent-board	4	2026-08-11T17:24:31Z	11	false	MIT
+fyeeme/pi-packages	1	2026-08-16T15:11:20Z	0	false	
+thurstonsand/pi-permissions	1	2026-08-12T20:51:08Z	1	false	
+imran-vz/pi-observability	9	2026-07-23T06:38:13Z	2	false	MIT
+xing-shuyin/pi-web-ui	13	2026-08-17T07:47:14Z	1	false	MIT
+ZiChuanLan/pi-subagents-lite	0	2026-07-19T16:36:39Z	0	false	MIT
+NikiforovAll/pi-otel	7	2026-05-16T09:59:15Z	7	false	NOASSERTION
+BlackBeltTechnology/pi-agent-dashboard	249	2026-08-17T15:22:40Z	34	false	MIT
+damngamerz/pi-otel	0	2026-08-17T14:26:44Z	0	false	MIT
+desek/agent-observability	4	2026-08-14T09:39:11Z	4	false	Apache-2.0
+spences10/my-pi	110	2026-08-17T13:28:55Z	19	false	MIT
+braintrustdata/braintrust-coding-agent-plugins	0	2026-08-17T05:19:38Z	2	false	NOASSERTION
+xwcq/pi-local-trace-viewer	0	2026-07-21T16:51:50Z	0	false	MIT
+senad-d/ObservMe	4	2026-08-10T04:26:52Z	2	false	MIT
+traceroot-ai/traceroot-pi-extension	4	2026-07-24T07:04:11Z	0	false	Apache-2.0
+npxcnency-ux/pi-trace-extension	15	2026-08-11T01:23:07Z	0	false	MIT
+langchain-ai/langsmith-pi-extension	3	2026-08-17T17:06:24Z	1	false	MIT
+10ego/pi-pr-review	1	2026-08-05T16:41:44Z	0	false	
+NikiforovAll/pi-cost	2	2026-05-17T15:00:12Z	0	false	
+TGYD-helige/pi	45	2026-08-15T16:50:58Z	5	false	Apache-2.0
+grafana/agento11y	56	2026-08-17T18:12:17Z	35	false	Apache-2.0
+mrclrchtr/supi	68	2026-08-17T01:06:08Z	13	false	MIT
+apmantza/pi-lens	327	2026-08-17T19:03:52Z	85	false	MIT
+EstebanForge/pi-token-cost-ledger	0	2026-08-07T01:45:07Z	0	false	MIT
+earendil-works/pi	92267	2026-08-17T18:04:49Z	136	false	MIT
+IgorWarzocha/howaboua-pi-stuff	319	2026-08-17T13:15:57Z	11	false	MIT
+nicobailon/pi-interactive-shell	561	2026-08-15T14:19:24Z	1	false	
+d3ara1n/pi-extensions	10	2026-08-16T16:20:57Z	1	false	
+ross-jill-ws/pi-teammate	10	2026-08-09T22:56:19Z	0	false	
