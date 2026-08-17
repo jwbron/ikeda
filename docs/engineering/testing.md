@@ -192,5 +192,5 @@ Runs only with `IKEDA_MODEL_TESTS=1` and `IKEDA_MODEL_API_KEY` set. Contains `v0
 
 ## Discrepancies
 
-- The decisions file says `vitest.config.ts` has "projects per package so `npx vitest --project ikeda-review` works" and, in the same section, names the six layers as project names. This doc uses six projects by layer (the layer is what decides how a test runs and when it skips) and selects a package with vitest's path filter (`npx vitest run packages/ikeda-review`); the intent (run one package's tests) is met, the flag differs.
-- The decisions file's policy-layer command line omits `--no-session`; agent-settings' actual invocation includes it (`agent-settings test/pi-sandbox-integration.test.mjs:77-106`), and without it a probe run would write a session file under the runner's home; this doc uses the full form.
+- Two readings of the vitest layout were possible (projects per package, or projects per layer). This doc uses six projects by layer (the layer is what decides how a test runs and when it skips) and selects a package with vitest's path filter (`npx vitest run packages/ikeda-review`); the intent (run one package's tests) is met, the flag differs.
+- An earlier draft of the policy-layer command line omitted `--no-session`; agent-settings' actual invocation includes it (`agent-settings test/pi-sandbox-integration.test.mjs:77-106`), and without it a probe run would write a session file under the runner's home; this doc uses the full form.

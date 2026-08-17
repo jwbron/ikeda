@@ -82,4 +82,4 @@ A doc is wrong sometimes. The way to disagree is not to edit the sentence quietl
 
 ## Discrepancies
 
-- `../design/goals-and-shape.md` does not name a merge policy; the engineering decisions name none either; this spec picks rebase merges with linear history on the merits stated above and flags it for the human to confirm in the milestone 0 PR.
+- `../design/goals-and-shape.md` does not name a merge policy; no other doc names one; this spec picks rebase merges with linear history on the merits stated above and flags it for the human to confirm in the milestone 0 PR.

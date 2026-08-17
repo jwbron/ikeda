@@ -166,4 +166,4 @@ Milestone 0 copies these into `examples/roles/producer.md`, `examples/lenses/cor
 
 ## Discrepancies
 
-- The engineering decisions name the runnable examples at `examples/roles/producer.md`, `examples/lenses/correctness.md`, `examples/swarms/implement.ts`, and `examples/swarms/adhoc-review.js`; `../README.md` lists `design/examples/` as the example spec files the docs cite; this spec keeps both: the markdown under `docs/design/examples/` is the cited spec form, the root `examples/` is the runnable form, and a test ties them.
+- `repo-layout.md` names runnable examples at `examples/roles/producer.md`, `examples/lenses/correctness.md`, `examples/swarms/implement.ts`, and `examples/swarms/adhoc-review.js`; `../README.md` lists `design/examples/` as the example spec files the docs cite; this spec keeps both: the markdown under `docs/design/examples/` is the cited spec form, the root `examples/` is the runnable form, and a test ties them.

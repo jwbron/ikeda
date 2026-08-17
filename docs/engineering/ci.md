@@ -193,4 +193,4 @@ The `check` job runs `npm run check`, the same script a person runs, and nothing
 
 ## Discrepancies
 
-- The decisions file lists the `check` job's steps as checkout, setup-node, `npm ci --ignore-scripts`, `npm run check`; the security section adds `npm audit` as a separate step and gitleaks on every PR, and the documentation and versioning sections add checks that need the event payload. This doc places all of those in the `check` job as separate steps so there is still one job per PR; nothing runs in CI that is not either `npm run check` or a script a person can run with `--base main`.
+- The `check` job's core steps are checkout, setup-node, `npm ci --ignore-scripts`, `npm run check`; the security section adds `npm audit` as a separate step and gitleaks on every PR, and the documentation and versioning sections add checks that need the event payload. This doc places all of those in the `check` job as separate steps so there is still one job per PR; nothing runs in CI that is not either `npm run check` or a script a person can run with `--base main`.

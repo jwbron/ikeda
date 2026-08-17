@@ -109,4 +109,4 @@ The trigger is an npm publish or a consumer that cannot run typescript source (d
 
 ## Discrepancies
 
-- The decisions file says `check:ts` is the gate and `tsgo` is optional; pi-mono's `check` script runs `tsgo --noEmit` as its gate (`pi-mono package.json:18`). ikeda keeps `tsc` as the gate as decided; this line records the difference so a reader comparing the two repos does not read it as an oversight.
+- pi-mono's `check` script runs `tsgo --noEmit` as its gate (`pi-mono package.json:18`). ikeda keeps `tsc` as the gate as decided; this line records the difference so a reader comparing the two repos does not read it as an oversight.

@@ -150,4 +150,4 @@ Reads the message file path from `argv[2]` (git passes it to `commit-msg`), stri
 
 ## Discrepancies
 
-- The decisions file describes `useConst` and `noExplicitAny` as the named rule deltas; this doc adds `useImportType`, `useNodejsImportProtocol`, `noUnusedImports`, and `noUnusedVariables` as errors. These are all inside biome's `recommended` set at some level or are the lint form of options already required by `tsconfig.json`; they are listed so the config is explicit, not to add policy. Whether `recommended` already covers each at error level is confirmed in milestone 0; if it does, the explicit lines are redundant and harmless.
+- Beyond `useConst` and `noExplicitAny`, this doc adds `useImportType`, `useNodejsImportProtocol`, `noUnusedImports`, and `noUnusedVariables` as errors. These are all inside biome's `recommended` set at some level or are the lint form of options already required by `tsconfig.json`; they are listed so the config is explicit, not to add policy. Whether `recommended` already covers each at error level is confirmed in milestone 0; if it does, the explicit lines are redundant and harmless.
