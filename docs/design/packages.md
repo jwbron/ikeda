@@ -39,7 +39,7 @@ Responsibility: the executor. Deterministic code that turns a swarm spec plus pr
 
 Public interface (`packages/ikeda-core/src/index.ts`):
 
-- `run/`: `createRun({ swarm, checkout, options }): Run`, `resumeRun(runDir)`, `Run.step()` (process the next event), `Run.status()`, `Run.evict(role)`, `Run.stop(reason)`; the executor interface `Executor { spawn, gate, decide, log }` that predefined swarm modules and on-the-fly scripts call.
+- `run/`: `createRun({ swarm, checkout, options }): Run`, `resumeRun(runDir)`, `Run.step()` (process the next event), `Run.status()`, `Run.evict(role)`, `Run.stop(reason)`; the executor interface `Executor { spawn, review, gate, decide, log }` (`roles-and-swarms.md`, "The swarm spec") that predefined swarm modules and on-the-fly scripts call.
 - `spawn/`: `spawn(roleSpec, runState, event, memory): SpawnPlan` (pure: root bytes, envelope bytes, delta recipe, evidence tail, memory excerpt, policy, config dir contents, spawn hash; the signature is `context-discipline.md`'s) and `launch(plan): ChildHandle` (impure, delegates to ikeda-sandbox); `ChildHandle` wraps pi's `RpcClient` (`pi-mono packages/coding-agent/src/modes/rpc/rpc-client.ts:56`) or a one-shot json child.
 - `context/`: `renderProtectedRoot`, `composeEnvelope`, `readMemoryExcerpt`, `writeMemory` (ack and nack handlers only), `decideSessionAction` (reseed or resume), `verifyResume`, `maskingPlan` (batch boundaries), all pure; see `context-discipline.md`.
 - `gates/`: `openDecision(key, prompt, options)`, `resolveDecision(key, resolution, source)`, `carryForward(previousRun)`, `resolveFromPolicy(policyFile)`, `convergeBeforeAdvance(trackerState)`.

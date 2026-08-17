@@ -70,6 +70,8 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - run log: the append-only JSONL journal of spawn, exit, protocol, decision, and clock events with monotonic `seq` and `parentId`, referencing session files by path and leaf id. See `protocol.md`.
 - replay reducer: the pure function from the run log plus referenced sessions to run state; also the eval runner's raw material. See `protocol.md`.
 - session token: the per-child bearer credential minted by the executor; the coordination service and the lanes authorize by token, never by request body. See `protocol.md`.
+- detection-plane-lite: v1's pure predicates per tick over a run snapshot plus a closed corrective vocabulary the executor runs; infra errors go to a human. See `roles-and-swarms.md`.
+- hard tier: the write-glob blocks no exemption can carve back (for example `.github/` and the run state dir). See `roles-and-swarms.md`.
 - keyed decision: a question with a stable key stored on disk with prompt, options, resolution, source, and timestamp; carried forward across re-runs; answered by a human or by policy. See `protocol.md`.
 - human gate: a phase gate or a keyed decision that pauses the run until a human answers; unattended means resolve-from-policy or stop. See `roles-and-swarms.md`.
 - converge-before-advance: no phase advances while any critical review edge is open; carry-forward keeps resolved decisions and directives across cycles. See `protocol.md`.
@@ -116,6 +118,7 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - useful ratio: the fraction of rendered findings the human accepted or fixed; the initial target is 80 percent. See `evals.md`.
 - disposition: the human's per-finding outcome captured in session (accepted, fixed, dismissed with a reason, wrong). See `evals.md`.
 - Feedback Contract: egg's rule that a producer answers every finding with fixed-in-PR, deferred-to, or disagree; silence is a violation. See `protocol.md`.
+- shed ranking: the order in which optional lenses are dropped when a run's budget cannot fit the roster. See `review-plane.md`.
 - escalation cascade: calling the strong model only on lens disagreement, unsettleable findings, or a high-risk diff. See `roles-and-swarms.md`.
 - model plan: which model runs each role, its fallback list, and the escalation rule; a config, not code. See `roles-and-swarms.md`.
 
@@ -124,6 +127,7 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - contract: the one JSON per run holding slices, tasks, acceptance criteria, and decisions, with field ownership and one mutate chokepoint keyed by role. See `contracts.md`.
 - field ownership: which role may write which field; reviewer writes are demote-only. See `contracts.md`.
 - completeness gate: an enforcer cannot ACK past its own incomplete rows; nothing converges past an incomplete row. See `contracts.md`.
+- evidence ladder: the states `claimed`, `attested`, `checked`, `verified` a row's evidence moves through; only a host-run check reaches `verified`. See `contracts.md`.
 - machine check: the executable check on an acceptance row that the verifier writes and the harness runs; the evidence ladder from claimed to verified. See `contracts.md`.
 - plan contract: the actionable-plans schema: requirements with IDs and testable scenarios, tasks citing requirement IDs, a status lifecycle, a cross-artifact check. See `contracts.md`.
 - cross-artifact check: the mechanical coverage, consistency, and unchecked-task check that runs before a slice may close. See `contracts.md`.

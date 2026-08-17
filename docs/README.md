@@ -16,6 +16,7 @@ Every claim that comes from a file is cited as `<repo> <path>:<line>` with the r
 - `agent-settings <path>`: `origin/jwies/pi-ask-user-question-judge-auth` at 4fcbfe4 (the stack tip), read with `git show`.
 - `actions <path>`: `~/khan/actions` main at ffe0cd3, `workflows/review/`.
 - `actionable-plans <path>`: `~/khan/actionable-plans` as on disk.
+- `pi-subagents <path>`: pi-subagents 0.50.0 as installed at `~/.pi/agent/npm/node_modules/pi-subagents`.
 - `srt readme`: `@anthropic-ai/sandbox-runtime` 0.0.49 as installed at `/usr/lib/node_modules/@anthropic-ai/sandbox-runtime/README.md`; claims about 0.0.73 come from `research/external-sandbox-security.md` and are marked unverified.
 - Paths without a prefix are files in this repo. `~/khan/plans/reviewer-migration/*.md` are the author's local companion docs, not in this repo.
 
@@ -39,7 +40,7 @@ Every claim that comes from a file is cited as `<repo> <path>:<line>` with the r
 - `design/security-model.md`: threat model, rule of two, provenance labels, enforced versus advisory, injection cases.
 - `design/decisions/README.md`: the decision records index (founding decisions 0001 to 0010, open calls 0011 to 0021, the template).
 - `design/reviews/`: the four review rounds of the founding doc.
-- `design/examples/`: example role, lens, and swarm spec files the docs cite.
+- `design/examples/role-producer.md`, `design/examples/lens-correctness.md`, `design/examples/swarm-implement.md`: illustrative role, lens, and swarm spec files the docs cite.
 
 ## Engineering
 
