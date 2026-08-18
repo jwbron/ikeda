@@ -62,7 +62,7 @@ Every claim that comes from a file is cited as `<repo> <path>:<line>` with the r
 ## Plan
 
 - `plan/README.md`: how the plan is structured, validated, and kept current; the milestones and what "done" means for each.
-- `plan/ikeda-plan.md`: the plan-as-contract (requirements, blockers, open questions, risks, slices, tasks).
+- `plan/ikeda-plan.md`: the plan-as-contract (requirements, blockers, open questions, risks, slices, tasks); `plan/ikeda-plan.contract.json` is its derived, machine-parsed form.
 
 ## Research
 
