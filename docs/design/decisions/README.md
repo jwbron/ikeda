@@ -23,9 +23,9 @@ To add a record: copy `template.md` to `NNNN-short-title.md` with the next numbe
 - `0010-milestones.md`: v0 is "review a local diff with a swarm" with two acceptance tests; v0.5 adds writers; v1 is egg's shape; the rest is later.
 - `0022-plan-defined-milestone-checks.md`: the v1 acceptance run (S-46) and dogfooding (S-45) are plan-defined milestone checks; the thesis experiment's result will be recorded as 0023.
 
-## The eleven calls
+## Open calls
 
-Accepted on 2026-08-18 unless marked open:
+The eleven open calls of the design doc and their outcomes; accepted on 2026-08-18 unless marked open:
 
 - `0011-reuse-boundary.md`: build from scratch; nothing vendored or imported from Khan/agent-settings or Khan/actions; ports are rewrites from the specs with a `modeled on` header and a root `ports.json` that `scripts/check-ports.mjs` verifies; the eval corpus seeds from clean diffs, the twelve injection cases, and in-session dispositions.
 - `0012-control-plane-ownership.md`: the executor (deterministic code plus the coordination service), not a parent model driving children.
