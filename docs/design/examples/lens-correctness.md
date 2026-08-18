@@ -13,9 +13,8 @@ name: correctness-example
 kind: lens
 mandate: Find defects in the changed code that produce wrong output, a crash, or data loss on a concrete input, and ship a failure scenario or a repro for each.
 model:
-  pin: deepseek/deepseek-v4-flash
-  fallback:
-    - openrouter/deepseek/deepseek-v4-flash
+  pin: openrouter/deepseek/deepseek-v4-flash-0731
+  fallback: []
   thinking: high
 tools:
   - read

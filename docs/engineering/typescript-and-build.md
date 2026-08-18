@@ -1,6 +1,6 @@
 ---
 title: "typescript and build"
-status: engineering spec, 2026-08-17; citation conventions in ../README.md
+status: engineering spec, 2026-08-18; citation conventions in ../README.md
 ---
 
 # Typescript and build
@@ -87,7 +87,7 @@ Not set, on purpose: `rewriteRelativeImportExtensions` (pi-mono sets it for its 
 
 ## Typecheck: the gate and the optional fast path
 
-- `npm run check:ts` is `tsc --noEmit -p tsconfig.json`; it runs in `npm run check` and in CI's `check` job. `typescript` is pinned exact at `5.9.3` for milestone 0. typescript 7.0.2 (the native, go-based compiler) has been the registry's `latest` since 2026-07-08 (6.0.2 shipped 2026-03-23), so 5.9.3 is a deliberate choice, not a lag: the no-emit setup here (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `NodeNext`, `noEmit`) needs nothing that only 7.x provides, 5.9.x is the line pi-mono pins (`pi-mono package.json:61`; tiebreaker), and a compiler with a rewritten checker is a pin bump to make once there is code to typecheck against it. S-1 evaluates 7.x: run `tsc` from both on the scaffold, and if 7.x checks the same tree with the same options and no regressions, the pin moves in its own PR.
+- `npm run check:ts` is `tsc --noEmit -p tsconfig.json`; it runs in `npm run check`, which is the whole gate because the repo has no CI (continuous integration) (`ci.md`). `typescript` is pinned exact at `5.9.3` for milestone 0. typescript 7.0.2 (the native, go-based compiler) has been the registry's `latest` since 2026-07-08 (6.0.2 shipped 2026-03-23), so 5.9.3 is a deliberate choice, not a lag: the no-emit setup here (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `NodeNext`, `noEmit`) needs nothing that only 7.x provides, 5.9.x is the line pi-mono pins (`pi-mono package.json:61`; tiebreaker), and a compiler with a rewritten checker is a pin bump to make once there is code to typecheck against it. S-1 evaluates 7.x: run `tsc` from both on the scaffold, and if 7.x checks the same tree with the same options and no regressions, the pin moves in its own PR.
 - `tsgo` (`@typescript/native-preview`, pi-mono's checker at `pi-mono package.json:55`) may be run locally for speed with the same `tsconfig.json`; it is the preview channel of the same native compiler and is not the gate. Reason: boring and complete beats fast and preview for the gate; the S-1 evaluation of typescript 7.x decides whether the native compiler becomes the gate. It is not a devDependency until then (nothing in the repo depends on it existing).
 - Typecheck covers tests and examples, not only `src/`: a test that does not compile is a failing check even if vitest would have run it.
 

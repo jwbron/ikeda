@@ -27,6 +27,7 @@ Both tiers, reshaped; the human decided on 2026-08-18. Proposals are derived fro
 - The run summary reports the commit tier's spend per commit and the eval adds the `full` versus `triage` comparison (`../evals.md`); the default stays `full` until that comparison says otherwise.
 - The completeness gate's rejection on a derived proposal is delivered as a `steer` rather than a tracker NACK, since `Nack` requires blocking finding ids; `../protocol.md`'s Discrepancies names the one-schema change if a tracker-visible NACK is wanted.
 - If the push-time tier is ever wanted back (children pushing under a later decision): the git lane's receive-pack gate returns as a second trigger for the same derived-proposal handling; nothing in the derived path changes.
+- Amended by decision 0016 (accepted 2026-08-18): the lifecycle is one-shot per event with verified session resume, so the `steer` and `follow_up` delivery named above becomes delivery in the envelope of the producer's next spawn (the completeness rejection, the verifier NACK, and the advisory notes alike); the derived-proposal path, the non-blocking rule, the cancellation of superseded edges, and the `commitReview` knob are unchanged, and `steer` and `follow_up` return only with the M4 warm child.
 - Plan tasks that depend on it: the commit-shim task in v0.5 (now the source of every proposal, not only of the advisory tier), the tracker and service tasks that add the derived path, the swarm-spec task that adds `commitReview`, and the eval task for the tier comparison.
 
 ## Evidence

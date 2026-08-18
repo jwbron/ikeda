@@ -1,6 +1,6 @@
 ---
 title: "versioning and release"
-status: engineering spec, 2026-08-17; citation conventions in ../README.md
+status: engineering spec, 2026-08-18; citation conventions in ../README.md
 ---
 
 # Versioning and release
@@ -29,11 +29,11 @@ Tags are for humans and for `git describe`; consumers pin by commit, never by ta
 
 `CHANGELOG.md` at the repo root in keep-a-changelog shape: `## Unreleased` on top, then one `## X.Y.Z (YYYY-MM-DD)` per release, each with the subsections `Added`, `Changed`, `Fixed`, `Removed`, `Security` as needed, one dash bullet per entry, written for a consumer (what changed for someone running `/review` or the CLI), not a commit log.
 
-`scripts/check-changelog.mjs` in CI (continuous integration): if the PR's diff (base to head, from the event payload's `pull_request.base.sha`) touches `packages/**` and `CHANGELOG.md` is unchanged, fail, unless the PR carries the `no-changelog` label (read from the payload's `pull_request.labels`; a push to `main` skips the check). Refactors and test-only changes take the label; the reviewer decides whether the label is honest.
+`scripts/check-changelog.mjs`, run locally as `npm run check:changelog` inside `npm run check:pr` (there is no CI (continuous integration), `ci.md`): if the branch's diff (`main...HEAD` by default, `--base <ref>` otherwise) touches `packages/**` and `CHANGELOG.md` is unchanged, fail, unless the author passed `--waive <reason>`, which prints `waived: <reason>` and exits 0; the PR then carries the `no-changelog` label so the reviewer sees the waiver in the list. Refactors and test-only changes take the waiver; the reviewer decides whether the reason is honest (`local-commands-and-doctor.md`).
 
 ## Why no changesets
 
-changesets solves coordinating independent versions across many published packages and batching their notes into a version PR through a bot. ikeda has one lockstep version, zero published packages, and one author: there is nothing to coordinate, and the version-packages PR adds a bot round trip and a second changelog format for no second consumer. A hand-kept `Unreleased` section with a CI check gives the same discipline with no dependency. Revisit when `--npm` becomes real.
+changesets solves coordinating independent versions across many published packages and batching their notes into a version PR through a bot. ikeda has one lockstep version, zero published packages, and one author: there is nothing to coordinate, and the version-packages PR adds a bot round trip and a second changelog format for no second consumer. A hand-kept `Unreleased` section with a local check in `check:pr` gives the same discipline with no dependency. Revisit when `--npm` becomes real.
 
 ## The pi git package pin discipline
 
@@ -96,3 +96,4 @@ The pin is the sha of a commit that must already exist, and the release commit's
 ## Discrepancies
 
 - `../design/decisions/0002-name-repo-typescript-monorepo.md` says "the pin discipline from agent-settings' delivery applies once"; agent-settings' canonical string uses the SSH form `git:git@github.com:Khan/agent-settings` (`agent-settings lib/pi-package-source.mjs:25`) and ikeda's uses the host/path form `git:github.com/jwbron/ikeda`; both normalize to the same identity shape and the host/path form is what pi's docs show (`pi-mono packages/coding-agent/docs/packages.md:22-39`), so this spec keeps the shorter form.
+- The 2026-08-17 draft ran `check-changelog.mjs` in CI from the event payload; the no-CI decision of 2026-08-18 (`ci.md`) makes it a local check with a `--waive` flag mirrored by the `no-changelog` label.

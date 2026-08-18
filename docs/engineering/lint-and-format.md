@@ -1,6 +1,6 @@
 ---
 title: "lint and format"
-status: engineering spec, 2026-08-17; citation conventions in ../README.md
+status: engineering spec, 2026-08-18; citation conventions in ../README.md
 ---
 
 # Lint and format
@@ -140,7 +140,7 @@ Exit 1 on any finding. Runs in `npm run check:docs`, in `npm run check`, and in 
 
 ## Commit messages: scripts/check-commit-message.mjs
 
-Reads the message file path from `argv[2]` (git passes it to `commit-msg`), strips comment lines, and fails on: an em dash anywhere; a `Co-Authored-By:` trailer; a line containing `Generated with`; a subject line over 72 characters; an empty subject. Imperative mood is not enforced. Exit 1 with the offending line printed. Runs from `.githooks/commit-msg` and, on CI, over every commit in the PR range (`ci.md`).
+Reads the message file path from `argv[2]` (git passes it to `commit-msg`), strips comment lines, and fails on: an em dash anywhere; a `Co-Authored-By:` trailer; a line containing `Generated with`; a subject line over 72 characters; an empty subject. Imperative mood is not enforced. Exit 1 with the offending line printed. Runs from `.githooks/commit-msg` and, as `npm run check:commits` inside `check:pr`, over every commit in `main..HEAD` before a PR (pull request) is opened (`local-commands-and-doctor.md`; there is no CI (continuous integration), `ci.md`).
 
 ## npm run fix
 

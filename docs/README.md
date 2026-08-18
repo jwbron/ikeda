@@ -49,11 +49,11 @@ Every claim that comes from a file is cited as `<repo> <path>:<line>` with the r
 - `engineering/typescript-and-build.md`: typescript config, no-build execution, typecheck.
 - `engineering/lint-and-format.md`: biome, the import-boundary rules, the prose checks.
 - `engineering/testing.md`: the test layers and how each runs.
-- `engineering/ci.md`: the github actions workflows for a private repo.
-- `engineering/local-commands-and-doctor.md`: `npm run check`, `npm run setup`, the doctor, pre-commit hooks.
-- `engineering/dependencies-and-pinning.md`: exact pins, the pi peer pin, ports, updates.
+- `engineering/ci.md`: validation without CI (continuous integration): the local chain, the hooks, the PR (pull request) body norm, ikeda as the validator, and why there are no workflows.
+- `engineering/local-commands-and-doctor.md`: `npm run check`, `check:all`, `check:pr`, `npm run setup`, the doctor, the three hooks.
+- `engineering/dependencies-and-pinning.md`: exact pins, the pi peer pin, ports, updates as human PRs found by `npm outdated`.
 - `engineering/versioning-and-release.md`: lockstep versions, changelog, tags, the pi package pin discipline.
-- `engineering/security-scanning.md`: audit, secret scanning, action pinning.
+- `engineering/security-scanning.md`: `check:audit`, `check:secrets` (gitleaks locally and in the pre-push hook), no workflows to pin.
 - `engineering/documentation.md`: the docs index, checkers, doc-touch norm, ADRs, changelog.
 - `engineering/norms.md`: conventions for humans and agents; `AGENTS.md` at the root is the short form.
 - `engineering/onboarding.md`: from clone to first `/review`.

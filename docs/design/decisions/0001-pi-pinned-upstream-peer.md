@@ -24,7 +24,7 @@ Pin upstream; never depend on the local patch or its hooks; the doctor command c
 
 - `@earendil-works/pi-coding-agent` (and pi-ai, pi-agent-core, pi-tui, typebox) are `peerDependencies` per pi's package rules; the launcher resolves the pi binary from an explicit path and verifies `--version` against the pin (`../sandbox-and-brokers.md`).
 - Any pi behavior cited in these docs is cited against the upstream tag; the two display-filter hooks are never used.
-- Plan: milestone 0 bootstraps the pin and the doctor check; every later slice runs against the pinned version in CI.
+- Plan: milestone 0 bootstraps the pin and the doctor check; every later slice runs against the pinned version, which the local check chain's pi-pin check (`npm run check`, run by the git hooks; the repo runs no CI) enforces.
 
 ## Evidence
 

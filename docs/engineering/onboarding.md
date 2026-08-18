@@ -1,6 +1,6 @@
 ---
 title: "onboarding"
-status: engineering spec, 2026-08-17; citation conventions in ../README.md
+status: engineering spec, 2026-08-18; citation conventions in ../README.md
 ---
 
 # Onboarding
@@ -9,18 +9,20 @@ From a clean machine to a first `/review`: prerequisites per operating system, c
 
 ## Prerequisites
 
-Linux (the primary host; CI (continuous integration) runs `ubuntu-24.04`):
+Linux (the primary host; there is no CI (continuous integration), so your machine is where every check runs, `ci.md`):
 
 - node 24 (`.node-version` says `24`; `engines.node ">=24.0.0 <25"`), npm 10 or 11 (ships with node 24).
 - git 2.40 or later.
 - `bubblewrap` (`bwrap`), `socat`, and `ripgrep` (`rg`): srt's linux requirements (`srt readme:429-440`); on fedora `dnf install bubblewrap socat ripgrep`, on ubuntu or debian `apt-get install bubblewrap socat ripgrep`.
 - Ubuntu 24.04 and later: the srt readme says these releases "enable `kernel.apparmor_restrict_unprivileged_userns` by default, which allows `unshare(CLONE_NEWUSER)` but strips capabilities from the resulting namespace. Both bubblewrap and the seccomp isolation layer need capability-bearing user namespaces" and gives the fix `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile granting `userns` to the binaries (`srt readme:442-448`). Run the sysctl yourself; no ikeda script runs `sudo`.
 - pi at the pinned version, installed however you like (`npm install -g @earendil-works/pi-coding-agent@<PI_VERSION>` is the plain way); the doctor reads `IKEDA_PI_BIN` or `node_modules/.bin/pi`.
+- gitleaks (`dnf install gitleaks`, `apt-get install gitleaks` where packaged, or the release binary on `PATH`): `npm run check:secrets` and the `pre-push` hook need it and fail without it (`security-scanning.md`).
+- For the opt-in `model` test project only: an openrouter key in `IKEDA_MODEL_API_KEY` in your shell environment (never in a file in the checkout); the tests run on `openrouter/deepseek/deepseek-v4-flash-0731` and cost real money (`testing.md`).
 
 macOS:
 
-- node 24, git 2.40 or later, `ripgrep` (`brew install ripgrep`, `srt readme:462-464`); srt uses `sandbox-exec` with generated seatbelt profiles, so no bubblewrap or socat (`srt readme:107`, `:125`).
-- macos is a documented gap until a macos CI job exists (`ci.md`); the `srt` test project runs there by hand.
+- node 24, git 2.40 or later, `ripgrep` (`brew install ripgrep`, `srt readme:462-464`), gitleaks (`brew install gitleaks`); srt uses `sandbox-exec` with generated seatbelt profiles, so no bubblewrap or socat (`srt readme:107`, `:125`).
+- macos support is tracked and tested later, by hand; there is no macos validation before v1 and no CI job on any platform (`ci.md`; `../plan/ikeda-plan.md` OQ-10, S-53). The `srt` test project is expected to skip or fail there until that work lands, and a PR from a macos machine says so in its "Projects run" line.
 
 Windows is not supported; srt has no windows backend.
 
@@ -43,13 +45,14 @@ ok git: 2.51.0
 ok rg: 14.1.1
 ok bwrap: 0.11.0
 ok socat: 1.8.0.3
+ok gitleaks: 8.24.3
 ok userns: apparmor_restrict_unprivileged_userns=0
 ok srt: 0.0.73 at node_modules/.bin/srt
 ok pi binary: node_modules/.bin/pi
 fail pi version: 0.84.0; expected 0.84.1; fix: npm ci after a pin bump, or point IKEDA_PI_BIN at the right install
 ok pi config dir: /home/you/.pi/agent
 ok hooks: .githooks
-doctor: 11 ok, 1 failed
+doctor: 12 ok, 1 failed
 ```
 
 One line per check, `ok <check>: <value>` or `fail <check>: <value>; expected <expected>; fix: <hint>`, a final count line, exit 1 on any failure; `--json` for scripts. The full check table is in `local-commands-and-doctor.md`; the expected pi version comes from `PI_VERSION` and the expected srt version from the dependency pin (`dependencies-and-pinning.md`), never from this doc.
@@ -86,9 +89,9 @@ In a repo with a local diff, start `pi`, then:
 ikeda: staging 4 files, 212 changed lines, provenance map built
 ikeda: routing: correctness (always-on), security-auth (touched auth/), typescript (touched .ts) ; 3 lenses, depth standard, ceiling $1.50
 ikeda: run 20260817T143210Z-7f3a1c9e at ~/.ikeda/runs/20260817T143210Z-7f3a1c9e
-ikeda: spawned correctness (deepseek/deepseek-v4-flash-0731) inside srt, policy read-only worktree, model lane only
-ikeda: spawned security-auth (deepseek/deepseek-v4-flash-0731)
-ikeda: spawned typescript (deepseek/deepseek-v4-flash-0731)
+ikeda: spawned correctness (openrouter/deepseek/deepseek-v4-flash-0731) inside srt, policy read-only worktree, model lane only
+ikeda: spawned security-auth (openrouter/deepseek/deepseek-v4-flash-0731)
+ikeda: spawned typescript (openrouter/deepseek/deepseek-v4-flash-0731)
 ikeda: correctness submitted 2 findings; validator: 1 reproduced, 1 did not reproduce (advisory)
 ikeda: security-auth submitted 0 findings
 ikeda: typescript submitted 1 finding; provenance gate: anchored
@@ -102,7 +105,7 @@ ikeda: cost $0.41 (3 lenses, 1 validator call); 2m 14s
 - ADVISORY typescript src/auth/types.ts:14: `as any` cast hides the missing `expiresAt` field.
 ```
 
-The rendered summary is what the PR (pull request) template asks you to paste (`norms.md`, "Review conventions"). Findings are advisory by default for an ad-hoc run (decision 0020); the blocking one here blocked because it carried a repro.
+The rendered summary is what the PR (pull request) template asks you to paste from v0 on; before every PR you run `ikeda review` over your branch, because ikeda is the repo's validator and there is no CI (`ci.md`, `norms.md`, "Review conventions"). Findings are advisory by default for an ad-hoc run (decision 0020); the blocking one here blocked because it carried a repro.
 
 ## Where runs land and how to read a run dir
 
@@ -122,10 +125,10 @@ A bug report attaches the run dir path and, if the repo is private to the report
 npx vitest --project unit
 npx vitest --project plugin -t "reseed"
 npx vitest --project srt          # linux, needs bwrap and srt; skips otherwise
-IKEDA_MODEL_TESTS=1 IKEDA_MODEL_API_KEY=... npx vitest --project model   # opt-in, spends money
+IKEDA_MODEL_TESTS=1 IKEDA_MODEL_API_KEY=sk-or-... npx vitest --project model   # opt-in, openrouter key, deepseek-v4-flash-0731, spends money
 ```
 
-`npm run check` runs `unit` and `plugin`; `npm run check:all` adds `rpc`, `policy`, and `srt` (`testing.md`).
+`npm run check` runs `unit` and `plugin`; `npm run check:all` adds `check:audit`, `check:secrets`, and the `rpc`, `policy`, and `srt` projects (`testing.md`, `local-commands-and-doctor.md`). Before opening a PR: `npm run check:all`, then `npm run check:pr`, then (from v0) `ikeda review`; paste the `check:all` tail, the projects that ran and skipped, and the review summary into the PR body, because nothing else runs them (`ci.md`, `templates.md`).
 
 ## Find the plan and pick a slice
 
@@ -143,4 +146,4 @@ IKEDA_MODEL_TESTS=1 IKEDA_MODEL_API_KEY=... npx vitest --project model   # opt-i
 
 ## Discrepancies
 
-None found.
+- The 2026-08-17 draft said macos was a gap "until a macos CI job exists" and named CI's `ubuntu-24.04` as the reference host; the no-CI decision of 2026-08-18 (`ci.md`) makes the developer's machine the only host, adds gitleaks and the openrouter key to the prerequisites, and moves macos to "tracked and tested later, by hand".

@@ -33,16 +33,16 @@ export default defineSwarm({
   commitReview: "full",                                            // the default written out; "triage" runs one cheap lens per commit, "none" nothing (../review-plane.md, "BRC integration")
   modelPlan: {
     roles: {
-      producer: { pin: "deepseek/deepseek-v4-flash", fallback: ["openrouter/deepseek/deepseek-v4-flash"] },
-      verifier: { pin: "deepseek/deepseek-v4-flash", fallback: [] },
-      "correctness-reviewer": { pin: "deepseek/deepseek-v4-flash", fallback: [] },
-      "skill-auditor": { pin: "deepseek/deepseek-v4-flash", fallback: [] },
-      reviewer_contract: { pin: "anthropic/claude-sonnet-5", fallback: [] },
+      producer: { pin: "openrouter/deepseek/deepseek-v4-flash-0731", fallback: [] },
+      verifier: { pin: "openrouter/deepseek/deepseek-v4-flash-0731", fallback: [] },
+      "correctness-reviewer": { pin: "openrouter/deepseek/deepseek-v4-flash-0731", fallback: [] },
+      "skill-auditor": { pin: "openrouter/deepseek/deepseek-v4-flash-0731", fallback: [] },
+      reviewer_contract: { pin: "openrouter/anthropic/claude-sonnet-5", fallback: [] },
     },
-    validator: { pin: "anthropic/claude-sonnet-5", fallback: ["anthropic/claude-opus-5"] },
+    validator: { pin: "openrouter/anthropic/claude-sonnet-5", fallback: ["openrouter/anthropic/claude-opus-5"] },
     verifier: "execute",
-    escalation: { triggers: ["lens_disagreement", "validator_plausible", "high_risk_tier"], to: { pin: "anthropic/claude-opus-5", fallback: [] }, budgetUsd: 5 },
-    reseedCap: { "deepseek/deepseek-v4-flash": 800_000, "anthropic/claude-sonnet-5": 800_000 },
+    escalation: { triggers: ["lens_disagreement", "validator_plausible", "high_risk_tier"], to: { pin: "openrouter/anthropic/claude-opus-5", fallback: [] }, budgetUsd: 5 },
+    reseedCap: { "openrouter/deepseek/deepseek-v4-flash-0731": 800_000, "openrouter/anthropic/claude-sonnet-5": 800_000, "openrouter/anthropic/claude-opus-5": 800_000 },
   },
   budget: { usd: 25, wallClockMinutes: 180, maxChildren: 24, maxConcurrent: 6 },
   shedRanking: ["documentation", "holistic", "test-adequacy"],
@@ -54,10 +54,10 @@ export default defineSwarm({
     for (const slice of ctx.readySlices()) {          // slices whose parents converged; the executor bounds concurrency
       x.log("stage", { stage: "spawn-producer", slice: slice.id });
       // spawn resolves at the producer's idle point with the derived proposal (its HEAD at agent_end), or with the explicit propose when the tool fired first;
-      // the commit tier ran on every commit in between per commitReview and its notes were followed up into the producer, not returned here
+      // the commit tier ran on every commit in between per commitReview and its notes went into the producer's next spawn envelope, not returned here
       let proposal = await x.spawn("producer", { slice: slice.id, event: "start" });
       for (;;) {
-        // completeness gate on an explicit propose is inside the service; on a derived proposal the executor steers the rejection into the producer; either surfaces here as proposal.rejected
+        // completeness gate on an explicit propose is inside the service; on a derived proposal the executor puts the rejection into the producer's next spawn envelope; either surfaces here as proposal.rejected
         if (proposal.rejected) { proposal = await x.spawn("producer", { slice: slice.id, event: "propose-rejected", payload: proposal }); continue; }
         const verdict = await x.review({ kind: "proposal", slice: slice.id, sha: proposal.sha });   // review edges through the plane; superseded by a newer derived proposal if the producer commits again first
         const verify = await x.spawn("verifier", { slice: slice.id, sha: proposal.sha });           // host-run checks write verified rows

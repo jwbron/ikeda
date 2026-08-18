@@ -10,27 +10,27 @@
 
 ## Summary
 
-ikeda has a founding design doc (`docs/design/goals-and-shape.md`), a design document set under `docs/design/`, an engineering design under `docs/engineering/`, and no code. This plan turns those into slices sized for one PR each, in five milestones: M0 bootstraps the repo and runs the two spikes; M1 delivers v0, "review a local diff with a swarm", with its two acceptance tests as executable checks; M2 delivers v0.5, the writers; M3 delivers v1, egg's shape; M4 lists what comes later, each item behind a real consumer. Every slice names the files and interfaces it creates, the tests it adds, its acceptance, the evidence it attaches, an effort class, and the design doc section it implements. The plan was written on the defaults of the eleven open calls (`docs/design/decisions/README.md`) and folds in the human's decisions of 2026-08-18; the three calls that gated a slice are blockers (BL-1 resolved, BL-2 and BL-3 open on accepted defaults until the spikes), the other eight are open questions (seven resolved, OQ-3 open on its default) with what changed when the human chose. How to read and validate this document is in `docs/plan/README.md`.
+ikeda has a founding design doc (`docs/design/goals-and-shape.md`), a design document set under `docs/design/`, an engineering design under `docs/engineering/`, and no code. This plan turns those into slices sized for one PR each, in five milestones: M0 bootstraps the repo and runs the two spikes; M1 delivers v0, "review a local diff with a swarm", with its two acceptance tests as executable checks; M2 delivers v0.5, the writers; M3 delivers v1, egg's shape; M4 lists what comes later, each item behind a real consumer. Every slice names the files and interfaces it creates, the tests it adds, its acceptance, the evidence it attaches, an effort class, and the design doc section it implements. The plan was written on the defaults of the eleven open calls (`docs/design/decisions/README.md`) and folds in the human's decisions of 2026-08-18; the three calls that gated a slice are blockers (BL-1 resolved, BL-2 and BL-3 open on accepted defaults until the spikes), the other eight are open questions (all eight resolved on 2026-08-18) with what changed when the human chose. How to read and validate this document is in `docs/plan/README.md`.
 
 ## Background
 
-Milestone boundaries and what "done" means per milestone are in `docs/plan/README.md`. Slice numbering follows milestone order: S-1 to S-10 are M0, S-11 to S-27 are M1 (v0), S-28 to S-36 are M2 (v0.5) except S-32, which moved to M4 with S-56 when the human closed decision 0021 (children never push), S-37 to S-46 are M3 (v1), S-47 to S-53 plus S-32 and S-56 are M4 (later); S-54 to S-57 were split from S-20, S-25, S-32, and S-37 after review and belong to those slices' milestones (S-54 and S-55 to M1, S-56 to M4 with S-32, S-57 to M3) despite the higher numbers, so nothing else renumbers. A slice's `Depends on` names its one binding parent; a second prerequisite is a pre-merge step "S-<n> merged". Task bodies start with `Effort:` (S, M, L), `Implements:` (design doc and section), and `Evidence:` (what the PR attaches). Roles are the framework's `coder`, `tester`, `documenter`; ikeda's own producer role writes code, tests, and docs together, and a slice with one coder task and one documenter task is the common shape.
+Milestone boundaries and what "done" means per milestone are in `docs/plan/README.md`. Slice numbering follows milestone order: S-1 to S-10 are M0, S-11 to S-27 are M1 (v0), S-28 to S-36 are M2 (v0.5) except S-32, which moved to M4 with S-56 when the human closed decision 0021 (children never push), and S-34, which moved to M4 when the human closed decision 0016 (one-shot per event with verified session resume; the warm RPC child is the later optimization), S-37 to S-46 are M3 (v1), S-47 to S-53 plus S-32, S-34, and S-56 are M4 (later); S-54 to S-57 were split from S-20, S-25, S-32, and S-37 after review and belong to those slices' milestones (S-54 and S-55 to M1, S-56 to M4 with S-32, S-57 to M3) despite the higher numbers, so nothing else renumbers. A slice's `Depends on` names its one binding parent; a second prerequisite is a pre-merge step "S-<n> merged". Task bodies start with `Effort:` (S, M, L), `Implements:` (design doc and section), and `Evidence:` (what the PR attaches). Roles are the framework's `coder`, `tester`, `documenter`; ikeda's own producer role writes code, tests, and docs together, and a slice with one coder task and one documenter task is the common shape.
 
-The eleven open calls, where each lives in this plan, and where each stands after the human's decisions of 2026-08-18: reuse boundary (decision 0011, BL-1, resolved: build from scratch, nothing vendored or imported, ports written from the specs and recorded in `ports.json`); control-plane ownership (0012, OQ-1, resolved: the executor); runner (0013, OQ-2, resolved: pi in pi); the child's model credential (0014, BL-2, open: the human accepted the model lane with the written fallback as the default, S-10's gates decide the mechanism); spawner (0015, BL-3, open: the human accepted the owned launcher with the per-child srt CLI as the default, S-9 measures the shared-proxy variant as an implementation measurement); lifecycle (0016, OQ-3, open with its default, warm child plus reseed); BRC confirm (0017, OQ-4, resolved: dropped); review triggers (0018, OQ-5, resolved: both tiers, proposals derived from git and RPC events with the explicit `propose` optional, the commit tier as the `commitReview` knob); safety bar for v1 (0019, OQ-6, resolved: laptop posture with declared degradations, app tokens later); ad-hoc lens findings (0020, OQ-7, resolved: advisory with per-lens tallies in the summary); posting and pushing (0021, OQ-8, resolved: no posting from a local swarm and children never push, so the git and gh lanes, S-32 and S-56, move from M2 to M4 and children need no github access through v1). BRC is Broadcast-Review-Converge, egg's protocol; RPC is pi's `--mode rpc` stdio protocol. Approving PR #1 (the merge that moves this plan to `approved`) records these resolutions as final unless the human edits the plan first, so v0 starts once the plan is approved and BL-2 and BL-3 are closed at their gates (S-17, S-15); the keys of BL-4 gate the slices that call a provider.
+The eleven open calls, where each lives in this plan, and where each stands after the human's decisions of 2026-08-18: reuse boundary (decision 0011, BL-1, resolved: build from scratch, nothing vendored or imported, ports written from the specs and recorded in `ports.json`); control-plane ownership (0012, OQ-1, resolved: the executor); runner (0013, OQ-2, resolved: pi in pi); the child's model credential (0014, BL-2, open: the human accepted the model lane with the written fallback as the default, S-10's gates decide the mechanism); spawner (0015, BL-3, open: the human accepted the owned launcher with the per-child srt CLI as the default, S-9 measures the shared-proxy variant as an implementation measurement); lifecycle (0016, OQ-3, resolved: one-shot per event with verified session resume, so every spawn is a fresh pi process that resumes the role's session file when the verified-resume checks pass and reseeds from the root otherwise, verdicts and notes arrive in the next spawn's envelope, and the warm RPC child moves to M4 as S-34, an optimization measured against one-shot); BRC confirm (0017, OQ-4, resolved: dropped); review triggers (0018, OQ-5, resolved: both tiers, proposals derived from git and RPC events with the explicit `propose` optional, the commit tier as the `commitReview` knob); safety bar for v1 (0019, OQ-6, resolved: laptop posture with declared degradations, app tokens later); ad-hoc lens findings (0020, OQ-7, resolved: advisory with per-lens tallies in the summary); posting and pushing (0021, OQ-8, resolved: no posting from a local swarm and children never push, so the git and gh lanes, S-32 and S-56, move from M2 to M4 and children need no github access through v1). BRC is Broadcast-Review-Converge, egg's protocol; RPC is pi's `--mode rpc` stdio protocol. Approving PR #1 (the merge that moves this plan to `approved`) records these resolutions as final unless the human edits the plan first, so v0 starts once the plan is approved and BL-2 and BL-3 are closed at their gates (S-17, S-15); the openrouter key of BL-4 gates the slices that call a provider.
 
 The two spikes named in the design doc are S-9 (spawner) and S-10 (model-lane gates); they are the first implementation tasks after the repo checks itself, and each produces a decision record as its deliverable. The eval corpus bootstrap is S-26; documentation tasks are inside every slice; the risk register is under Impact & Risk.
 
 ## Acceptance Criteria
 
-### AC-1: A fresh clone checks itself and CI runs the same command
+### AC-1: A fresh clone checks itself
 - Status: pending
 
-On a fresh clone with node 24 and npm, `npm ci --ignore-scripts && npm run check` passes (biome, `tsc --noEmit`, boundary check, pinned-deps check, lifecycle check, docs check, pi-pin check, unit and plugin tests), and the `check` job in `.github/workflows/ci.yml` runs exactly `npm run check`.
+On a fresh clone with node 24 and npm, `npm ci --ignore-scripts && npm run check` passes (biome, `tsc --noEmit`, boundary check, pinned-deps check, lifecycle check, docs check, pi-pin check, ports check, unit and plugin tests) and the hooks are installed by `npm run setup`; there is no CI job, the repo runs no github actions workflows, and the pre-commit, commit-msg, and pre-push hooks plus the norm that a PR body pastes the `npm run check:all` tail are the enforcement.
 
 **Verification**
 
-- Automated: the CI `check` job is green on the slice PR; a unit test in `scripts/` asserts the workflow's run step string equals `npm run check`.
-- Manual: clone into a temp dir, run the two commands, confirm exit 0.
+- Automated: `npm run check` exits 0 on the slice branch; a unit test in `scripts/` asserts `npm run setup` sets `core.hooksPath` to `.githooks` in a temp clone and that the pre-push hook script names `check:all`.
+- Manual: clone into a temp dir, run the two commands and `npm run setup`, confirm exit 0 and `git config core.hooksPath` prints `.githooks`.
 
 ### AC-2: The doctor reports every prerequisite and fails on a missing one
 - Status: pending
@@ -63,20 +63,20 @@ On a fresh clone with node 24 and npm, `npm ci --ignore-scripts && npm run check
 ### AC-5: Docs are indexed and checked
 - Status: pending
 
-`scripts/check-docs.mjs` fails when a markdown file under `docs/` is not linked from `docs/README.md`, when a link or a backticked repo path names a file that does not exist, or when prose breaks the style rules; `scripts/check-doc-touch.mjs` fails a PR that changes `packages/<pkg>/**` without touching a design doc mapped to that package in `docs/design/packages.md` unless the PR carries the `no-doc-change` label, and prints the touched design docs to the job summary.
+`scripts/check-docs.mjs` fails when a markdown file under `docs/` is not linked from `docs/README.md`, when a link or a backticked repo path names a file that does not exist, or when prose breaks the style rules; `scripts/check-doc-touch.mjs` fails a PR that changes `packages/<pkg>/**` without touching a design doc mapped to that package in `docs/design/packages.md` unless `--allow no-doc-change` is passed (the PR body states the reason), and prints the touched design docs to stdout; the pre-push hook runs it over `origin/main...HEAD`.
 
 **Verification**
 
-- Automated: fixture tests for an unindexed doc, a dead link, a dead file reference, and a package change without a doc; a CI run on the slice PR shows the touched-docs summary.
+- Automated: fixture tests for an unindexed doc, a dead link, a dead file reference, and a package change without a doc; the pre-push hook prints the touched-docs summary on the slice branch.
 
 ### AC-6: Prose and commit rules are enforced mechanically
 - Status: pending
 
-No file outside the frozen `docs/research/` and `docs/design/reviews/` directories contains an em dash; bold appears only as grammar labels in `docs/plan/ikeda-plan.md`; no numbered lists in docs; commit messages carry no `Co-Authored-By` or "Generated with" trailers and no em dash; the checks run in the pre-commit and commit-msg hooks and in CI.
+No file outside the frozen `docs/research/` and `docs/design/reviews/` directories contains an em dash; bold appears only as grammar labels in `docs/plan/ikeda-plan.md`; no numbered lists in docs; commit messages carry no `Co-Authored-By` or "Generated with" trailers and no em dash; the checks run in the pre-commit and commit-msg hooks and in `npm run check`.
 
 **Verification**
 
-- Automated: `check-docs.mjs` and `check-commit-message.mjs` fixture tests; CI runs the commit-message check over the PR's commits.
+- Automated: `check-docs.mjs` and `check-commit-message.mjs` fixture tests; the pre-push hook runs the commit-message check over the branch's commits.
 - Manual: a commit whose subject contains an em dash is rejected by the hook.
 
 ### AC-7: Lockstep release with changelog, tag, and the pin discipline
@@ -89,14 +89,14 @@ No file outside the frozen `docs/research/` and `docs/design/reviews/` directori
 - Automated: the release script's dry-run mode is tested against a fixture repo; the package-source test runs in `npm run check`.
 - Manual: cut `v0.0.1` at the end of M0 and confirm the tag and the pin commit exist.
 
-### AC-8: The srt smoke job proves the sandbox holds on CI ubuntu
+### AC-8: The srt project proves the sandbox holds locally where bwrap exists
 - Status: pending
 
-On `ubuntu-24.04` with bubblewrap and socat installed and `kernel.apparmor_restrict_unprivileged_userns=0`, the `srt` vitest project asserts that a child under `srt --settings <policy>` cannot read a denied path, cannot write outside `allowWrite`, cannot reach a host outside `allowedDomains`, and can reach the `127.0.0.2:<port>` alias; the job is skipped by path filter when nothing sandbox-related changed.
+On a linux host with bubblewrap and socat installed and `kernel.apparmor_restrict_unprivileged_userns=0`, the `srt` vitest project (`npm run test:srt`, part of `npm run check:all`) asserts that a child under `srt --settings <policy>` cannot read a denied path, cannot write outside `allowWrite`, cannot reach a host outside `allowedDomains`, and can reach the `127.0.0.2:<port>` alias; on a host without bwrap the project skips with a printed reason and never reports passed.
 
 **Verification**
 
-- Automated: the `srt-smoke` job is green on the slice PR; each assertion is one test.
+- Automated: `npm run test:srt` passes on the author's linux machine and its tail is pasted in the slice PR; each assertion is one test; the skip path is itself a `unit` test.
 
 ### AC-9: The spawner spike produced a decision record with measurements
 - Status: pending
@@ -111,21 +111,21 @@ Decision record `docs/design/decisions/0015-spawner.md` records, for the owned s
 ### AC-10: The model-lane gates spike produced a decision record and the chosen route
 - Status: pending
 
-Decision record `docs/design/decisions/0014-child-model-credential.md` records the pass or fail of gates (a) `baseUrl` plus `apiKey` override reaches a lane on the alias through srt's proxy for the anthropic and deepseek providers, (b) streaming and cache-read usage fields survive the hop unchanged, (c) which credential shape the lane injects, (d) request bodies are readable for tools count and `tool_choice`, and the chosen route (lane in v0, or the declared-degradation route with the lane in v0.5).
+Decision record `docs/design/decisions/0014-child-model-credential.md` records the pass or fail of gates (a) `baseUrl` plus `apiKey` override reaches a lane on the alias through srt's proxy for the openrouter provider (openai-completions shape) first and anthropic direct second, (b) streaming and cache-read usage fields survive the hop unchanged, (c) which credential shape the lane injects, (d) request bodies are readable for tools count and `tool_choice`, and the chosen route (lane in v0, or the declared-degradation route with the lane in v0.5).
 
 **Verification**
 
 - Automated: the gate probes are committed under `spikes/model-lane/` with a test that re-runs them when `IKEDA_SPIKES=1` and a key is present.
 - Manual: the human reads the record and closes the call.
 
-### AC-11: Security scanning runs on every PR
+### AC-11: Security checks run locally in the chain
 - Status: pending
 
-CI runs `npm audit --omit=dev` failing on high or critical, gitleaks with the repo's extra rules, and every third-party action is pinned by full SHA; installs use `--ignore-scripts`.
+Security checks run locally in the chain: `check:audit` runs `npm audit --omit=dev` failing on high or critical plus `npm audit signatures`, and `check:secrets` runs the gitleaks CLI over the commit range with the repo's `.gitleaks.toml`; both are in `npm run check:all` and the pre-push hook; installs use `--ignore-scripts`; there are no github actions to pin and no `renovate.json` (dependency bumps are human PRs found by `npm outdated`).
 
 **Verification**
 
-- Automated: the jobs are green on the slice PR; a test asserts every `uses:` in `.github/workflows/*.yml` is a 40-hex SHA.
+- Automated: `check:audit` and `check:secrets` exit 0 on the slice branch; a fixture test plants a fake provider key in a temp repo and asserts `check:secrets` exits 1 naming the rule; a fixture test asserts `check:audit` exits 1 on a recorded high advisory.
 
 ### AC-12: Norms and templates exist and are used
 - Status: pending
@@ -140,7 +140,7 @@ CI runs `npm audit --omit=dev` failing on high or critical, gitleaks with the re
 ### AC-13: Protocol schemas exist as typebox and validate against every pinned provider
 - Status: pending
 
-`packages/ikeda-comms/src/schemas/` defines the envelope, the six `CONSENSUS_*` messages and `NOTE`, the finding schema, decisions, attestations, session-token claims, and every run log entry kind as typebox schemas with derived types; a CI test validates every tool `parameters` schema ikeda registers against the constraints of every provider named in the model plans (for example `StringEnum` for google, no unsupported keywords for deepseek).
+`packages/ikeda-comms/src/schemas/` defines the envelope, the six `CONSENSUS_*` messages and `NOTE`, the finding schema, decisions, attestations, session-token claims, and every run log entry kind as typebox schemas with derived types; a `unit` test validates every tool `parameters` schema ikeda registers against the constraints of every provider named in the model plans (for example `StringEnum` for google, no unsupported keywords for deepseek).
 
 **Verification**
 
@@ -176,12 +176,12 @@ CI runs `npm audit --omit=dev` failing on high or critical, gitleaks with the re
 ### AC-17: Reseed, masking, and verified resume behave as specified
 - Status: pending
 
-`decideSessionAction` returns reseed when there is no warm session, no threshold, unknown occupancy, or occupancy at or above `min(cap, floor(0.80 × realWindow))` from pi-ai's catalog window (never a `[1m]` alias), and resume otherwise; `maskingPlan` masks at 25K-token occupancy steps keeping the last K turns; `verifyResume` compares leaf id and seq with the session file and requires a nonzero first-call cache read, counting a failure as a reseed.
+Before every spawn of a role with a recorded session, `decideSessionAction` returns reseed when there is no recorded session, no threshold, unknown occupancy, or occupancy at or above `min(cap, floor(0.80 × realWindow))` from pi-ai's catalog window (never a `[1m]` alias), and resume otherwise; a resume starts the fresh process with `--session <file>` and `verifyResume` compares leaf id and seq with the session file and requires a nonzero first-call cache read only when the gap since the last call is inside the provider's cache TTL, counting a failure as a reseed; `maskingPlan` masks at 25K-token occupancy steps keeping the last K turns across spawns.
 
 **Verification**
 
 - Automated: the twelve egg reseed tests ported; per-model threshold tests for deepseek-v4-flash and claude-opus-5 (800000 at 1M); masking-boundary determinism tests; resume outcome tests with fixture session files.
-- Manual: a warm child at 30 turns shows one masking step in its session file and no pi compaction entry.
+- Manual: a producer session at 30 turns across successive spawns shows one masking step in its session file and no pi compaction entry.
 
 ### AC-18: A child launches whole inside srt with a run-owned config dir and passes the in-child probes
 - Status: pending
@@ -190,7 +190,7 @@ CI runs `npm audit --omit=dev` failing on high or critical, gitleaks with the re
 
 **Verification**
 
-- Automated: the `srt` project's launcher test with the probe extension; skipped without bwrap; run in the CI srt job.
+- Automated: the `srt` project's launcher test with the probe extension; skipped without bwrap; run by `npm run test:srt` in `check:all`.
 
 ### AC-19: Policy renders from the role spec, guarantee classes are checked, degradations are declared
 - Status: pending
@@ -204,7 +204,7 @@ CI runs `npm audit --omit=dev` failing on high or critical, gitleaks with the re
 ### AC-20: The child's model credential never enters the child, or the degradation is declared
 - Status: pending
 
-With the model lane: the child's `models.json` routes its provider to `http://127.0.0.2:<port>` with the per-child token as `apiKey`, the lane injects the provider credential, streaming and cache usage fields pass unchanged, tools count and `tool_choice` are recorded, cost is priced with pi-ai's `calculateCost`, and a call past a per-run or per-role ceiling is refused with at most one call of overshoot. Without the lane (fallback route): the key is placed in the child, egress is allowlisted to the provider host only, and `summary.json` records the degradation.
+With the model lane: the child's `models.json` routes its provider (`openrouter`, the one v0 upstream at `https://openrouter.ai/api/v1`; anthropic direct stays as configuration) to `http://127.0.0.2:<port>` with the per-child token as `apiKey`, the lane injects the provider credential (`IKEDA_MODEL_API_KEY`), streaming and cache usage fields pass unchanged, tools count and `tool_choice` are recorded, cost is priced with pi-ai's `calculateCost`, and a call past a per-run or per-role ceiling is refused with at most one call of overshoot. Without the lane (fallback route): the key is placed in the child, egress is allowlisted to the provider host only, and `summary.json` records the degradation.
 
 **Verification**
 
@@ -255,7 +255,7 @@ The `model` vitest project contains `v0-acceptance.test.ts`, which runs the desi
 
 **Verification**
 
-- Automated: `IKEDA_MODEL_TESTS=1 npx vitest run --project model v0-acceptance` passes on the author's machine and in the manual `model-e2e` workflow; the run dir is attached to the PR as evidence.
+- Automated: `IKEDA_MODEL_TESTS=1 npx vitest run --project model v0-acceptance` passes on the author's machine as an opt-in local run on `openrouter/deepseek/deepseek-v4-flash-0731` with the developer's openrouter key; the run dir is attached to the PR as evidence.
 
 ### AC-26: The eval corpus and `ikeda eval` exist with clean diffs, injection cases, dispositions, and metrics
 - Status: pending
@@ -269,7 +269,7 @@ The `model` vitest project contains `v0-acceptance.test.ts`, which runs the desi
 ### AC-27: The thesis experiment ran and its result is recorded
 - Status: pending
 
-Over the bootstrapped corpus, a baseline arm (one opus 5 `/review`) and the swarm under the three model plans (all deepseek-v4-flash; deepseek lenses plus a different-family validator; cascade to opus on disagreement) each ran at least 5 times per arm; the report states precision, recall, cost, human minutes, tokens by role and model, cache-read fraction, strong-model calls, escalation rate, and wall clock with intervals; a decision record and the README record whether any plan beat the baseline on precision at equal or lower cost, or on recall at equal precision, or that none did.
+Over the bootstrapped corpus, a baseline arm (one `openrouter/anthropic/claude-opus-5` `/review`) and the swarm under the three model plans (all `openrouter/deepseek/deepseek-v4-flash-0731`; deepseek lenses plus a different-family validator on `openrouter/anthropic/claude-opus-5`; cascade to opus on disagreement), every arm through the model lane and the one openrouter key, each ran at least 5 times per arm; the report states precision, recall, cost, human minutes, tokens by role and model, cache-read fraction, strong-model calls, escalation rate, and wall clock with intervals; a decision record and the README record whether any plan beat the baseline on precision at equal or lower cost, or on recall at equal precision, or that none did.
 
 **Verification**
 
@@ -351,7 +351,7 @@ A `git` PATH shim in the producer sandbox lets the real commit run and emits a `
 ### AC-36: One implement slice runs end to end under BRC-lite, and salvage protects dirty trees
 - Status: pending
 
-With one producer, one verifier, and the routed lenses in one worktree, the producer's proposal is derived by the executor when its turn ends with HEAD moved (a `CONSENSUS_PROPOSE` at version+1 with `derived: true`; the explicit `propose` tool is optional), each review edge runs through the plane over the full delta, the executor appends the computed ACK or NACK, the verifier can NACK with a failing test, a NACK reaches the warm producer as `steer` (advisory notes as `follow_up`) without the producer blocking on review, a derived proposal with an empty attestation is NACKed with "attest which rows are done", superseded review edges are cancelled, convergence opens the phase gate, Feedback Contract dispositions are recorded, and a worktree reset snapshots the dirty tree to a local `ikeda/recovered/<run>/<scope>/<short_sha>` ref first (nothing is pushed).
+With one producer, one verifier, and the routed lenses in one worktree, the producer's proposal is derived by the executor when its turn ends with HEAD moved (a `CONSENSUS_PROPOSE` at version+1 with `derived: true`; the explicit `propose` tool is optional), each review edge runs through the plane over the full delta, the executor appends the computed ACK or NACK, the verifier can NACK with a failing test, a NACK payload (and advisory notes) reaches the producer in the envelope of its next spawn without the producer blocking on review (a producer with more work is respawned with a "continue" event while review runs on the earlier version), a derived proposal with an empty attestation is NACKed with "attest which rows are done", superseded review edges are cancelled, convergence opens the phase gate, Feedback Contract dispositions are recorded, and a worktree reset snapshots the dirty tree to a local `ikeda/recovered/<run>/<scope>/<short_sha>` ref first (nothing is pushed).
 
 **Verification**
 
@@ -421,15 +421,15 @@ Detectors are pure functions over a run snapshot (phase stall, child death, budg
 
 - Automated: detector tests over fixture snapshots; executor tests for each action's precedence (denied, barred, deduplicated, rate limited, executed).
 
-### AC-44: ikeda reviews ikeda's PRs without posting
+### AC-44: ikeda gates ikeda's slices
 - Status: pending
 
-`npm run review` runs the plane locally over the current branch and writes `review.md`; the PR template asks for its summary; a manual CI job runs the plane in advisory mode with the model secret and uploads `review.md` as an artifact; nothing posts.
+ikeda gates ikeda's slices: `ikeda review` (the plane over the current branch, `review.md` written) runs before every PR with the summary pasted into the PR body, and from v0.5 the verifier role runs the check chain host-side (`npm run check:all`) as the acceptance check on the plan's own slices, so a slice PR is a contract row ikeda verifies; nothing posts.
 
 **Verification**
 
-- Automated: the CI job is green on the slice PR and its artifact contains a verdict.
-- Manual: the slice PR's body carries its own review summary.
+- Automated: `scripts/review.test.mjs` runs `npm run review` under the recorded-results fake and asserts `review.md` carries a verdict; a `unit` test asserts the plan-slice acceptance check runs `npm run check:all` through the verifier's `runCheck` and marks the row `verified` only on exit 0.
+- Manual: the slice PR's body carries its own review summary and the `check:all` tail.
 
 ### AC-45: The v1 acceptance run over a real task passes
 - Status: pending
@@ -444,7 +444,7 @@ The refine, plan, and implement swarms run over a real task in a fixture repo en
 ### AC-46: Later items land behind a real consumer with their own acceptance
 - Status: pending
 
-Each M4 slice (`ikeda mcp`, attach and steer with the fleet widget, the wasm interpreter, the VM member type, github app installation tokens, the LiteLLM upstream, macos CI) names its consumer in its PR and passes its own automated check; none is required for v1.
+Each M4 slice (`ikeda mcp`, attach and steer with the fleet widget, the wasm interpreter, the VM member type, github app installation tokens, the LiteLLM upstream, macos validation by hand, the warm RPC child) names its consumer in its PR and passes its own automated check; none is required for v1.
 
 **Verification**
 
@@ -485,12 +485,12 @@ The default is an owned spawner. S-9 measures the three options and writes the r
 
 (none)
 
-### BL-4: Provider accounts and keys for the model tests
+### BL-4: One openrouter key for the model tests
 - Kind: external
 - Blocks: S-10, S-27, S-36, S-46, S-55
 - Status: open
 
-S-10's gates (a) and (b), the v0 acceptance test (S-55), the v0.5 acceptance test (S-36), and the v1 acceptance run (S-46) each need a provider key in the author's environment, and the thesis experiment needs opus 5 and deepseek-v4-flash keys with budget for at least 5 runs per arm over the corpus (the illustrative estimate in `docs/design/observability-and-cost.md` puts a swarm run well under one dollar and a baseline run at a few dollars); the keys live in the manual `model-e2e` workflow's secrets and the author's environment, never in the repo.
+One openrouter key (`IKEDA_MODEL_API_KEY` in the developer's environment, never in the repo) covers all testing: S-10's gates (a) and (b), the v0 acceptance test (S-55), the v0.5 acceptance test (S-36), and the v1 acceptance run (S-46) run on `openrouter/deepseek/deepseek-v4-flash-0731` (pi-ai catalog: 0.08 in, 0.18 out, 0.016 cache read per MTok, `pi-mono packages/ai/src/providers/data/openrouter.json`), and the thesis experiment's baseline arm and different-family validator use `openrouter/anthropic/claude-opus-5` through the same key when S-27 runs, with budget for at least 5 runs per arm over the corpus (the illustrative estimate in `docs/design/observability-and-cost.md` puts a swarm run well under one dollar and a baseline run at a few dollars). There is no repository secret; model tests are opt-in local runs. The anthropic direct provider stays supported by the lane as configuration.
 
 **Resolution**
 
@@ -525,17 +525,17 @@ Choosing the engine adds an engine adapter to S-20's dispatch stage, a task cons
 Confirm the default; the engine can be added later as the optional external member without reworking the plane.
 
 ### OQ-3: Lifecycle, warm child versus strict one-shot (decision 0016)
-- Status: open
+- Status: resolved
 
-Default: warm child within a slice cycle plus threshold reseed (founding decision 0006).
+Default: warm child within a slice cycle plus threshold reseed (founding decision 0006). Resolved 2026-08-18: one-shot per event with verified session resume; warm RPC child is the M4 optimization. Every spawn is a fresh pi process driven over RPC that resumes the role's session file (`--session <file>`) when the session-state record says so and the verified-resume checks pass (leaf id, seq, a nonzero first-call cache read only when the gap since the last call is inside the provider's cache TTL), else reseeds from the root; the executor keeps no live child handle between events; verdicts, NACK payloads, and notes are delivered in the next spawn's envelope; a producer with more work than one proposal is respawned with a "continue" event while review runs on the earlier version; mid-turn interruption does not exist in v0.5.
 
 **If resolved high**
 
-Strict one-shot drops the warm-resume, eviction, and masking parts of S-34 (they stay as pure functions in S-14 for later), and every producer event becomes a `--mode json` spawn from the root; lenses are one-shot in both options.
+The resolution moved S-34 (the warm RPC child: process kept alive between events, `follow_up` and `steer`, `new_session` reuse) from M2 to M4 as an optimization measured against one-shot on wall clock and cost, kept reseed, verified resume, and masking in S-18 for every spawn, and repointed S-33, S-35, S-43, and S-44 from S-34 to their real prerequisites; S-48 (attach and steer) still needs S-34.
 
 **Suggested action**
 
-Confirm the default; S-34 is the slice that would change.
+Recorded; the change is folded into S-18, S-34, S-36, and AC-17.
 
 ### OQ-4: BRC confirm in v0 (decision 0017)
 - Status: resolved
@@ -602,31 +602,31 @@ Posting adds a `post` render target, a gh verb, and a decision key as a new slic
 
 Confirm the default.
 
-### OQ-9: How CI runs the plan check
+### OQ-9: How the plan check runs on a machine without the python CLI
 - Status: open
 
-`npm run check:plan` needs the actionable-plans python CLI (python 3.11, three packages). Options: a `pip install git+https://github.com/Khan/actionable-plans` step in CI (private repo, needs a token), a vendored copy of the parser (python) under `scripts/`, or a typescript port of the parser inside ikeda-contracts (S-37 writes one anyway).
+`npm run check:plan` needs the actionable-plans python CLI (python 3.11, three packages). Options: a documented `pip install git+https://github.com/Khan/actionable-plans` step in `npm run setup` (private repo, needs a token), a vendored copy of the parser (python) under `scripts/`, or a typescript port of the parser inside ikeda-contracts (S-37 writes one anyway). There is no CI, so the question is only what the local chain does when the CLI is absent.
 
 **If resolved high**
 
-Choosing the typescript port makes the plan check depend on S-57 and leaves M0 and M1 with the local-only check; choosing the pip step needs a CI secret from M0.
+Choosing the typescript port makes the plan check depend on S-57 and leaves M0 and M1 with the local-only check; choosing the setup step needs the token on every developer machine from M0.
 
 **Suggested action**
 
-M0 ships the local-only check that skips when the CLI is absent (S-3); S-57 ports the parser and CI enforces from then.
+M0 ships the local-only check that skips when the CLI is absent (S-3); S-57 ports the parser and `npm run check` enforces from then.
 
-### OQ-10: Is a macos host available for CI
+### OQ-10: Is a macos host available for validation
 - Status: open
 
-Whole-process srt on macos (seatbelt around a node process that loads extensions) is untested; the srt smoke job runs on ubuntu only.
+Whole-process srt on macos (seatbelt around a node process that loads extensions) is untested; the srt project runs on the author's linux machine only. Track macos support and test it later; no macos validation before v1.
 
 **If resolved high**
 
-A macos runner adds S-53 earlier (after S-6) and may surface the seatbelt fallback (pi's `operations` seams plus a grep override) as an M1 task.
+A macos machine at hand moves S-53 earlier (after S-6) and may surface the seatbelt fallback (pi's `operations` seams plus a grep override) as an M1 task.
 
 **Suggested action**
 
-Keep S-53 in M4; document the gap in `docs/engineering/ci.md`; test on the author's macos machine by hand before v0.5 if one exists.
+Keep S-53 in M4; document the gap in `docs/engineering/ci.md` ("validation without CI"); test on a macos machine by hand when one exists, after v1.
 
 ### OQ-11: Is the bootstrapped corpus large enough to see precision differences
 - Status: open
@@ -661,13 +661,13 @@ Run S-27 as specified, report intervals, and let the record say inconclusive whe
 - **no_merge_path** (true): no role, lane, or tool may merge; `pr merge` stays absent from every allowlist.
 - **no_auto_approve** (true): unattended runs resolve from policy or stop; no default answer exists.
 - **policy_from_executor** (true): a child's policy is rendered from the role spec into the run dir and never read from the checkout.
-- **exact_pins** (true): every dependency and action is pinned to an exact version or sha, and every ported module names its source sha in `ports.json`.
+- **exact_pins** (true): every dependency is pinned to an exact version, and every ported module names its source sha in `ports.json`.
 - **pi_upstream_only** (true): pi is a pinned upstream release; no dependence on the local patched build or its hooks.
 - **prose_rules** (true): no em dashes, no bold outside plan grammar labels, no numbered lists, no attribution trailers, anywhere.
 
 ### Coordination Requirements
 
-The human closes BL-3 before S-15 merges and BL-2 before S-17 merges (both accepted on their defaults on 2026-08-18; the spikes decide the mechanism); BL-1 was resolved on 2026-08-18 (build from scratch), so S-8 and S-26 merge on the ports convention with no private code copied; keys for BL-4 exist before S-10's gates (a) and (b) run and before S-27, S-36, S-46, and S-55 run their model tests.
+The human closes BL-3 before S-15 merges and BL-2 before S-17 merges (both accepted on their defaults on 2026-08-18; the spikes decide the mechanism); BL-1 was resolved on 2026-08-18 (build from scratch), so S-8 and S-26 merge on the ports convention with no private code copied; the openrouter key of BL-4 exists in the developer's environment before S-10's gates (a) and (b) run and before S-27, S-36, S-46, and S-55 run their model tests (opt-in local runs; no CI, no repository secret).
 
 ### Risk R-1: The quality claim does not hold
 - Category: user_trust
@@ -818,7 +818,7 @@ The acceptance tests and the experiment call real providers.
 
 **Mitigation**
 
-The `model` project is opt-in, never runs on pull_request, and has per-run ceilings; recorded runs make replay tests free.
+The `model` project is opt-in (model tests are local runs on `openrouter/deepseek/deepseek-v4-flash-0731` with the developer's openrouter key, never part of `npm run check` or `check:all`) and has per-run ceilings; recorded runs make replay tests free.
 
 **Rollback**
 
@@ -1063,13 +1063,13 @@ Milestone M0: the PR-context checks (doc-touch and changelog), the plan check, t
 
 **Description**
 
-This PR (pull request) adds `scripts/check-doc-touch.mjs` (reads the ownership table from `docs/design/packages.md`, prints the touched-docs table to `$GITHUB_STEP_SUMMARY`, fails without a mapped doc or the `no-doc-change` label), `scripts/check-changelog.mjs` (`packages/**` changes need a `CHANGELOG.md` change or the `no-changelog` label), `scripts/check-plan.mjs` behind `npm run check:plan` (runs the actionable-plans lint, validate, and parse commands when the CLI (command-line interface) is on `PATH`, else prints "plan check skipped: actionable-plans not installed" and exits 0), materializes `.github/PULL_REQUEST_TEMPLATE.md`, the three issue templates, and `CODEOWNERS` from `docs/engineering/templates.md`, adds `AGENTS.md` with `CLAUDE.md` as a symlink, and regenerates `docs/plan/ikeda-plan.contract.json`. OQ-9 stays open: M0 ships the local-only plan check.
+This PR (pull request) adds `scripts/check-doc-touch.mjs` (reads the ownership table from `docs/design/packages.md`, prints the touched-docs table to stdout, fails without a mapped doc unless `--allow no-doc-change` is passed), `scripts/check-changelog.mjs` (`packages/**` changes need a `CHANGELOG.md` change unless `--allow no-changelog` is passed; both run in the pre-push hook over `origin/main...HEAD` from S-4 and the PR body states the reason for an `--allow`), `scripts/check-plan.mjs` behind `npm run check:plan` (runs the actionable-plans lint, validate, and parse commands when the CLI (command-line interface) is on `PATH`, else prints "plan check skipped: actionable-plans not installed" and exits 0), materializes `.github/PULL_REQUEST_TEMPLATE.md`, the three issue templates, and `CODEOWNERS` from `docs/engineering/templates.md`, adds `AGENTS.md` with `CLAUDE.md` as a symlink, and regenerates `docs/plan/ikeda-plan.contract.json`. OQ-9 stays open: M0 ships the local-only plan check.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; the `unit` project runs `scripts/check-doc-touch.test.mjs` (a fixture diff touching `packages/ikeda-review/src/x.ts` without `review-plane.md` fails, with it passes, with the label passes, and the summary table is printed), `scripts/check-changelog.test.mjs` (the same three outcomes over `CHANGELOG.md` and `no-changelog`), `scripts/check-plan.test.mjs` (skips cleanly with an empty `PATH`), and `scripts/check-templates.test.mjs` (every fenced block in `templates.md` whose heading names a `.github` path equals that file byte for byte, and `CLAUDE.md` is a symlink to `AGENTS.md`).
+`npm run check` passes; the `unit` project runs `scripts/check-doc-touch.test.mjs` (a fixture diff touching `packages/ikeda-review/src/x.ts` without `review-plane.md` fails, with it passes, with `--allow no-doc-change` passes, and the summary table is printed), `scripts/check-changelog.test.mjs` (the same three outcomes over `CHANGELOG.md` and `--allow no-changelog`), `scripts/check-plan.test.mjs` (skips cleanly with an empty `PATH`), and `scripts/check-templates.test.mjs` (every fenced block in `templates.md` whose heading names a `.github` path equals that file byte for byte, and `CLAUDE.md` is a symlink to `AGENTS.md`).
 
 **Manual verification**
 
@@ -1082,18 +1082,18 @@ This PR (pull request) adds `scripts/check-doc-touch.mjs` (reads the ownership t
 
 **Post-merge steps**
 
-- [ ] Add the labels `no-changelog`, `no-doc-change`, `bug`, `task`, `decision`, `security-relevant`, `pin-bump`, `good-first-slice` to the repository.
+- [ ] Add the labels `bug`, `task`, `decision`, `security-relevant`, `pin-bump`, `good-first-slice` to the repository.
 
 ### Task S-3-T-1: The three scripts and the .github files (coder)
 - Files: scripts/check-doc-touch.mjs,scripts/check-changelog.mjs,scripts/check-plan.mjs,.github/PULL_REQUEST_TEMPLATE.md,.github/ISSUE_TEMPLATE/,.github/CODEOWNERS,docs/plan/ikeda-plan.contract.json,package.json
 
 Effort: M
 Implements: docs/engineering/documentation.md, "The doc-touch norm and `scripts/check-doc-touch.mjs`"; docs/engineering/versioning-and-release.md, "Changelog"; docs/engineering/templates.md, "`.github/PULL_REQUEST_TEMPLATE.md`"
-Evidence: the job summary screenshot or text from a CI (continuous integration) run of the slice PR; `npm run check:plan` output.
+Evidence: the touched-docs table from the pre-push hook on the slice branch; `npm run check:plan` output.
 
 **Description**
 
-`check-doc-touch.mjs --base <ref> [--event <path>]`: `git diff --name-only <base>...HEAD`, parse the dash bullets under "Ownership table (for the docs check)" in `docs/design/packages.md` (left of `->` a glob, right of it doc names joined by `and` or `or`, both meaning any satisfies), map each changed path, print the markdown table (changed path, mapped docs, touched yes or no) to stdout, and exit 1 naming the first unmapped-and-untouched path unless the event payload's `pull_request.labels` carries `no-doc-change`. `check-changelog.mjs --base <ref> [--event <path>]`: fail when the diff touches `packages/**` and not `CHANGELOG.md`, unless `no-changelog` is present; a push to `main` (no event) skips. `check-plan.mjs`: locate `actionable-plans-lint`, `actionable-plans-validate`, `actionable-plans-parse` on `PATH`; run them over `docs/plan/ikeda-plan.md`, diff the parse output against `docs/plan/ikeda-plan.contract.json`, and fail on a difference; otherwise print the skip line and exit 0. Copy the fenced blocks of `docs/engineering/templates.md` byte for byte into `.github/PULL_REQUEST_TEMPLATE.md`, `.github/ISSUE_TEMPLATE/{bug,task,decision}.md`, and `.github/CODEOWNERS`. Add `check:plan` to `package.json` (not inside `check`; CI wires it in S-4 when the tooling question OQ-9 is settled).
+`check-doc-touch.mjs --base <ref> [--allow no-doc-change]`: `git diff --name-only <base>...HEAD`, parse the dash bullets under "Ownership table (for the docs check)" in `docs/design/packages.md` (left of `->` a glob, right of it doc names joined by `and` or `or`, both meaning any satisfies), map each changed path, print the markdown table (changed path, mapped docs, touched yes or no) to stdout, and exit 1 naming the first unmapped-and-untouched path unless `--allow no-doc-change` is passed. `check-changelog.mjs --base <ref> [--allow no-changelog]`: fail when the diff touches `packages/**` and not `CHANGELOG.md`, unless `--allow no-changelog` is passed; a run on `main` itself (no base) skips. `check-plan.mjs`: locate `actionable-plans-lint`, `actionable-plans-validate`, `actionable-plans-parse` on `PATH`; run them over `docs/plan/ikeda-plan.md`, diff the parse output against `docs/plan/ikeda-plan.contract.json`, and fail on a difference; otherwise print the skip line and exit 0. Copy the fenced blocks of `docs/engineering/templates.md` byte for byte into `.github/PULL_REQUEST_TEMPLATE.md`, `.github/ISSUE_TEMPLATE/{bug,task,decision}.md`, and `.github/CODEOWNERS`. Add `check:plan` to `package.json` (not inside `check` until OQ-9 is settled; S-57 moves it in).
 
 **Acceptance**
 
@@ -1112,7 +1112,7 @@ Evidence: `npx vitest run --project unit scripts` output.
 
 **Acceptance**
 
-A one-byte edit to a `.github` file fails the templates test; the three fixture tests cover pass, fail, and label outcomes.
+A one-byte edit to a `.github` file fails the templates test; the three fixture tests cover pass, fail, and `--allow` outcomes.
 
 ### Task S-3-T-3: AGENTS.md, templates and documentation docs finalized (documenter)
 - Files: AGENTS.md,CLAUDE.md,docs/engineering/documentation.md,docs/engineering/templates.md,docs/engineering/norms.md,CHANGELOG.md
@@ -1129,29 +1129,29 @@ Write `AGENTS.md` as the short form of `docs/engineering/norms.md` (reading orde
 
 `AGENTS.md` exists and `check:docs` passes over it; the `CODEOWNERS` handle is confirmed in `templates.md`; no "unverified" remains in the "`.github/CODEOWNERS`" section.
 
-## Slice S-4: CI: check job, docs, audit, gitleaks, renovate
+## Slice S-4: The local validation chain: check:all, check:audit, check:secrets, the pre-push hook, the PR-body norm
 - Depends on: S-2
 - Satisfies: AC-1, AC-11
 
-Milestone M0: github actions (the CI, continuous integration) runs `npm run check`, the PR-context checks, `npm audit`, and gitleaks on every PR with every action pinned by SHA, the manual `model-e2e` workflow exists disabled until S-55, and renovate is configured.
+Milestone M0: the local validation chain: `check:all` (`check` plus the `rpc`, `policy`, and `srt` projects), `check:audit` (`npm audit --omit=dev` failing on high or critical plus `npm audit signatures`), `check:secrets` (the gitleaks CLI over the commit range with the repo's `.gitleaks.toml`), the pre-push hook that runs the chain and the PR-context checks over `origin/main...HEAD`, the PR-body norm (the `check:all` tail pasted, and from v0 the `ikeda review` summary), and the ikeda-as-validator plan (S-45); the repo runs no github actions workflows, has no `renovate.json`, and pins no actions.
 
 ### PR
-- Title: Add ci.yml, model-e2e.yml, renovate.json, audit and gitleaks steps
+- Title: Add check:all, check:audit, check:secrets, the pre-push hook, PR norm
 
 **Description**
 
-This PR (pull request) writes `.github/workflows/ci.yml` from `docs/engineering/ci.md` with the `check` job running exactly `npm run check`, `permissions: read-all`, the `concurrency` group, the `pr-context checks` step, the `npm audit --omit=dev --audit-level=high` step, and a separate `gitleaks` job (gitleaks-action has no inputs, so the repo's root `.gitleaks.toml` is passed as `env: GITLEAKS_CONFIG` with `GITHUB_TOKEN` in `env` and `GITLEAKS_ENABLE_COMMENTS: false` under `permissions: read-all`; it scans the push's commit range); every `uses:` is a 40-hex SHA (secure hash algorithm commit id) with a version comment. `.github/workflows/model-e2e.yml` is `workflow_dispatch` only with the one secret `IKEDA_MODEL_API_KEY` and its job commented as disabled until S-55 enables it. `renovate.json` at the repo root follows `docs/engineering/ci.md` (`matchPackageNames` with regex entries, never the deprecated `matchPackagePatterns`). `scripts/check-actions-pinned.mjs` joins `check:pinned`. The `srt-smoke` job is added in S-6.
+This PR (pull request) writes the `check:all`, `check:audit`, and `check:secrets` scripts in `package.json` per `docs/engineering/ci.md` ("validation without CI") and `docs/engineering/security-scanning.md`: `check:all` runs `npm run check` then `vitest run --project rpc --project policy --project srt`; `check:audit` runs `npm audit --omit=dev --audit-level=high` with `.github/audit-allow.json` (expiring allow entries checked by `scripts/check-audit-allow.mjs`) and `npm audit signatures`; `check:secrets` runs the gitleaks CLI (`gitleaks git --config .gitleaks.toml --log-opts <base>..HEAD`, the binary found by the doctor and pinned by version in `docs/engineering/security-scanning.md`) over the branch's commits, skipping with a printed reason when the binary is absent. `.githooks/pre-push` runs `check:audit`, `check:secrets`, `check-doc-touch.mjs --base origin/main`, `check-changelog.mjs --base origin/main`, and `check-commit-message.mjs` over `origin/main..HEAD`, then `npm run check:all`; `npm run setup` installs it with the two S-2 hooks. `docs/engineering/templates.md` and the PR template gain the checklist item "the `check:all` tail is pasted below" and the "ikeda review summary" field that S-45 fills. There is no `ci.yml`, no `model-e2e.yml`, no `renovate.json`, and no actions-pinned check; dependency bumps are human PRs found by `npm outdated`.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes and the CI (continuous integration) job is green; the `unit` project runs `scripts/check-workflows.test.mjs`, which asserts every `uses:` in `.github/workflows/*.yml` matches `^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40} # v\d+\.\d+\.\d+$`, that the `check` job has a step whose `run` is exactly `npm run check`, that `model-e2e.yml` has no `pull_request` or `push` trigger, and that `permissions: read-all` is set at the top of both files; `scripts/check-actions-pinned.test.mjs` covers a tag ref fixture; the CI `check` job is green on the slice PR.
+`npm run check` passes and `npm run check:all` passes on the author's machine with its tail pasted in the PR body; the `unit` project runs `scripts/check-audit.test.mjs` (a recorded high advisory fixture fails; an expired allow entry fails; a clean fixture passes), `scripts/check-secrets.test.mjs` (a temp repo with a planted `sk-ant-` string in a commit fails naming the `provider-key-generic` rule; a clean temp repo passes; a missing binary skips with the reason), and `scripts/hooks.test.mjs` (a temp clone after `npm run setup` has `core.hooksPath` equal to `.githooks` and the pre-push script names `check:all`, `check:audit`, and `check:secrets`).
 
 **Manual verification**
 
-- [ ] The slice PR shows the `check` job and the `gitleaks` job green.
-- [ ] Enable renovate on the repository and confirm the first onboarding PR appears.
+- [ ] `git push` from a branch with a planted secret in its last commit is rejected by the pre-push hook naming the rule.
+- [ ] The slice PR body carries the `check:all` tail.
 
 **Pre-merge steps**
 
@@ -1159,41 +1159,41 @@ This PR (pull request) writes `.github/workflows/ci.yml` from `docs/engineering/
 
 **Post-merge steps**
 
-- [ ] Set branch protection on `main`: PR required, `check` required, linear history, no force push.
-- [ ] Enable the dependency graph in the repository settings.
+- [ ] Set branch protection on `main`: PR required, linear history, no force push (no status checks; the repo has no CI).
+- [ ] Enable the dependency graph in the repository settings so `npm audit` advisories surface on github as well.
 
-### Task S-4-T-1: The two workflows, renovate, gitleaks rules, and the actions-pinned check (coder)
-- Files: .github/workflows/ci.yml,.github/workflows/model-e2e.yml,renovate.json,.gitleaks.toml,.github/audit-allow.json,scripts/check-actions-pinned.mjs,scripts/check-audit-allow.mjs,package.json
+### Task S-4-T-1: check:all, check:audit, check:secrets, the gitleaks rules, and the pre-push hook (coder)
+- Files: package.json,.githooks/pre-push,.gitleaks.toml,.github/audit-allow.json,scripts/check-audit.mjs,scripts/check-secrets.mjs,scripts/check-audit-allow.mjs,scripts/setup.mjs
 
 Effort: S
-Implements: docs/engineering/ci.md, ".github/workflows/ci.yml"; docs/engineering/security-scanning.md, "gitleaks"; docs/engineering/security-scanning.md, "Actions pinned by SHA"
-Evidence: the green `check` job link; the resolved SHA list in the PR body.
+Implements: docs/engineering/ci.md, "The local chain is the single source"; docs/engineering/ci.md, "`check:audit` and `check:secrets`"; docs/engineering/ci.md, "The hooks"; docs/engineering/security-scanning.md, "gitleaks"
+Evidence: the `check:all` tail and the pre-push hook transcript in the PR body.
 
 **Description**
 
-Fill the `ci.yml` and `model-e2e.yml` snippets from `docs/engineering/ci.md` with the current 40-hex SHAs (secure hash algorithm commit ids) of `actions/checkout`, `actions/setup-node`, and `gitleaks/gitleaks-action` and their tags in a trailing comment; keep the `changes` job and the `srt-smoke` job out until S-6. `.gitleaks.toml` at the repo root extends the defaults with the `ikeda-session-token` and `provider-key-generic` rules and the allowlist from `docs/engineering/security-scanning.md` ("gitleaks"); the `gitleaks` job passes it as `env: GITLEAKS_CONFIG`. `.github/audit-allow.json` starts as `[]` and `scripts/check-audit-allow.mjs` fails on an expired entry. `scripts/check-actions-pinned.mjs` walks `.github/workflows/*.yml` and requires `<owner>/<repo>[/<path>]@<40 hex> # v<semver>` on every `uses:`; `check:pinned` runs it after `check-pinned-deps.mjs`. `renovate.json` at the root uses the presets and package rules from `docs/engineering/ci.md` ("renovate.json") with pi packages, typebox, and srt (sandbox-runtime) disabled.
+`check-audit.mjs` runs `npm audit --omit=dev --audit-level=high --json`, filters advisories against `.github/audit-allow.json` (each entry `{ advisory, until, reason }`; `check-audit-allow.mjs` fails on an expired `until`), then runs `npm audit signatures`, and exits 1 naming the first unallowed advisory. `check-secrets.mjs` locates the gitleaks binary (`GITLEAKS_BIN` or `PATH`), runs it over `<base>..HEAD` with `--config .gitleaks.toml` and `--no-banner`, exits 1 with the rule and file on a finding, and prints "secrets check skipped: gitleaks not installed" and exits 0 when the binary is absent (the doctor in S-5 reports it as a warning). `.gitleaks.toml` at the repo root extends the defaults with the `ikeda-session-token` and `provider-key-generic` rules and the allowlist from `docs/engineering/security-scanning.md` ("gitleaks"). `.githooks/pre-push` is a POSIX shell script that reads the pushed refs from stdin, resolves the base as `origin/main` (or the merge base), runs the PR-context checks and `check:audit`, `check:secrets`, then `npm run check:all`, and exits nonzero on the first failure; `setup.mjs` marks it executable. `.github/audit-allow.json` starts as `[]`.
 
 **Acceptance**
 
-The `check` job is green on the slice PR and its `run` step is exactly `npm run check`; `check:pinned` fails when a `uses:` is a tag; `model-e2e.yml` cannot run on `pull_request`.
+`check:audit`, `check:secrets`, and `check:all` are `package.json` scripts; the pre-push hook rejects a branch whose last commit plants `sk-ant-` followed by 20 characters, naming `provider-key-generic`; `check:secrets` skips with the printed reason when `GITLEAKS_BIN=/nonexistent`.
 
-### Task S-4-T-2: The workflow shape test (tester)
-- Files: scripts/check-workflows.test.mjs,scripts/check-actions-pinned.test.mjs,scripts/fixtures/workflows/
+### Task S-4-T-2: The audit, secrets, and hook tests (tester)
+- Files: scripts/check-audit.test.mjs,scripts/check-secrets.test.mjs,scripts/hooks.test.mjs,scripts/fixtures/audit/,scripts/fixtures/secrets/
 
 Effort: S
-Implements: docs/engineering/ci.md, "CI equals npm run check"
+Implements: docs/engineering/ci.md, "What a PR body carries"
 Evidence: test output in the PR body.
 
 **Description**
 
-Parse the two workflow files with a small yaml-free line scanner (node builtins only): collect every `uses:` value, the `run:` values of the `check` job, the `on:` block keys of `model-e2e.yml`, and the top-level `permissions:` line; assert per the Automated checks list. A fixture workflow with `actions/checkout@v4` fails `check-actions-pinned.mjs`.
+The audit test feeds recorded `npm audit --json` fixtures (a high advisory, an allowed one with a future `until`, an expired one, a clean report) to `check-audit.mjs` with the `npm` call injected; the secrets test builds a temp git repo, commits a planted key, and runs `check-secrets.mjs` against the real gitleaks binary when present (skipping with a reason otherwise), plus the `GITLEAKS_BIN=/nonexistent` skip case; the hooks test runs `npm run setup` in a temp clone and reads `core.hooksPath` and the hook script.
 
 **Acceptance**
 
-Changing the `check` step to `npm test` fails the test; a tag ref fails; the real workflows pass.
+Each case in Automated checks is one named test; the secrets test skips, never passes, without the binary.
 
-### Task S-4-T-3: ci.md and security-scanning.md carry the final yaml (documenter)
-- Files: docs/engineering/ci.md,docs/engineering/security-scanning.md,docs/engineering/README.md,CHANGELOG.md
+### Task S-4-T-3: ci.md as "validation without CI" and security-scanning.md confirmed against the scripts (documenter)
+- Files: docs/engineering/ci.md,docs/engineering/security-scanning.md,docs/engineering/templates.md,docs/engineering/README.md,CHANGELOG.md
 
 Effort: S
 Implements: docs/engineering/ci.md, "Discrepancies"; docs/engineering/security-scanning.md, "Discrepancies"
@@ -1201,11 +1201,11 @@ Evidence: the doc diff.
 
 **Description**
 
-Replace the placeholder SHAs in `ci.md` with the pinned ones, confirm both docs name the root `.gitleaks.toml`, the separate `gitleaks` job, the secret `IKEDA_MODEL_API_KEY`, `check-actions-pinned.mjs`, and `renovate.json` at the root as the code has them, note in `security-scanning.md` that `check-audit-allow.mjs` exists, and strike the workflow-SHA item from `docs/engineering/README.md` "Open until milestone 0".
+Confirm `ci.md` ("validation without CI") names the three scripts, the pre-push hook's order, and the PR-body norm as the code has them, confirm `security-scanning.md` names the root `.gitleaks.toml`, the gitleaks CLI invocation, `check-audit-allow.mjs`, and `npm audit signatures`, confirm the PR template checklist in `templates.md` carries the `check:all` tail item, and strike the CI items from `docs/engineering/README.md` "Open until milestone 0".
 
 **Acceptance**
 
-No `0000000000000000000000000000000000000000` remains in `ci.md`; the two docs name the root gitleaks path, the `gitleaks` job, and `IKEDA_MODEL_API_KEY`.
+No workflow file, `renovate`, or "actions pinned" wording remains in the two docs; `check:docs` passes.
 
 ## Slice S-5: Doctor and pins: PI_VERSION, package-source, srt pin, doctor module
 - Depends on: S-1
@@ -1284,29 +1284,28 @@ Render the install line and the settings entry into `onboarding.md` with `render
 
 The package-source test passes against the edited `onboarding.md`; no "unverified" remains on the srt pin line.
 
-## Slice S-6: srt smoke project and CI srt job
+## Slice S-6: srt smoke project (local, part of check:all)
 - Depends on: S-4
 - Satisfies: AC-8
 
-Milestone M0: the `srt` vitest project proves on CI (continuous integration) ubuntu that a process under srt (sandbox-runtime, `@anthropic-ai/sandbox-runtime`) with a rendered settings file cannot read a denied path, cannot write outside `allowWrite`, cannot reach a denied host, and can reach the `127.0.0.2:<port>` alias.
+Milestone M0: the `srt` vitest project proves on a linux host with bwrap that a process under srt (sandbox-runtime, `@anthropic-ai/sandbox-runtime`) with a rendered settings file cannot read a denied path, cannot write outside `allowWrite`, cannot reach a denied host, and can reach the `127.0.0.2:<port>` alias; it runs through `npm run test:srt` inside `check:all` and skips with a printed reason elsewhere.
 
 ### PR
-- Title: Add the srt smoke tests and the srt-smoke CI job
+- Title: Add the srt smoke tests to the srt project and check:all
 
 **Description**
 
-This PR (pull request) adds `packages/ikeda-sandbox/test/srt/smoke.test.ts`, which spawns `srt --settings <tmp> node -e "..."` with a fixture settings file (the renderer arrives in S-15) and asserts the four probes from inside the wrapped process, skipping with a printed reason when `bwrap`, `socat`, or the pinned srt is missing; and the `changes` and `srt-smoke` jobs in `ci.yml` (ubuntu-24.04, apt `bubblewrap socat ripgrep`, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, `npm run doctor`, `npm run test:srt`) gated by the path filter over `packages/ikeda-sandbox/`, `scripts/`, and `.github/`.
+This PR (pull request) adds `packages/ikeda-sandbox/test/srt/smoke.test.ts`, which spawns `srt --settings <tmp> node -e "..."` with a fixture settings file (the renderer arrives in S-15) and asserts the four probes from inside the wrapped process, skipping with a printed reason when `bwrap`, `socat`, or the pinned srt is missing; the prerequisites (apt `bubblewrap socat ripgrep`, `sysctl kernel.apparmor_restrict_unprivileged_userns=0`) are what the doctor checks and `docs/engineering/onboarding.md` lists, and there is no CI job or path filter.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; the `srt` project (`npm run test:srt`) has four tests, one per assertion (denied read fails, allowed write succeeds, denied host unreachable, alias port reachable through a listener the test binds on `127.0.0.2`), and the `srt-smoke` job is green on the slice PR; on a host without bwrap the project reports four skipped tests with the reason, never passed.
+`npm run check` passes; the `srt` project (`npm run test:srt`) has four tests, one per assertion (denied read fails, allowed write succeeds, denied host unreachable, alias port reachable through a listener the test binds on `127.0.0.2`), and its tail from the author's linux machine is pasted in the PR body; on a host without bwrap the project reports four skipped tests with the reason, never passed.
 
 **Manual verification**
 
-- [ ] On the author's linux machine `npm run test:srt` passes with bwrap present.
-- [ ] The slice PR shows `srt-smoke` ran (the path filter matched `packages/ikeda-sandbox/`).
+- [ ] On the author's linux machine `npm run test:srt` passes with bwrap present and `npm run check:all` includes it.
 
 **Pre-merge steps**
 
@@ -1314,22 +1313,22 @@ This PR (pull request) adds `packages/ikeda-sandbox/test/srt/smoke.test.ts`, whi
 
 **Post-merge steps**
 
-- [ ] Add `srt-smoke` to the required checks on `main`.
+(none)
 
-### Task S-6-T-1: The smoke test file, its fixture policy, and the srt-smoke job (coder)
-- Files: packages/ikeda-sandbox/test/srt/smoke.test.ts,packages/ikeda-sandbox/test/fixtures/srt/lens-readonly.settings.json,packages/ikeda-sandbox/test/srt/probe.js,.github/workflows/ci.yml,packages/ikeda-core/test/harness.ts
+### Task S-6-T-1: The smoke test file, its fixture policy, and the probe (coder)
+- Files: packages/ikeda-sandbox/test/srt/smoke.test.ts,packages/ikeda-sandbox/test/fixtures/srt/lens-readonly.settings.json,packages/ikeda-sandbox/test/srt/probe.js,packages/ikeda-core/test/harness.ts
 
 Effort: M
-Implements: docs/engineering/testing.md, "srt: the sandbox holds"; docs/engineering/ci.md, ".github/workflows/ci.yml"
-Evidence: the `srt-smoke` job log showing the four tests; the local `npm run test:srt` output with the bwrap version.
+Implements: docs/engineering/testing.md, "srt: the sandbox holds"; docs/engineering/ci.md, "A contributor without bubblewrap"
+Evidence: the local `npm run test:srt` output with the bwrap version.
 
 **Description**
 
-The fixture settings file uses only the keys `docs/design/sandbox-and-brokers.md` ("srt policy rendering") emits: `network.allowedDomains: ["127.0.0.2"]` (the bare alias; srt's config schema rejects `:port` suffixes in 0.0.49 and 0.0.67, so the lane's token check is the port boundary), `deniedDomains: []`, `allowLocalBinding: false`, `filesystem.allowWrite: [<tmp scratch>]`, `denyRead: [<tmp secret file>]`, `denyWrite: []`; the test substitutes absolute temp paths before writing it. `probe.js` runs inside the wrapped node and prints `{ deniedRead, allowedWrite, deniedHost, aliasPort }` as `"ok"` or `"fail"` after trying `readFile(SECRET)`, `writeFile(SCRATCH/x)`, `fetch("https://example.com")` with a 3-second timeout, and `fetch("http://127.0.0.2:" + PROBE_PORT)`. The test binds an HTTP listener on `127.0.0.2:0` first (skip with a reason when the alias does not bind), spawns `srtBin()` from the harness with `--settings`, and asserts the JSON. `harness.ts` gains `hasBwrap()`, `hasSocat()`, and `hasSrt()` returns false with a `skipReason()` string. `ci.yml` gains the `changes` job (a plain `git diff --name-only` filter) and the `srt-smoke` job exactly as `docs/engineering/ci.md` shows.
+The fixture settings file uses only the keys `docs/design/sandbox-and-brokers.md` ("srt policy rendering") emits: `network.allowedDomains: ["127.0.0.2"]` (the bare alias; srt's config schema rejects `:port` suffixes in 0.0.49 and 0.0.67, so the lane's token check is the port boundary), `deniedDomains: []`, `allowLocalBinding: false`, `filesystem.allowWrite: [<tmp scratch>]`, `denyRead: [<tmp secret file>]`, `denyWrite: []`; the test substitutes absolute temp paths before writing it. `probe.js` runs inside the wrapped node and prints `{ deniedRead, allowedWrite, deniedHost, aliasPort }` as `"ok"` or `"fail"` after trying `readFile(SECRET)`, `writeFile(SCRATCH/x)`, `fetch("https://example.com")` with a 3-second timeout, and `fetch("http://127.0.0.2:" + PROBE_PORT)`. The test binds an HTTP listener on `127.0.0.2:0` first (skip with a reason when the alias does not bind), spawns `srtBin()` from the harness with `--settings`, and asserts the JSON. `harness.ts` gains `hasBwrap()`, `hasSocat()`, and `hasSrt()` returns false with a `skipReason()` string.
 
 **Acceptance**
 
-`srt-smoke` is green on the slice PR; each of the four probes is one `it`; the project skips with a printed reason on a host missing any prerequisite.
+`npm run test:srt` passes on the author's linux machine; each of the four probes is one `it`; the project skips with a printed reason on a host missing any prerequisite.
 
 ### Task S-6-T-2: The probe assertions as separate tests and the skip path (tester)
 - Files: packages/ikeda-sandbox/test/srt/smoke.test.ts,packages/ikeda-sandbox/test/unit/harness-skip.test.ts
@@ -1355,11 +1354,11 @@ Evidence: the doc diff.
 
 **Description**
 
-Paste the observed job timing and the four test names into `ci.md` under the `srt-smoke` note, decide and record whether `package.json` and `package-lock.json` join the path filter (an "open until milestone 0" item), and update the `srt` skeleton in `testing.md` to the shipped file's shape.
+Paste the observed local timing and the four test names into `ci.md` under "A contributor without bubblewrap", strike the srt-job item from `docs/engineering/README.md` "Open until milestone 0", and update the `srt` skeleton in `testing.md` to the shipped file's shape.
 
 **Acceptance**
 
-The path-filter item is struck from `docs/engineering/README.md`; `testing.md`'s srt skeleton matches the shipped test's structure.
+The srt-job item is struck from `docs/engineering/README.md`; `testing.md`'s srt skeleton matches the shipped test's structure.
 
 ## Slice S-7: Release script, changelog move, tag, pin commit; cut v0.0.1
 - Depends on: S-5
@@ -1531,7 +1530,7 @@ This PR (pull request) adds `spikes/spawner/` with three launchers (`owned.ts`, 
 
 **Automated checks**
 
-`npm run check` passes (the spike files typecheck and lint); the `srt` project gains `spikes/spawner/spike.test.ts`, included by adding `spikes/**/*.test.ts` to the `srt` project's globs, which re-runs the three launchers and asserts the probe JSON when `IKEDA_SPIKES=1` and skips otherwise; the `srt-smoke` job runs it on the slice PR with `IKEDA_SPIKES=1` set for that step.
+`npm run check` passes (the spike files typecheck and lint); the `srt` project gains `spikes/spawner/spike.test.ts`, included by adding `spikes/**/*.test.ts` to the `srt` project's globs, which re-runs the three launchers and asserts the probe JSON when `IKEDA_SPIKES=1` and skips otherwise; the author runs it with `IKEDA_SPIKES=1 npm run test:srt` and pastes the tail in the PR body.
 
 **Manual verification**
 
@@ -1573,7 +1572,7 @@ Evidence: the test output under `IKEDA_SPIKES=1` on linux.
 
 **Acceptance**
 
-Four tests pass under `IKEDA_SPIKES=1` on the CI (continuous integration) srt runner and skip otherwise.
+Four tests pass under `IKEDA_SPIKES=1` on the author's linux machine and skip otherwise.
 
 ### Task S-9-T-3: Decision 0015 filled and the sandbox doc's discrepancies updated (documenter)
 - Files: docs/design/decisions/0015-spawner.md,docs/design/sandbox-and-brokers.md,CHANGELOG.md
@@ -1601,7 +1600,7 @@ Milestone M0: the model-lane spike answers gates (a) to (d) of decision 0014 (sr
 
 **Description**
 
-This PR (pull request) adds `spikes/model-lane/` with a minimal streaming reverse proxy (API is application programming interface) on `127.0.0.2`, a child `models.json` overriding `baseUrl` and `apiKey` for the anthropic and deepseek providers, and gate probes: (a) the request arrives at the lane through srt's proxy, (b) streaming and `cache_read_input_tokens` (and deepseek's cached-token field) arrive unchanged compared with a direct call, (c) which credential shape works (an API key; an OAuth token from `auth.json` recorded as unverified if none is at hand), (d) the body is readable for `tools` count and `tool_choice`. srt's config schema rejects `:port` suffixes in `allowedDomains` (0.0.49 and 0.0.67, `srt dist/sandbox/sandbox-config.js:12-14`), so the probes allowlist the bare `127.0.0.2` and the lane's token authorization is the port boundary; no suffix test exists. Decision 0014 is filled with the four results and the chosen route; the human closes BL-2.
+This PR (pull request) adds `spikes/model-lane/` with a minimal streaming reverse proxy (API is application programming interface) on `127.0.0.2`, a child `models.json` overriding `baseUrl` and `apiKey` for the openrouter provider (pi's native `openrouter`, openai-completions shape, tested first) and the anthropic direct provider (tested second), and gate probes: (a) the request arrives at the lane through srt's proxy, (b) streaming and the cached-token fields (`prompt_tokens_details.cached_tokens` on openrouter's openai-completions shape, `cache_read_input_tokens` on anthropic) arrive unchanged compared with a direct call, (c) which credential shape works (an API key; an OAuth token from `auth.json` recorded as unverified if none is at hand), (d) the body is readable for `tools` count and `tool_choice`. srt's config schema rejects `:port` suffixes in `allowedDomains` (0.0.49 and 0.0.67, `srt dist/sandbox/sandbox-config.js:12-14`), so the probes allowlist the bare `127.0.0.2` and the lane's token authorization is the port boundary; no suffix test exists. Decision 0014 is filled with the four results and the chosen route; the human closes BL-2.
 
 ### Validation
 
@@ -1630,7 +1629,7 @@ Evidence: the gate results table in `spikes/model-lane/README.md`; recorded requ
 
 **Description**
 
-`lane-probe.ts`: `node:http` server on `127.0.0.1:0` plus a `127.0.0.2` listener on the same port that reads the token from `x-api-key` or `Authorization`, buffers the JSON body, records `tools?.length` and `tool_choice`, replaces the header with the real key from `<PROVIDER>_API_KEY`, forwards to `https://api.anthropic.com` or `https://api.deepseek.com` with `undici`-free `node:https`, and pipes the SSE (server-sent events) stream back byte for byte while tee-ing it to a fixture file. `gate-a`: launch a pi child under srt with `models.json` pointing at the lane and a `-e` extension that sends one prompt; assert the lane saw the request and the child got a reply. `gate-b`: two identical prompts, direct and through the lane, on each provider; assert the second call's `cache_read_input_tokens` (anthropic) and `prompt_cache_hit_tokens` or `prompt_tokens_details.cached_tokens` (deepseek) are equal between the direct and laned paths and the streamed event sequence is unchanged. `gate-d`: a prompt whose tool registration yields `tools.length > 0`; assert the recorded count and `tool_choice`. `gate-c.md` records the credential shape tried and whether an OAuth token was available.
+`lane-probe.ts`: `node:http` server on `127.0.0.1:0` plus a `127.0.0.2` listener on the same port that reads the token from `x-api-key` or `Authorization`, buffers the JSON body, records `tools?.length` and `tool_choice`, replaces the header with the real key from `IKEDA_MODEL_API_KEY`, forwards to `https://openrouter.ai/api/v1` (first) or `https://api.anthropic.com` (second) with `undici`-free `node:https`, and pipes the SSE (server-sent events) stream back byte for byte while tee-ing it to a fixture file. `gate-a`: launch a pi child under srt with `models.json` pointing at the lane and a `-e` extension that sends one prompt; assert the lane saw the request and the child got a reply. `gate-b`: two identical prompts, direct and through the lane, on `openrouter/deepseek/deepseek-v4-flash-0731` first and on anthropic direct second; assert the second call's `prompt_tokens_details.cached_tokens` (openrouter, deepseek's automatic prefix caching, no breakpoints) and `cache_read_input_tokens` (anthropic) are equal between the direct and laned paths and the streamed event sequence is unchanged. `gate-d`: a prompt whose tool registration yields `tools.length > 0`; assert the recorded count and `tool_choice`. `gate-c.md` records the credential shape tried and whether an OAuth token was available.
 
 **Acceptance**
 
@@ -1670,7 +1669,7 @@ No `:port` bullet says "unverified"; 0014 states the route S-17 builds.
 - Depends on: S-2
 - Satisfies: AC-13
 
-Milestone M1: every wire shape in `docs/design/protocol.md` exists as a typebox schema with a derived type in `packages/ikeda-comms/src/schemas/`, and a CI (continuous integration) test validates every tool `parameters` schema ikeda registers against the constraints of every provider named in the model plans.
+Milestone M1: every wire shape in `docs/design/protocol.md` exists as a typebox schema with a derived type in `packages/ikeda-comms/src/schemas/`, and a `unit` test validates every tool `parameters` schema ikeda registers against the constraints of every provider named in the model plans.
 
 ### PR
 - Title: ikeda-comms schemas: envelope, messages, finding, decision, log, token
@@ -1911,7 +1910,7 @@ This PR (pull request; ACK and NACK are the acknowledge and negative-acknowledge
 
 **Automated checks**
 
-`npm run check` passes; the `unit` project runs `reseed.test.ts` (egg's 12 reseed tests by name; `deepseek/deepseek-v4-flash` and `anthropic/claude-opus-5` resolve to 800000, a 200000-window fixture model to 160000, a `[1m]` alias never widens, an unknown model yields no threshold and reseeds; a reseed yields no session id), `masking.test.ts` in ikeda-comms (the same messages give the same plan; steps at 25000 over the high-water mark; a step that fired stays fired when occupancy falls and re-crosses it; last K turns kept; an overflow result yields `reseed: overflow`), `resume.test.ts` (leaf mismatch, seq mismatch, `cacheRead === 0` inside the TTL window each fail with the check named; `cacheRead === 0` after the TTL passes on leaf plus seq; a match passes), and `memory.test.ts` (propose does not write; an injected fs that throws mid-write leaves the old file intact; caps; `memoryPath` throws on a missing or unsafe component).
+`npm run check` passes; the `unit` project runs `reseed.test.ts` (egg's 12 reseed tests by name; `openrouter/deepseek/deepseek-v4-flash-0731` and `openrouter/anthropic/claude-opus-5` resolve to 800000, a 200000-window fixture model to 160000, a `[1m]` alias never widens, an unknown model yields no threshold and reseeds; a reseed yields no session id), `masking.test.ts` in ikeda-comms (the same messages give the same plan; steps at 25000 over the high-water mark; a step that fired stays fired when occupancy falls and re-crosses it; last K turns kept; an overflow result yields `reseed: overflow`), `resume.test.ts` (leaf mismatch, seq mismatch, `cacheRead === 0` inside the TTL window each fail with the check named; `cacheRead === 0` after the TTL passes on leaf plus seq; a match passes), and `memory.test.ts` (propose does not write; an injected fs that throws mid-write leaves the old file intact; caps; `memoryPath` throws on a missing or unsafe component).
 
 **Manual verification**
 
@@ -1964,7 +1963,7 @@ Evidence: the doc diff.
 
 **Description**
 
-Confirm the reason tokens, the threshold formula, the masking placeholder text, the `state.json` shape, and the failed-resume log entry names against the code; where the code differs, edit the doc and add a Discrepancies bullet; note that the executor-side wiring of reseed (kill and respawn from the root in the same mode), verified resume (`resume { verified }` entries), and masking lands in S-18 for v0 children and that S-34 adds follow_up, steer, eviction, and the warm producer cycle.
+Confirm the reason tokens, the threshold formula, the masking placeholder text, the `state.json` shape, and the failed-resume log entry names against the code; where the code differs, edit the doc and add a Discrepancies bullet; note that the executor-side wiring of reseed (kill and respawn from the root in the same mode), verified resume (`resume { verified }` entries), and masking lands in S-18 for v0 children and that S-34 (M4) adds the warm RPC child as an optimization.
 
 **Acceptance**
 
@@ -2008,7 +2007,7 @@ This PR (pull request) builds the chosen spawner from decision 0015 as `packages
 
 Effort: L
 Implements: docs/design/sandbox-and-brokers.md, "The launcher"; docs/design/sandbox-and-brokers.md, "srt policy rendering"; docs/design/sandbox-and-brokers.md, "Guarantee classes"
-Evidence: the golden policy files; the `srt` project output from the CI (continuous integration) job with the five probe results; the child env dump from the launcher test.
+Evidence: the golden policy files; the `srt` project output from the author's machine with the five probe results; the child env dump from the launcher test.
 
 **Description**
 
@@ -2016,7 +2015,7 @@ Evidence: the golden policy files; the `srt` project output from the CI (continu
 
 **Acceptance**
 
-The unit goldens match; the `srt` launcher test passes on the CI runner with all five probes; a child never starts when srt init fails; the child env dump contains no credential variable.
+The unit goldens match; the `srt` launcher test passes on the author's linux machine with all five probes; a child never starts when srt init fails; the child env dump contains no credential variable.
 
 ### Task S-15-T-2: The probe extension, renderer goldens, refusal tests, and the srt launcher test (tester)
 - Files: packages/ikeda-client/test/probe-extension.ts,packages/ikeda-sandbox/test/unit/render-srt.test.ts,packages/ikeda-core/test/unit/render-role-policy.test.ts,packages/ikeda-core/test/unit/guarantees.test.ts,packages/ikeda-sandbox/test/unit/launch-env.test.ts,packages/ikeda-sandbox/test/srt/launcher.test.ts,packages/ikeda-sandbox/test/fixtures/policy/
@@ -2128,20 +2127,20 @@ Confirm the tool list, the events, the v0 transport, and the `ChildPolicy` field
 - Depends on: S-10
 - Satisfies: AC-20
 
-Milestone M1: children reach their provider only through the model lane on the `127.0.0.2` alias with the credential injected outside the sandbox, usage parsed and priced with `calculateCost`, per-run and per-role ceilings refusing with one call of overshoot, and every call in `ledger.jsonl`; or, if BL-2 chose the fallback route, the key sits in the child with egress allowlisted to the provider host and the degradation is declared.
+Milestone M1: children reach their provider only through the model lane on the `127.0.0.2` alias (the child's `models.json` routes the `openrouter` provider through the lane; openrouter at `https://openrouter.ai/api/v1` is the one v0 upstream and anthropic direct stays as configuration) with the credential injected outside the sandbox, usage parsed and priced with `calculateCost`, per-run and per-role ceilings refusing with one call of overshoot, and every call in `ledger.jsonl`; or, if BL-2 chose the fallback route, the key sits in the child with egress allowlisted to the provider host and the degradation is declared.
 
 ### PR
 - Title: Model lane: streaming proxy, credential injection, ledger, ceilings
 
 **Description**
 
-This PR (pull request; API is application programming interface) implements `packages/ikeda-sandbox/src/broker/{broker,lane-model,usage-parsers,ledger,ceilings}.ts` per `docs/design/sandbox-and-brokers.md` ("The model lane") and `docs/design/observability-and-cost.md` ("The ledger", "Ceilings"): `createBroker` with a listener per lane on `127.0.0.1:0` and `127.0.0.2` at the same port; per request a constant-time token check, the model id checked against the role's providers, the body buffered (32 MiB) and `toolsCount` and `toolChoice` recorded, the ceiling check on spend so far with a `402 ikeda_ceiling` refusal, the credential header replaced from `<PROVIDER>_API_KEY` or the parent's `auth.json` API key, the SSE (server-sent events) stream piped back byte for byte, usage parsed per api family with any field pi-ai does not read flagged `unverified`, `calculateCost` from pi-ai, and a fsynced `LedgerEntry` per call. `degraded-route.ts` is the fallback module: the real key in `models.json`, the provider host in the srt (sandbox-runtime) allowlist, and the degradation record; only one of the two is wired per the BL-2 resolution and both are tested.
+This PR (pull request; API is application programming interface) implements `packages/ikeda-sandbox/src/broker/{broker,lane-model,usage-parsers,ledger,ceilings}.ts` per `docs/design/sandbox-and-brokers.md` ("The model lane") and `docs/design/observability-and-cost.md` ("The ledger", "Ceilings"): `createBroker` with a listener per lane on `127.0.0.1:0` and `127.0.0.2` at the same port; per request a constant-time token check, the model id checked against the role's providers, the body buffered (32 MiB) and `toolsCount` and `toolChoice` recorded, the ceiling check on spend so far with a `402 ikeda_ceiling` refusal, the credential header replaced from `IKEDA_MODEL_API_KEY` (the one openrouter key; per-provider `<PROVIDER>_API_KEY` or the parent's `auth.json` API key when a plan configures anthropic direct), the SSE (server-sent events) stream piped back byte for byte, usage parsed per api family with any field pi-ai does not read flagged `unverified`, `calculateCost` from pi-ai, and a fsynced `LedgerEntry` per call. `degraded-route.ts` is the fallback module: the real key in `models.json`, the provider host in the srt (sandbox-runtime) allowlist, and the degradation record; only one of the two is wired per the BL-2 resolution and both are tested.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; the `unit` project runs `lane-model.test.ts` with a fake upstream (streaming passthrough byte for byte, `x-api-key` and `Authorization` header replacement, a wrong token gets 403 before any upstream call, a model outside the role policy gets 400, `toolsCount` and `toolChoice` recorded, usage parsed for anthropic-messages and openai-completions fixtures equal to pi-ai's parse of the same bytes), `ceilings.test.ts` (spend at the ceiling refuses; one micro-dollar below allows; the allowed call may overshoot and the next refuses; role and run independently; resume rebuilds spend from the ledger; the preflight refuses a roster whose ceilings sum past the run ceiling), `ledger.test.ts` (fixed clock gives identical bytes across two runs, `seq` gapless, fsync observed before the response is released, refused calls produce entries), `cost-golden.test.ts` (each catalog row in the observability doc's table against a fixed `Usage`), and `degraded-route.test.ts` (the degradation record shape and the allowlist entry); the `srt` project runs `lane-under-srt.test.ts` (a child under the lane cannot read any key file and its second call after a `402` is not forwarded).
+`npm run check` passes; the `unit` project runs `lane-model.test.ts` with a fake upstream (streaming passthrough byte for byte, `x-api-key` and `Authorization` header replacement, a wrong token gets 403 before any upstream call, a model outside the role policy gets 400, `toolsCount` and `toolChoice` recorded, usage parsed for the openrouter openai-completions fixtures and the anthropic-messages fixtures equal to pi-ai's parse of the same bytes), `ceilings.test.ts` (spend at the ceiling refuses; one micro-dollar below allows; the allowed call may overshoot and the next refuses; role and run independently; resume rebuilds spend from the ledger; the preflight refuses a roster whose ceilings sum past the run ceiling), `ledger.test.ts` (fixed clock gives identical bytes across two runs, `seq` gapless, fsync observed before the response is released, refused calls produce entries), `cost-golden.test.ts` (each catalog row in the observability doc's table against a fixed `Usage`), and `degraded-route.test.ts` (the degradation record shape and the allowlist entry); the `srt` project runs `lane-under-srt.test.ts` (a child under the lane cannot read any key file and its second call after a `402` is not forwarded).
 
 **Manual verification**
 
@@ -2165,11 +2164,11 @@ Evidence: `unit` and `srt` output; a redacted ledger from a real call in the PR 
 
 **Description**
 
-`broker.ts`: `createBroker({ tokens, config, auditAppend, clock, fs })` returning `{ startLane(kind, options): { port }, stop() }`, the alias listener pattern, `MAX_IN_FLIGHT = 32`, `REQUEST_TIMEOUT_MS = 120000`, 503 and 504, and one audit line per decision appended to `<run>/audit.jsonl` (never the run log). `lane-model.ts`: per provider an upstream host from pi-ai's catalog, the request pipeline in the doc's order (authenticate, model check, buffer body and record `toolsCount`, `toolChoice`, endpoint, ceiling check, inject and forward, stream back, parse usage, price, append ledger). `usage-parsers.ts`: `parseAnthropicMessages(events)` reading `message_start` and `message_delta` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) and `parseOpenAiCompletions(chunks)` (`prompt_tokens`, `completion_tokens`, `prompt_tokens_details.cached_tokens` else `prompt_cache_hit_tokens`, `prompt_tokens_details.cache_write_tokens`), each returning pi-ai's `Usage` plus `unverifiedFields: string[]`. `ledger.ts`: the `LedgerEntry` type from the observability doc, one writer, append then fsync then release, `seq` from the file on open. `ceilings.ts`: `checkCeiling({ spentRun, spentRole, runCeiling, roleCeiling, estimate })` returning `{ decision, projected }`, `preflight(roster, runCeiling)`, and `rebuildSpend(ledgerPath)`. `degraded-route.ts`: `renderDegradedRoute(policy, key)` returning the `models.json` with the real key, the allowlist host, and the `degradations` entry `{ resource: "credentials", required: "blocked-before", available: "advisory", mechanism: "model-key-in-child" }`.
+`broker.ts`: `createBroker({ tokens, config, auditAppend, clock, fs })` returning `{ startLane(kind, options): { port }, stop() }`, the alias listener pattern, `MAX_IN_FLIGHT = 32`, `REQUEST_TIMEOUT_MS = 120000`, 503 and 504, and one audit line per decision appended to `<run>/audit.jsonl` (never the run log). `lane-model.ts`: openrouter (`https://openrouter.ai/api/v1`, pi's native `openrouter` provider, openai-completions shape) as the one v0 upstream, with anthropic direct (`https://api.anthropic.com`) supported as configuration and any other provider's host taken from pi-ai's catalog, the request pipeline in the doc's order (authenticate, model check, buffer body and record `toolsCount`, `toolChoice`, endpoint, ceiling check, inject and forward, stream back, parse usage, price, append ledger). `usage-parsers.ts`: `parseAnthropicMessages(events)` reading `message_start` and `message_delta` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) and `parseOpenAiCompletions(chunks)` (`prompt_tokens`, `completion_tokens`, `prompt_tokens_details.cached_tokens` else `prompt_cache_hit_tokens`, `prompt_tokens_details.cache_write_tokens`), each returning pi-ai's `Usage` plus `unverifiedFields: string[]`. `ledger.ts`: the `LedgerEntry` type from the observability doc, one writer, append then fsync then release, `seq` from the file on open. `ceilings.ts`: `checkCeiling({ spentRun, spentRole, runCeiling, roleCeiling, estimate })` returning `{ decision, projected }`, `preflight(roster, runCeiling)`, and `rebuildSpend(ledgerPath)`. `degraded-route.ts`: `renderDegradedRoute(policy, key)` returning the `models.json` with the real key, the allowlist host, and the `degradations` entry `{ resource: "credentials", required: "blocked-before", available: "advisory", mechanism: "model-key-in-child" }`.
 
 **Acceptance**
 
-The Automated checks list passes; a request body is forwarded unmodified (byte compare in the fake-upstream test); every literal price is absent from `packages/ikeda-sandbox/src` (`grep -n "0\.14\|6\.25"` finds nothing outside tests); the `402` body is `{ error: "ceiling", scope, spent, ceiling }`; the lane only writes the ledger, and the executor appends the `ceiling` run-log entry when it sees the refusal event.
+The Automated checks list passes; a request body is forwarded unmodified (byte compare in the fake-upstream test); every literal price is absent from `packages/ikeda-sandbox/src` (`grep -n "0\.08\|0\.18\|0\.016"` finds nothing outside tests); the `402` body is `{ error: "ceiling", scope, spent, ceiling }`; the lane only writes the ledger, and the executor appends the `ceiling` run-log entry when it sees the refusal event.
 
 ### Task S-17-T-2: Fake-upstream tests, ceiling boundaries, ledger determinism, and the srt key test (tester)
 - Files: packages/ikeda-sandbox/test/unit/lane-model.test.ts,packages/ikeda-sandbox/test/unit/ceilings.test.ts,packages/ikeda-sandbox/test/unit/ledger.test.ts,packages/ikeda-sandbox/test/unit/cost-golden.test.ts,packages/ikeda-sandbox/test/unit/degraded-route.test.ts,packages/ikeda-sandbox/test/srt/lane-under-srt.test.ts,packages/ikeda-sandbox/test/fixtures/upstream/
@@ -2180,7 +2179,7 @@ Evidence: test names in the output.
 
 **Description**
 
-The fake upstream is a `node:http` server that replays recorded SSE fixtures under `test/fixtures/upstream/{anthropic,deepseek}/` (from S-10's captures, keys redacted) and records the headers it received; the ceiling tests drive `checkCeiling` and the lane with a scripted ledger; the ledger test injects a clock and an `fs` fake; the golden test uses pi-ai's `calculateCost` with the catalog rows named in the observability doc's table; the srt test launches a child through the lane with a decoy key file in the home dir listed in `denyRead` and asserts `readFile` fails and that after a forced `402` the fake upstream received no second request.
+The fake upstream is a `node:http` server that replays recorded SSE fixtures under `test/fixtures/upstream/{openrouter,anthropic}/` (from S-10's captures, keys redacted) and records the headers it received; the ceiling tests drive `checkCeiling` and the lane with a scripted ledger; the ledger test injects a clock and an `fs` fake; the golden test uses pi-ai's `calculateCost` with the catalog rows named in the observability doc's table; the srt test launches a child through the lane with a decoy key file in the home dir listed in `denyRead` and asserts `readFile` fails and that after a forced `402` the fake upstream received no second request.
 
 **Acceptance**
 
@@ -2195,24 +2194,24 @@ Evidence: the doc diff.
 
 **Description**
 
-Mark which route shipped (lane or fallback) in both sections and in 0014's Consequences, resolve the "unverified" notes on deepseek's cache field and pi's retry of a `402` with what the fixtures and the srt test showed, and reconcile the `LedgerEntry` fields with `ledger.ts`.
+Mark which route shipped (lane or fallback) in both sections and in 0014's Consequences, state openrouter as the one v0 upstream with anthropic direct as configuration, resolve the "unverified" notes on deepseek's cache field through openrouter and pi's retry of a `402` with what the fixtures and the srt test showed, and reconcile the `LedgerEntry` fields with `ledger.ts`.
 
 **Acceptance**
 
 Both sections state the shipped route; the two "unverified" notes are resolved or restated with the reason they remain.
 
-## Slice S-18: Executor core: run dir, spawn contract wiring, RPC child handle, event loop, ikeda run/status
+## Slice S-18: Executor core: run dir, spawn contract wiring, one-shot RPC spawns, event loop, ikeda run/status
 - Depends on: S-16
-- Satisfies: AC-25, AC-28
+- Satisfies: AC-17, AC-25, AC-28
 
-Milestone M1: `createRun`, `resumeRun`, `Run.step`, `Run.status`, the run dir with `run.json` and the lock, the pure `spawn` plan with its recorded hashes, `launch` returning a `ChildHandle` over pi's RPC (remote procedure call) client, and `ikeda run` and `ikeda status` exist; this is the executor half of the v0 acceptance test and the recording half of replay.
+Milestone M1: `createRun`, `resumeRun`, `Run.step`, `Run.status`, the run dir with `run.json` and the lock, the pure `spawn` plan with its recorded hashes, `launch` returning a `ChildHandle` that wraps one RPC-driven spawn (remote procedure call, pi's `--mode rpc`) from launch to `agent_end` and is dropped afterwards, and `ikeda run` and `ikeda status` exist; this is the executor half of the v0 acceptance test and the recording half of replay.
 
 ### PR
-- Title: Executor core: run dir, spawn plan, launch, child handle, run/status
+- Title: Executor core: run dir, spawn plan, one-shot launch, run/status
 
 **Description**
 
-This PR (pull request; srt is sandbox-runtime, `@anthropic-ai/sandbox-runtime`; CLI is command-line interface) implements `packages/ikeda-core/src/run/{create,resume,step,status,lock}.ts` and `src/spawn/{plan,launch,child-handle}.ts` per `docs/design/architecture.md` ("Data flow", "Run dir layout", "Failure model") and `docs/design/context-discipline.md` ("The spawn contract", "The reseed bound", "Verified resume"): `createRun` writes `~/.ikeda/runs/<run-id>/run.json`, takes the `proper-lockfile` lock, appends `run.start`; `spawn(roleSpec, runState, event, memory): SpawnPlan` is pure and returns root bytes, envelope bytes, delta recipe, memory excerpt, evidence tail, tool set, model, policy, config dir contents, and `spawnHash`; `launch(plan)` writes the config dir, the srt file, and the memory excerpt, appends `spawn.plan` and `spawn.launch`, calls S-15's launcher, and wraps the streams in a `ChildHandle` (an `RpcClient` wrapper with `prompt`, `followUp`, `steer`, `getEntries(since)` cursor, `waitForIdle`, `stop`) that streams `child.event` references into the log; `Run.step()` processes the next event; `Run.status()` reads without a lock; `ikeda run <swarm> [--checkout]` and `ikeda status <run>` are wired in `cli.ts`. The slice also wires reseed (kill and respawn from the root in the same mode the child ran), verified resume, and the masking plan for v0 children (T-4), the role budgets beyond USD and the per-run child caps with shedding and projected-spend refusal (T-5), and tests crash-resume from the log (T-6); S-34 adds follow_up, steer, eviction, and the warm producer cycle. It assumes OQ-1's default (the deterministic executor).
+This PR (pull request; srt is sandbox-runtime, `@anthropic-ai/sandbox-runtime`; CLI is command-line interface) implements `packages/ikeda-core/src/run/{create,resume,step,status,lock}.ts` and `src/spawn/{plan,launch,child-handle}.ts` per `docs/design/architecture.md` ("Data flow", "Run dir layout", "Failure model") and `docs/design/context-discipline.md` ("The spawn contract", "The reseed bound", "Verified resume"): `createRun` writes `~/.ikeda/runs/<run-id>/run.json`, takes the `proper-lockfile` lock, appends `run.start`; `spawn(roleSpec, runState, event, memory): SpawnPlan` is pure and returns root bytes, envelope bytes, delta recipe, memory excerpt, evidence tail, tool set, model, policy, config dir contents, and `spawnHash`; `launch(plan)` writes the config dir, the srt file, and the memory excerpt, appends `spawn.plan` and `spawn.launch`, calls S-15's launcher, and wraps the streams in a `ChildHandle` (an `RpcClient` wrapper with `prompt`, `getEntries(since)` cursor, `waitForIdle`, `stop`; one handle per spawn, dropped at `agent_end` or exit, no live handle kept between events) that streams `child.event` references into the log; `Run.step()` processes the next event; `Run.status()` reads without a lock; `ikeda run <swarm> [--checkout]` and `ikeda status <run>` are wired in `cli.ts`. The slice also wires reseed, verified resume, and the masking plan for every spawn (T-4: each event spawns a fresh process that resumes the role's session file when the checks pass and reseeds from the root otherwise, with `ikeda evict` and `ikeda resume` in the CLI), the role budgets beyond USD and the per-run child caps with shedding and projected-spend refusal (T-5), and tests crash-resume from the log (T-6); the warm RPC child (process kept alive between events, `follow_up` and `steer`) is S-34 in M4. It follows OQ-1's resolution (the deterministic executor) and OQ-3's (one-shot per event with verified session resume).
 
 ### Validation
 
@@ -2273,14 +2272,14 @@ Evidence: the doc diff.
 
 **Description**
 
-Confirm the data flow's entry order, the `SpawnPlan` fields, the `ChildHandle` methods, the reseed, resume, mask, shed, and `executor.event` entries, the budget fields, and the CLI subcommands that now work (`run`, `status`, `doctor`; `resume`, `evict`, `attach`, `steer`, `replay`, `eval`, `mcp` print "not yet"); record the human's OQ-1 confirmation in decision 0012 (status and date); update `packages.md` "ikeda-core" if a module name moved.
+Confirm the data flow's entry order, the `SpawnPlan` fields, the `ChildHandle` methods (one handle per spawn), the reseed, resume, evict, mask, shed, and `executor.event` entries, the budget fields, and the CLI subcommands that now work (`run`, `status`, `doctor`, `resume`, `evict`; `attach`, `steer`, `replay`, `eval`, `mcp` print "not yet"); record the human's OQ-1 and OQ-3 resolutions in decisions 0012 and 0016 (status and date); update `packages.md` "ikeda-core" if a module name moved.
 
 **Acceptance**
 
-`architecture.md` "Data flow" matches the log entry order the test asserts; 0012 records the confirmation.
+`architecture.md` "Data flow" matches the log entry order the test asserts; 0012 and 0016 record the resolutions.
 
-### Task S-18-T-4: Reseed, verified resume, and the masking plan wired for v0 children (coder)
-- Files: packages/ikeda-core/src/spawn/lifecycle.ts,packages/ikeda-core/src/run/resume.ts,packages/ikeda-core/src/run/step.ts,packages/ikeda-core/src/spawn/child-handle.ts,packages/ikeda-core/test/plugin/lifecycle-v0.test.ts
+### Task S-18-T-4: Reseed, verified resume, and the masking plan wired for every spawn (coder)
+- Files: packages/ikeda-core/src/spawn/lifecycle.ts,packages/ikeda-core/src/spawn/evict.ts,packages/ikeda-core/src/run/resume.ts,packages/ikeda-core/src/run/step.ts,packages/ikeda-core/src/spawn/child-handle.ts,packages/ikeda-core/src/context/session-state.ts,packages/ikeda-core/src/cli.ts,packages/ikeda-core/test/plugin/lifecycle-v0.test.ts
 
 Effort: M
 Implements: docs/design/context-discipline.md, "The reseed bound"; docs/design/context-discipline.md, "Verified resume"; docs/design/context-discipline.md, "The pi mapping"
@@ -2288,11 +2287,11 @@ Evidence: `plugin` test names; a log excerpt showing `reseed`, `resume { verifie
 
 **Description**
 
-`lifecycle.ts` (its first half; S-34 adds `deliver` for warm producers): before each prompt to a role that has a recorded session the executor reads occupancy from the session-state record, computes the threshold with S-14's `thresholdFor` and the model plan's `reseedCap`, and calls `decideSessionAction`; on `resume: false` it appends `reseed { role, reason }`, kills the process tree, and respawns from the root in the same mode the child ran (RPC stays RPC; the `--mode json` one-shot is only the recovery path after an abnormal exit, recorded as `child.exit`). `resume.ts`: `resumeRun` restarts each recorded session with `--session <file>` and, before the first prompt, calls `verifyResume` with the `get_entries` result, the run log seq, the first call's usage, and the gap since the last call against the provider's cache TTL; it appends `resume { role, verified }` and a failed check reseeds. The executor recomputes `maskingPlan` (ikeda-comms) from `get_entries` over the high-water mark after every event, appends `mask { role, boundary }` for each newly fired step, and passes the fired steps back in the child's `policy.json` on respawn so the child never fires a step twice.
+`lifecycle.ts` exports `prepareSpawn(run, role, event): SpawnMode`: before every spawn of a role that has a recorded session (`<run>/sessions/<role>/state.json`) the executor reads occupancy from the record, computes the threshold with S-14's `thresholdFor` and the model plan's `reseedCap`, and calls `decideSessionAction`; on `resume: true` the fresh process starts with `--session <file>` and the envelope for the event (a verdict, a NACK payload, notes, or a "continue") as its prompt, and before that prompt `verifyResume` runs over the `get_entries` result, the run log seq, the first call's usage, and the gap since the last call against the provider's cache TTL, appending `resume { role, verified }` and reseeding on failure; on `resume: false` it appends `reseed { role, reason }` and starts from the root (the `--mode json` spawn is only the recovery path after an abnormal exit, recorded as `child.exit`). No process is kept alive between events: the handle is dropped at `agent_end` and the record's `seq`, `leafId`, and `occupancy` are written by `session-state.ts` (`writeSessionState`: temp, fsync, rename). `resume.ts`: `resumeRun` reduces the log and re-takes the lock; the next spawn of each role goes through the same `prepareSpawn`. `evict.ts` exports `evict(runDir, role)` (delete the record, rename the session file to `<file>.evicted`, log `evict`) and `cli.ts` exposes `ikeda evict <run> <role>` and `ikeda resume <run>`. The executor recomputes `maskingPlan` (ikeda-comms) from `get_entries` over the high-water mark after every event, appends `mask { role, boundary }` for each newly fired step, and passes the fired steps back in the child's `policy.json` on the next spawn so the child never fires a step twice.
 
 **Acceptance**
 
-A fixture role crossing a `reseedCap` of 2000 tokens yields `reseed` with reason `at_or_above_threshold` and a new session file in the same mode; a tampered `leafId` on resume yields `resume { verified: false }` then `reseed`; a resume after a gap longer than the TTL with `cacheRead === 0` yields `resume { verified: true }`; a masking fixture whose occupancy falls back below a fired step appends one `mask` entry only.
+A fixture role crossing a `reseedCap` of 2000 tokens yields `reseed` with reason `at_or_above_threshold` and a new session file on its next spawn; a role below the threshold is respawned with `--session <file>` and its session grows by one turn without a new file; a tampered `leafId` on resume yields `resume { verified: false }` then `reseed`; a resume after a gap longer than the TTL with `cacheRead === 0` yields `resume { verified: true }`; `ikeda evict` then the next event yields a reseed with reason `no_warm_session`; a masking fixture whose occupancy falls back below a fired step appends one `mask` entry only.
 
 ### Task S-18-T-5: Role budgets beyond USD, per-run child caps, shedding with disclosure, projected-spend refusal (coder)
 - Files: packages/ikeda-core/src/spawn/budgets.ts,packages/ikeda-core/src/spawn/plan.ts,packages/ikeda-core/src/run/step.ts,packages/ikeda-core/src/run/create.ts,packages/ikeda-core/test/plugin/budgets.test.ts
@@ -2947,7 +2946,7 @@ Evidence: the `unit` output; the fixture directory listing.
 
 **Acceptance**
 
-The recorded fixture replays in the `unit` project on every CI (continuous integration) run; each mutation case names its differing `seq` or spawn.
+The recorded fixture replays in the `unit` project on every `npm run check`; each mutation case names its differing `seq` or spawn.
 
 ### Task S-25-T-3: The replay section and the commands doc (documenter)
 - Files: docs/design/protocol.md,docs/design/context-discipline.md,docs/design/glossary.md,docs/engineering/local-commands-and-doctor.md,CHANGELOG.md
@@ -2964,53 +2963,53 @@ Confirm that `protocol.md` logs the four spawn input hashes plus the evidence pa
 
 The three docs name the same inputs; the commands doc lists `replay`.
 
-## Slice S-55: The v0 acceptance test as an executable check and model-e2e enabled
+## Slice S-55: The v0 acceptance test as an executable check in the model project
 - Depends on: S-25
 - Satisfies: AC-25
 
-Milestone M1: split from S-25 after review and numbered after S-53 so nothing else renumbers; `v0-acceptance.test.ts` in the `model` project runs the design doc's first acceptance test end to end against a real provider and passes, and the manual `model-e2e` workflow runs it.
+Milestone M1: split from S-25 after review and numbered after S-53 so nothing else renumbers; `v0-acceptance.test.ts` in the `model` project runs the design doc's first acceptance test end to end against a real provider (`openrouter/deepseek/deepseek-v4-flash-0731` through the model lane with the developer's openrouter key) and passes as an opt-in local run.
 
 ### PR
-- Title: The v0 acceptance test in the model project; enable model-e2e
+- Title: The v0 acceptance test in the model project on deepseek via openrouter
 
 **Description**
 
-This PR (pull request) adds `packages/ikeda-core/test/model/v0-acceptance.test.ts`, which runs `/review` on a real diff and on a clean diff with the in-child probes (the reachable hosts are the lanes' alias ports; v0 has no coordination service), asserts byte-identical root and envelope across two runs, the plane stages, dispositions, an equal replay hash, cost and cache-hit reported, and no posting path; and it enables `model-e2e.yml` with the `IKEDA_MODEL_API_KEY` secret (BL-4). The recorded run becomes a second replay fixture.
+This PR (pull request) adds `packages/ikeda-core/test/model/v0-acceptance.test.ts`, which runs `/review` on a real diff and on a clean diff with the in-child probes (the reachable hosts are the lanes' alias ports; v0 has no coordination service), asserts byte-identical root and envelope across two runs, the plane stages, dispositions, an equal replay hash, cost and cache-hit reported, and no posting path, on `openrouter/deepseek/deepseek-v4-flash-0731` with `IKEDA_MODEL_API_KEY` from the developer's environment (BL-4; there is no CI workflow and no repository secret). The recorded run becomes a second replay fixture.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; the `model` project runs `v0-acceptance.test.ts` with `IKEDA_MODEL_TESTS=1 npx vitest run --project model v0-acceptance` on the author's machine and in the manual `model-e2e` workflow, and the run dir is attached to the PR as evidence; the `unit` project replays the recorded run under `test/fixtures/runs/v0-review/`.
+`npm run check` passes; the `model` project runs `v0-acceptance.test.ts` with `IKEDA_MODEL_TESTS=1 npx vitest run --project model v0-acceptance` on the author's machine, and the run dir is attached to the PR as evidence; the `unit` project replays the recorded run under `test/fixtures/runs/v0-review/`.
 
 **Manual verification**
 
-- [ ] Trigger `model-e2e` by hand after merge and attach the run summary; the run dir from the local pass is attached to the PR.
+- [ ] The run dir and the `model` project tail from the local pass are attached to the PR.
 
 **Pre-merge steps**
 
 - [ ] S-23 merged
 - [ ] S-24 merged
-- [ ] BL-4 keys present in the author's environment and the workflow secret
+- [ ] BL-4 key present in the author's environment
 
 **Post-merge steps**
 
-- [ ] Run the `model-e2e` workflow once and link the artifact in the plan's M1 done line.
+- [ ] Link the attached run in the plan's M1 done line.
 
-### Task S-55-T-1: Enable model-e2e and the model project harness (coder)
-- Files: .github/workflows/model-e2e.yml,packages/ikeda-core/test/harness.ts,package.json
+### Task S-55-T-1: The model project harness and the test:model script (coder)
+- Files: packages/ikeda-core/test/harness.ts,package.json
 
 Effort: S
-Implements: docs/engineering/ci.md, "model-e2e.yml"; docs/engineering/testing.md, "model: opt-in, real provider"
-Evidence: the workflow run link; the harness diff.
+Implements: docs/engineering/testing.md, "model: opt-in, real provider"; docs/engineering/ci.md, "What is deliberately absent"
+Evidence: the harness diff; the `npm run test:model` tail.
 
 **Description**
 
-`model-e2e.yml` gains the real `npm run test:model` step with `IKEDA_MODEL_API_KEY` from the secret and loses its disabled marker; `harness.ts` gains `hasModelKey()` and `launchAcceptanceRun(options)` that runs the parent extension with the real launcher and lane (or the fallback route from 0014) against a temp fixture repo and returns the run dir.
+`package.json` gains `test:model` (`IKEDA_MODEL_TESTS=1 vitest run --project model`, outside `check` and `check:all`); `harness.ts` gains `hasModelKey()` (reads `IKEDA_MODEL_API_KEY`) and `launchAcceptanceRun(options)` that runs the parent extension with the real launcher and the model lane targeting openrouter (or the fallback route from 0014) against a temp fixture repo and returns the run dir.
 
 **Acceptance**
 
-`model-e2e` is dispatchable, runs only on `workflow_dispatch`, and passes with the secret; the harness functions are used by the acceptance test.
+`npm run test:model` skips every model test with a printed reason without the key and passes with one; the harness functions are used by the acceptance test.
 
 ### Task S-55-T-2: The v0 acceptance test and the recorded real run (tester)
 - Files: packages/ikeda-core/test/model/v0-acceptance.test.ts,packages/ikeda-core/test/fixtures/runs/v0-review/,packages/ikeda-core/test/unit/replay.test.ts
@@ -3025,7 +3024,7 @@ Evidence: the passing `model` run transcript and the run dir attached to the PR.
 
 **Acceptance**
 
-The model test passes on the author's machine and in `model-e2e`; the recorded fixture replays in the `unit` project on every CI (continuous integration) run.
+The model test passes on the author's machine; the recorded fixture replays in the `unit` project on every `npm run check`.
 
 ### Task S-55-T-3: M1 done line, README current state, and decision 0010 evidence (documenter)
 - Files: docs/plan/README.md,README.md,docs/design/decisions/0010-milestones.md,CHANGELOG.md
@@ -3174,7 +3173,7 @@ Evidence: `eval/reports/thesis-<date>.json`; the run transcript with the arm tab
 
 **Description**
 
-The plan files carry the blocks from `docs/design/evals.md` as JSON in the one `ModelPlan` schema from ikeda-comms (`roles: Record<role, { pin, fallback }>`, `validator: { pin, fallback }`, `verifier: "execute"`, `shard?`, `escalation: "none" | { triggers: ("lens_disagreement" | "validator_plausible" | "high_risk_tier")[], to: { pin, fallback }, budgetUsd? }`, `reseedCap`), the baseline plan with one `baseline-reviewer` role on `anthropic/claude-opus-5` running at tier `high` with the same tool caps, provenance gate, and dedup as the swarm, and eligible by definition; escalation rate is escalated spawns divided by lens plus validator spawns per run. `experiment.ts`: `runExperiment({ corpus, arms, runs = 5, out })` calls `runEval` per arm and run (deterministic replay for cases with recorded results, live for cases with a `tree/` or `range`), aggregates per metric (min, median, max) and the two-proportion interval on precision and recall over spec samples, applies the acceptance rule (precision interval above the baseline's at equal or lower cost per run, or recall above at precision within the baseline's interval; overlap is noise; human minutes reported next to dollars), and writes `eval/reports/thesis-<date>.json` plus `report.md`; `cli.ts` gains `eval --experiment`. Run the experiment for real with the keys from BL-4 and commit the report.
+The plan files carry the blocks from `docs/design/evals.md` as JSON in the one `ModelPlan` schema from ikeda-comms (`roles: Record<role, { pin, fallback }>`, `validator: { pin, fallback }`, `verifier: "execute"`, `shard?`, `escalation: "none" | { triggers: ("lens_disagreement" | "validator_plausible" | "high_risk_tier")[], to: { pin, fallback }, budgetUsd? }`, `reseedCap`), the baseline plan with one `baseline-reviewer` role on `openrouter/anthropic/claude-opus-5` running at tier `high`, the swarm plans on `openrouter/deepseek/deepseek-v4-flash-0731` with `openrouter/anthropic/claude-opus-5` as the different-family validator and the cascade target, every id resolving in pi-ai's openrouter catalog, with the same tool caps, provenance gate, and dedup as the swarm, and eligible by definition; escalation rate is escalated spawns divided by lens plus validator spawns per run. `experiment.ts`: `runExperiment({ corpus, arms, runs = 5, out })` calls `runEval` per arm and run (deterministic replay for cases with recorded results, live for cases with a `tree/` or `range`), aggregates per metric (min, median, max) and the two-proportion interval on precision and recall over spec samples, applies the acceptance rule (precision interval above the baseline's at equal or lower cost per run, or recall above at precision within the baseline's interval; overlap is noise; human minutes reported next to dollars), and writes `eval/reports/thesis-<date>.json` plus `report.md`; `cli.ts` gains `eval --experiment`. Run the experiment for real with the openrouter key from BL-4 and commit the report.
 
 **Acceptance**
 
@@ -3396,7 +3395,7 @@ Every token named in the doc appears in `guards.ts` or `apply.ts`; the decision 
 - Depends on: S-28
 - Satisfies: AC-32
 
-Milestone M2: a child's `propose` and `withdraw` (optional enrichments under decision 0018: attestations, self-assessment, contract row updates, and mid-turn firing; the executor derives proposals and withdraws from git and RPC events when the tools are not called), `ask_decision`, `note`, `read_state`, and `submit_result` (a RESULT with `target.kind = "proposal"` is the review of a proposal; there is no separate `review` verb) plus the `read_peer_artifact` tool (backed by `GET /v1/artifact`, gated by the token's role) reach the coordination service with the child's token, and a policy `ask` inside a child becomes a keyed decision in the parent through the `ikeda-decision` authorizer link.
+Milestone M2: a child's `propose` and `withdraw` (optional enrichments under decision 0018: attestations, self-assessment, contract row updates, and mid-turn firing; the executor derives proposals and withdraws from git and RPC events when the tools are not called), `ask_decision`, `note`, `read_state`, and `submit_result` (a RESULT with `target.kind = "proposal"` is the review of a proposal; there is no separate `review` verb) plus the `read_peer_artifact` tool (backed by `GET /v1/artifact`, gated by the token's role) reach the coordination service with the child's token, and a policy `ask` inside a child becomes a keyed decision in the parent through the `ikeda-decision` authorizer link. Verdicts, NACK payloads, and notes reach a child in the envelope of its next spawn (decision 0016), never through a client tool, RPC `steer`, or `follow_up`.
 
 ### PR
 - Title: Add ikeda-client protocol tools and the decision link
@@ -3719,12 +3718,11 @@ This PR (pull request) adds `packages/ikeda-sandbox/src/broker/git-shim.ts`, a d
 
 **Manual verification**
 
-- [ ] In a producer child, `git commit -m "x"` succeeds and the run log shows a `commit` event followed by the roster's `spawn.plan` entries and one advisory `follow_up`.
+- [ ] In a producer child, `git commit -m "x"` succeeds and the run log shows a `commit` event followed by the roster's `spawn.plan` entries and one advisory note carried in the producer's next envelope.
 
 **Pre-merge steps**
 
 - [ ] S-28 merged
-- [ ] S-34 merged
 
 **Post-merge steps**
 
@@ -3775,69 +3773,69 @@ Confirm the `commit` and `reset` run log entry kinds and the two routes in `prot
 
 `protocol.md` lists the routes and the entry kinds; the swarm spec section names the knob with its default; `check:docs` passes.
 
-## Slice S-34: Warm child lifecycle: follow_up, steer, eviction, and the warm producer cycle
+## Slice S-34: Warm RPC child as an optimization: follow_up, steer, new_session, measured against one-shot
 - Depends on: S-18
-- Satisfies: AC-17
+- Satisfies: AC-46
 
-Milestone M2: producers and verifiers stay warm across a slice cycle and receive envelopes through RPC (remote procedure call, pi's `--mode rpc`) `follow_up` and `steer`, `ikeda evict` forces a reseed, the idle timer and the warm cap are enforced, and `ikeda resume` is wired to S-18's verified-resume path; reseed (kill and respawn from the root in the same mode), verified resume, and masking themselves were wired in S-18 for v0 children.
+Milestone M4: warm RPC child as an optimization: keep the process alive between events, `follow_up`/`steer`, `new_session` reuse, measured against one-shot on wall clock and cost; the consumer is a slice cycle whose per-event spawn cost is shown to dominate, and the one-shot path of S-18 stays the default until the measurement says otherwise (decision 0016, resolved 2026-08-18).
 
 ### PR
-- Title: Wire the warm child lifecycle: follow_up, steer, evict, warm cycle
+- Title: Warm RPC child behind a knob: follow_up, steer, new_session, measured
 
 **Description**
 
-This PR (pull request) completes `packages/ikeda-core/src/spawn/lifecycle.ts` from S-18 and adds `spawn/evict.ts`: on each event for a warm role the executor reads occupancy from the session-state record, calls `decideSessionAction`, and either delivers the envelope with `follow_up` (or `steer` when the event is a stop) or takes S-18's reseed path (kill and respawn from the root in the same mode the child ran); `ikeda evict <role>` deletes the record, renames the session file to `<file>.evicted`, and logs `evict`; `ikeda resume` is wired to `resumeRun`, whose verified-resume checks (leaf id and seq, `cacheRead > 0` only inside the provider's cache TTL) log `resume { verified }` and reseed on failure. `maxWarmChildren` (default 4) and `idleSeconds` (default 900) are enforced, and the warm producer cycle (a derived or explicit propose, the NACK verdict through `steer` and advisory notes through `follow_up`, re-propose) runs across a slice with the transcript-provenance event at every push. Under OQ-3's other option this slice's warm-resume parts would be dropped; it is written on the default.
+This PR (pull request) adds `packages/ikeda-core/src/spawn/warm.ts` behind a `lifecycle: "warm"` swarm-spec knob (default `"one-shot"`): for a warm role the executor keeps the RPC (remote procedure call, pi's `--mode rpc`) child alive after `agent_end`, delivers the next event's envelope with `follow_up` (or `steer` when the event is a stop) instead of a fresh spawn, reuses the process with `new_session` on a reseed decision instead of a kill and respawn, and enforces `maxWarmChildren` (default 4) and `idleSeconds` (default 900); `child-handle.ts` gains `followUp`, `steer`, `newSession`, and `getEntriesSince(cursor)`; S-18's `prepareSpawn`, verified resume, masking, and evict are unchanged and apply to the warm path (a warm child at the threshold is reseeded with `new_session`). The slice ships with a measurement over the recorded implement runs and one live fixture slice: wall clock and cost per merged slice under `one-shot` and `warm` side by side, appended to decision 0016's Evidence, and the default flips only if the human accepts the numbers.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; the `unit` project runs `packages/ikeda-core/test/unit/spawn/lifecycle.test.ts` (the decision per reason token with a fake usage stream; the idle timer stops a child and keeps its record; the warm cap evicts the oldest idle child); the `rpc` project runs `packages/ikeda-core/test/rpc/lifecycle.test.ts` against real pi children with the faux provider: a warm `follow_up` reaches the child and its session grows by one turn without a new session file; a forced reseed at a `reseedCap` of 2000 tokens kills and respawns with a new session file and a `reseed` entry whose reason is `at_or_above_threshold`; `ikeda evict` then the next event yields a reseed with reason `no_warm_session`; a resume with a matching record passes and one with a tampered `leafId` logs `resume { verified: false }` and `reseed`.
+`npm run check` passes; the `unit` project runs `packages/ikeda-core/test/unit/spawn/warm.test.ts` (the decision per reason token with a fake usage stream under `warm`; the idle timer stops a child and keeps its record; the warm cap evicts the oldest idle child; `one-shot` never calls `followUp`); the `rpc` project runs `packages/ikeda-core/test/rpc/warm.test.ts` against real pi children with the faux provider: a `follow_up` reaches the child and its session grows by one turn without a new session file; a reseed decision at a `reseedCap` of 2000 tokens issues `new_session` and a `reseed` entry whose reason is `at_or_above_threshold`; `ikeda evict` then the next event yields a fresh spawn with reason `no_warm_session`; the run log of a warm fixture run replays to the same `summary.json` as its one-shot twin apart from the lifecycle entries.
 
 **Manual verification**
 
-- [ ] A producer child at 30 turns under the faux provider shows one `ikeda.mask` entry in its session file and no `compaction` entry.
+- [ ] The measurement table (wall clock and cost per merged slice, `one-shot` against `warm`, over at least 5 fixture slices each) is in the PR body and appended to decision 0016.
 
 **Pre-merge steps**
 
-- [ ] S-14 merged
+- [ ] S-36 merged
 
 **Post-merge steps**
 
 (none)
 
-### Task S-34-T-1: Lifecycle delivery, evict, warm cap, idle timer, resume CLI (coder)
-- Files: packages/ikeda-core/src/spawn/lifecycle.ts,packages/ikeda-core/src/spawn/evict.ts,packages/ikeda-core/src/spawn/child-handle.ts,packages/ikeda-core/src/run/resume.ts,packages/ikeda-core/src/run/step.ts,packages/ikeda-core/src/context/session-state.ts,packages/ikeda-core/src/cli.ts
+### Task S-34-T-1: The warm path, follow_up and steer delivery, new_session reuse, warm cap, idle timer (coder)
+- Files: packages/ikeda-core/src/spawn/warm.ts,packages/ikeda-core/src/spawn/lifecycle.ts,packages/ikeda-core/src/spawn/child-handle.ts,packages/ikeda-core/src/run/step.ts,packages/ikeda-core/src/run/swarm-spec.ts,packages/ikeda-core/src/cli.ts
 
 Effort: L
-Implements: docs/design/context-discipline.md, "Warm child lifecycle"; docs/design/context-discipline.md, "Verified resume"; docs/design/decisions/0016-lifecycle.md, "Decision"
-Evidence: `rpc` test names and the log excerpts (reseed, evict, resume) in the PR body.
+Implements: docs/design/context-discipline.md, "Lifecycle: one-shot per event, and the warm child later"; docs/design/context-discipline.md, "Verified resume"; docs/design/decisions/0016-lifecycle.md, "Decision"
+Evidence: `rpc` test names and the log excerpts (follow_up, new_session, evict) in the PR body.
 
 **Description**
 
-`lifecycle.ts` exports `deliver(run, role, envelope, event): Promise<DeliveryOutcome>`: it reads `<run>/sessions/<role>/state.json`, computes the threshold from the model plan (`min(reseedCap[model], floor(0.80 × contextWindow))` through pi-ai's catalog with aliases stripped), calls `decideSessionAction`, and on `resume: true` calls `handle.followUp(envelope)` (or `handle.steer` for a stop event) and updates the record's `seq`, `leafId`, and `occupancy` from `get_entries since`; on `resume: false` it takes S-18's reseed path (`reseed { reason }`, kill the tree, respawn from the root in the same mode). It also owns the idle timer (`idleSeconds`) and the warm cap (`maxWarmChildren`), stopping the oldest idle child while keeping its record. `evict.ts` exports `evict(runDir, role)` per the spec and `cli.ts` exposes `ikeda evict <run> <role>`. `cli.ts` gains `ikeda resume <run>` over S-18's `resumeRun` (leaf id and seq, `cacheRead > 0` only inside the TTL; a failure logs `resume { verified: false, check }` and `reseed`). `child-handle.ts` gains `followUp`, `steer`, and `getEntriesSince(cursor)`. `session-state.ts` gains `writeSessionState` (temp, fsync, rename) and emits S-24's transcript-provenance event at every push.
+`warm.ts` exports `deliver(run, role, envelope, event): Promise<DeliveryOutcome>`: it reads `<run>/sessions/<role>/state.json`, calls S-18's `prepareSpawn` for the decision, and on `resume: true` calls `handle.followUp(envelope)` (or `handle.steer` for a stop event) and updates the record's `seq`, `leafId`, and `occupancy` from `get_entries since`; on `resume: false` it calls `handle.newSession()` and re-sends the root, appending `reseed { reason }`. It also owns the idle timer (`idleSeconds`) and the warm cap (`maxWarmChildren`), stopping the oldest idle child while keeping its record. `swarm-spec.ts` gains `lifecycle: "one-shot" | "warm"` with `one-shot` the default; `step.ts` routes an event to `deliver` only when the role's lifecycle is `warm` and a live handle exists, and to S-18's spawn path otherwise. `cli.ts` gains `--lifecycle warm` on `ikeda run` for the measurement.
 
 **Acceptance**
 
-Each reason token from `decideSessionAction` produces the matching log entry and action in the `rpc` test; eviction renames the session file and the next spawn is a reseed; a tampered record fails resume with the failing check named; the warm cap and idle timer are observed with a fake clock.
+Each reason token from `decideSessionAction` produces the matching log entry and action in the `rpc` test under `warm`; the warm cap and idle timer are observed with a fake clock; a run under `one-shot` has no `followUp` call in the fake-handle test.
 
-### Task S-34-T-2: rpc lifecycle tests (tester)
-- Files: packages/ikeda-core/test/rpc/lifecycle.test.ts,packages/ikeda-core/test/unit/spawn/lifecycle.test.ts,packages/ikeda-core/test/fixtures/runs/warm-producer/
+### Task S-34-T-2: rpc warm tests and the one-shot versus warm measurement (tester)
+- Files: packages/ikeda-core/test/rpc/warm.test.ts,packages/ikeda-core/test/unit/spawn/warm.test.ts,packages/ikeda-core/test/fixtures/runs/warm-producer/,packages/ikeda-core/src/eval/lifecycle-arms.ts
 
 Effort: M
 Implements: docs/engineering/testing.md, "rpc: a real child through pi's RpcClient"; docs/design/context-discipline.md, "Tests implied"
-Evidence: `npx vitest run --project rpc packages/ikeda-core/test/rpc/lifecycle.test.ts` output.
+Evidence: `npx vitest run --project rpc packages/ikeda-core/test/rpc/warm.test.ts` output; the measurement table.
 
 **Description**
 
-The rpc test launches a producer child with the faux provider scripted for cheap turns, drives the four scenarios in Automated checks through the executor's `deliver`, and reads back the session dir and the run log; the fixture run under `fixtures/runs/warm-producer/` carries a recorded `state.json` and session file for the resume cases with a `.meta.json` naming the pi version.
+The rpc test launches a producer child with the faux provider scripted for cheap turns, drives the four scenarios in Automated checks through `deliver`, and reads back the session dir and the run log; the fixture run under `fixtures/runs/warm-producer/` carries a recorded `state.json` and session file with a `.meta.json` naming the pi version; `lifecycle-arms.ts` adds a `lifecycle` arm dimension to S-27's experiment runner over implement runs (wall clock and cost per merged slice, min, median, max) and the measurement is run once for the PR body.
 
 **Acceptance**
 
-Four named rpc tests pass on the author's machine and skip with a reason without the pi binary; the unit test covers the five reason tokens.
+Four named rpc tests pass on the author's machine and skip with a reason without the pi binary; the unit test covers the five reason tokens; the arm table has both lifecycles with at least 5 runs each.
 
-### Task S-34-T-3: Reconcile verified resume and warm child sections; reference decision 0016 (documenter)
-- Files: docs/design/context-discipline.md,docs/design/decisions/0016-lifecycle.md,CHANGELOG.md
+### Task S-34-T-3: Warm child section and decision 0016 evidence (documenter)
+- Files: docs/design/context-discipline.md,docs/design/decisions/0016-lifecycle.md,docs/design/glossary.md,CHANGELOG.md
 
 Effort: S
 Implements: docs/design/context-discipline.md, "Discrepancies"; docs/design/decisions/0016-lifecycle.md, "Evidence"
@@ -3845,14 +3843,14 @@ Evidence: the doc diff.
 
 **Description**
 
-Confirm sections "Verified resume" and "Warm child lifecycle" against the code, replace the unverified footprint, `maxWarmChildren`, and `idleSeconds` notes with measured or chosen values, and add the implementation evidence and the strict-one-shot fallback description to decision 0016; add the changelog entry.
+Confirm the "Lifecycle: one-shot per event, and the warm child later" section against the code, replace the unverified footprint, `maxWarmChildren`, and `idleSeconds` notes with measured or chosen values, append the one-shot versus warm measurement and the resulting default to decision 0016's Evidence, update the glossary's warm-child entry from "later" to the shipped knob, and add the changelog entry.
 
 **Acceptance**
 
-The doc's defaults equal the constants in `lifecycle.ts`; `check:docs` passes.
+The doc's defaults equal the constants in `warm.ts`; 0016 carries the table; `check:docs` passes.
 
 ## Slice S-35: Producer and verifier roles, worktrees per slice, salvage, Feedback Contract
-- Depends on: S-34
+- Depends on: S-30
 - Satisfies: AC-36
 
 Milestone M2: the predefined producer, verifier, and documenter role files exist under ikeda-templates, the executor opens one worktree and branch per slice, salvages a dirty tree to a local `ikeda/recovered/<run>/<scope>/<short_sha>` ref before any reset (nothing is pushed; children never push and the parent pushes what it wants kept), validates Feedback Contract dispositions on a re-propose, and the verifier harness runs a check host-side.
@@ -3862,7 +3860,7 @@ Milestone M2: the predefined producer, verifier, and documenter role files exist
 
 **Description**
 
-This PR (pull request) adds `packages/ikeda-templates/roles/{producer,verifier,documenter}.md` validated by the S-15 role spec schema, `packages/ikeda-core/src/worktrees/{create,salvage,reset}.ts` (one worktree under `<checkout>/../<repo>-ikeda-worktrees/<run-id>/<slice>/` on branch `ikeda/<run>/<slice>`, a `[salvage]` commit with a fixed committer identity on a local `refs/heads/ikeda/recovered/<run>/<scope>/<short_sha>` ref in the checkout before any reset, never an auto-commit on exit and never a push), `packages/ikeda-core/src/feedback-contract.ts` (`fixed-in-PR (commit <sha>)`, `deferred-to #<n>`, `disagree (<reasoning>)`; silence on any finding is a violation), and the verifier harness `execute(check)` in `packages/ikeda-core/src/verifier/execute.ts` that runs a repro or check under srt (sandbox-runtime, `@anthropic-ai/sandbox-runtime`) with the worktree read-only. This slice needs S-29 and S-30 merged because the roles' verbs and tools are validated against them; no predefined role holds a github lane (decision 0021), so the producer's network is the model lane plus the coordination alias only.
+This PR (pull request) adds `packages/ikeda-templates/roles/{producer,verifier,documenter}.md` validated by the S-15 role spec schema, `packages/ikeda-core/src/worktrees/{create,salvage,reset}.ts` (one worktree under `<checkout>/../<repo>-ikeda-worktrees/<run-id>/<slice>/` on branch `ikeda/<run>/<slice>`, a `[salvage]` commit with a fixed committer identity on a local `refs/heads/ikeda/recovered/<run>/<scope>/<short_sha>` ref in the checkout before any reset, never an auto-commit on exit and never a push), `packages/ikeda-core/src/feedback-contract.ts` (`fixed-in-PR (commit <sha>)`, `deferred-to #<n>`, `disagree (<reasoning>)`; silence on any finding is a violation), and the verifier harness `execute(check)` in `packages/ikeda-core/src/verifier/execute.ts` that runs a repro or check under srt (sandbox-runtime, `@anthropic-ai/sandbox-runtime`) with the worktree read-only. This slice depends on S-30 and needs S-29 merged because the roles' verbs and tools are validated against them, and S-18 for the executor's spawn path; no predefined role holds a github lane (decision 0021), so the producer's network is the model lane plus the coordination alias only.
 
 ### Validation
 
@@ -3877,7 +3875,7 @@ This PR (pull request) adds `packages/ikeda-templates/roles/{producer,verifier,d
 **Pre-merge steps**
 
 - [ ] S-29 merged
-- [ ] S-30 merged
+- [ ] S-18 merged
 
 **Post-merge steps**
 
@@ -3939,13 +3937,13 @@ Milestone M2: one implement slice runs end to end with one producer, one verifie
 
 **Description**
 
-This PR (pull request) adds `packages/ikeda-templates/swarms/implement.ts` (`brc-lite`, stages `spawn-producer`, `propose`, `review-edges`, `verify`, `converge`, `close-slice`, `gates.human: ["close-slice"]`), the executor's review-edge handler (`packages/ikeda-core/src/run/review-edge.ts`: one plane run per critical edge over the delta recipe, the verifier's execution outcomes as the validate stage's `execute`, and `CONSENSUS_ACK` or `CONSENSUS_NACK` appended by the executor with the memory artifact written by that handler), the NACK delivery path (payload rendered into the producer's envelope through S-34's `deliver` as `steer`, advisory verdicts as `follow_up`, the producer never blocking on review), the derived proposals and withdraws of decision 0018 (T-5), the phase gate on convergence, and `packages/ikeda-core/test/model/v0.5-acceptance.test.ts`. The v0.5 tag is cut after merge.
+This PR (pull request) adds `packages/ikeda-templates/swarms/implement.ts` (`brc-lite`, stages `spawn-producer`, `propose`, `review-edges`, `verify`, `converge`, `close-slice`, `gates.human: ["close-slice"]`), the executor's review-edge handler (`packages/ikeda-core/src/run/review-edge.ts`: one plane run per critical edge over the delta recipe, the verifier's execution outcomes as the validate stage's `execute`, and `CONSENSUS_ACK` or `CONSENSUS_NACK` appended by the executor with the memory artifact written by that handler), the NACK delivery path (payload rendered into the envelope of the producer's next spawn through S-18's `prepareSpawn`, advisory verdicts and notes the same way, the producer never blocking on review), the derived proposals and withdraws of decision 0018 (T-5), the phase gate on convergence, and `packages/ikeda-core/test/model/v0.5-acceptance.test.ts`. The v0.5 tag is cut after merge.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; the `unit` project runs `packages/ikeda-core/test/unit/run/review-edge.test.ts` and `packages/ikeda-core/test/unit/swarms/implement.test.ts` with fake children and a fake plane (a propose schedules one edge per critical reviewer; a NACK verdict appends `CONSENSUS_NACK` and re-invokes the producer with the payload; the ACK path writes the memory artifact and propose never does; convergence opens `phase-gate:close-slice`; a HOLD opens a decision instead of an ACK or NACK); `IKEDA_MODEL_TESTS=1 npx vitest run --project model v0.5-acceptance` passes on the author's machine over a fixture task (a small feature in a fixture repo): the producer commits and ends its turn without calling `propose`, the executor derives `CONSENSUS_PROPOSE` at version 1 with `derived: true`, the empty attestation is NACKed with "attest which rows are done" steered into the warm producer, the producer attests, the verifier NACKs once with a failing test it wrote, the producer re-proposes with dispositions, every critical edge ACKs, the phase gate opens and is answered from a recorded policy file, `ikeda replay` matches, and the summary shows per-role cost; a second run of the same fixture with a producer that calls `propose` explicitly converges the same way.
+`npm run check` passes; the `unit` project runs `packages/ikeda-core/test/unit/run/review-edge.test.ts` and `packages/ikeda-core/test/unit/swarms/implement.test.ts` with fake children and a fake plane (a propose schedules one edge per critical reviewer; a NACK verdict appends `CONSENSUS_NACK` and re-invokes the producer with the payload; the ACK path writes the memory artifact and propose never does; convergence opens `phase-gate:close-slice`; a HOLD opens a decision instead of an ACK or NACK); `IKEDA_MODEL_TESTS=1 npx vitest run --project model v0.5-acceptance` passes on the author's machine over a fixture task (a small feature in a fixture repo): the producer commits and ends its turn without calling `propose`, the executor derives `CONSENSUS_PROPOSE` at version 1 with `derived: true`, the empty attestation is NACKed with "attest which rows are done" carried in the producer's next envelope, the producer attests, the verifier NACKs once with a failing test it wrote, the producer re-proposes with dispositions, every critical edge ACKs, the phase gate opens and is answered from a recorded policy file, `ikeda replay` matches, and the summary shows per-role cost; a second run of the same fixture with a producer that calls `propose` explicitly converges the same way.
 
 **Manual verification**
 
@@ -3970,7 +3968,7 @@ Evidence: the unit test names; the recorded run dir under `packages/ikeda-core/t
 
 **Description**
 
-`implement.ts` exports `defineSwarm({ name: "implement", roster: [producer 1, verifier 1, lenses per selection], protocol: "brc-lite", stages, gates: { human: ["close-slice"], completeness: false, provenance: true }, modelPlan from the run's plan, onStop: { converge: "human-gate", failure: "salvage-and-stop", ceiling: "stop" } })` with `completeness` flipped on by S-57 and `reviewer_contract` added to the roster in M3, and a `run(executor)` that spawns the producer with the slice's task, waits for `CONSENSUS_PROPOSE`, and lets the executor drive edges. `review-edge.ts` exports `onPropose(run, msg)`, called for explicit and derived proposals alike: for each critical edge it builds the delta recipe `git log <last_reviewed_sha>..<proposal_sha> --not origin/<base> -p`, calls `executor.review({ kind: "proposal", ... })` with the verifier's `execute` injected, and hands the `Verdict` to `verdict-handler.ts`, which appends `CONSENSUS_ACK` (with `ack_commit_sha` and `obligations`) or `CONSENSUS_NACK` (with `blocking_finding_ids` and `findings_ref`) through the tracker guards, writes the memory artifact, and on `HOLD` opens `hold:<slice>:<edge>`; a NACK schedules `deliver(producer, envelopeWith(nackPayload))` as `steer` and an advisory verdict as `follow_up`, so the producer keeps working while edges run; a re-propose appends `CONSENSUS_RE_REVIEW` with one recipe per edge and cancels the edges the superseded proposal still had in flight. When `isConverged` flips true the handler opens `phase-gate:close-slice` (or advances when `onStop.converge` is `advance`). `plan.ts` renders section (c) of the root from the edge table.
+`implement.ts` exports `defineSwarm({ name: "implement", roster: [producer 1, verifier 1, lenses per selection], protocol: "brc-lite", stages, gates: { human: ["close-slice"], completeness: false, provenance: true }, modelPlan from the run's plan, onStop: { converge: "human-gate", failure: "salvage-and-stop", ceiling: "stop" } })` with `completeness` flipped on by S-57 and `reviewer_contract` added to the roster in M3, and a `run(executor)` that spawns the producer with the slice's task, waits for `CONSENSUS_PROPOSE`, and lets the executor drive edges. `review-edge.ts` exports `onPropose(run, msg)`, called for explicit and derived proposals alike: for each critical edge it builds the delta recipe `git log <last_reviewed_sha>..<proposal_sha> --not origin/<base> -p`, calls `executor.review({ kind: "proposal", ... })` with the verifier's `execute` injected, and hands the `Verdict` to `verdict-handler.ts`, which appends `CONSENSUS_ACK` (with `ack_commit_sha` and `obligations`) or `CONSENSUS_NACK` (with `blocking_finding_ids` and `findings_ref`) through the tracker guards, writes the memory artifact, and on `HOLD` opens `hold:<slice>:<edge>`; a NACK schedules the producer's next spawn with `envelopeWith(nackPayload)` through S-18's `prepareSpawn` (a resume of its session when the checks pass) and an advisory verdict is queued into the same next envelope; a producer with more work than one proposal is respawned with a "continue" event while the edges run on the earlier version, so the producer keeps working while review runs; a re-propose appends `CONSENSUS_RE_REVIEW` with one recipe per edge and cancels the edges the superseded proposal still had in flight. When `isConverged` flips true the handler opens `phase-gate:close-slice` (or advances when `onStop.converge` is `advance`). `plan.ts` renders section (c) of the root from the edge table.
 
 **Acceptance**
 
@@ -3985,7 +3983,7 @@ Evidence: the model run's `summary.json` and `review.md` attached to the PR; uni
 
 **Description**
 
-The fixture task is a small repo with a README task ("add a rate limiter with a test") and one deliberately missing edge case the verifier's test catches; the acceptance test runs `ikeda run implement --unattended --policy fixtures/policies/v0.5-acceptance.json` against the fixture through the real launcher, service, model lane, and a real provider, with a producer role whose prompt never mentions `propose`, then asserts the log sequence (the first `CONSENSUS_PROPOSE` carries `derived: true`), the attestation NACK and its `steer`, the salvage-free worktree, convergence, the phase gate resolution from policy, `ikeda replay` equality, and per-role cost in the summary; a second case gives the producer the `propose` tool and asserts the same convergence; the unit tests use a fake child handle and a fake plane returning scripted verdicts.
+The fixture task is a small repo with a README task ("add a rate limiter with a test") and one deliberately missing edge case the verifier's test catches; the acceptance test runs `ikeda run implement --unattended --policy fixtures/policies/v0.5-acceptance.json` against the fixture through the real launcher, service, model lane, and `openrouter/deepseek/deepseek-v4-flash-0731` through openrouter, with a producer role whose prompt never mentions `propose`, then asserts the log sequence (the first `CONSENSUS_PROPOSE` carries `derived: true`), the attestation NACK and its delivery in the next envelope, the salvage-free worktree, convergence, the phase gate resolution from policy, `ikeda replay` equality, and per-role cost in the summary; a second case gives the producer the `propose` tool and asserts the same convergence; the unit tests use a fake child handle and a fake plane returning scripted verdicts.
 
 **Acceptance**
 
@@ -4030,11 +4028,11 @@ Evidence: `unit` test names; the acceptance run's log showing a `CONSENSUS_PROPO
 
 **Description**
 
-`derive-proposal.ts` exports `onAgentEnd(run, role)` and `onReset(run, event)`: when a producer's turn ends (`agent_end` over RPC, surfaced by `child-handle.ts`) and its worktree HEAD differs from `last_reviewed_sha`, the executor appends `CONSENSUS_PROPOSE` at version+1 with `derived: true`, `proposal_sha: HEAD`, and an empty attestation through the same tracker route an explicit propose takes (S-29's guards run unchanged), and `onPropose` reviews the full delta `git log <last_reviewed_sha>..<HEAD> -p`; a `reset` event from the shim, or a new `commit` after a proposal, is a re-proposal (`CONSENSUS_WITHDRAW` with `derived: true` and reason `head_moved`, then the new proposal at the next version), so the explicit `propose` and `withdraw` tools remain optional enrichments (attestations, self-assessment, contract row updates, mid-turn firing). A derived proposal with an empty attestation fails the completeness gate (S-57 once it exists; in M2 the executor's own `attestation_missing` check, replaced by the gate in S-57), which NACKs with "attest which rows are done" delivered as `steer` into the warm producer; the producer's next turn that ends with an attestation (through `propose` or the `attest` note form) re-proposes. Producers do not block on review: verdicts arrive as `steer` (a verifier NACK with a failing test) or `follow_up` (advisory notes); the executor cancels review edges a newer proposal supersedes; blocks exist only at converge and phase advance, at the human gate, and when a producer explicitly waits for a verdict with `read_state`. `messages.ts` adds `derived?: boolean` to `CONSENSUS_PROPOSE` and `CONSENSUS_WITHDRAW`.
+`derive-proposal.ts` exports `onAgentEnd(run, role)` and `onReset(run, event)`: when a producer's turn ends (`agent_end` over RPC, surfaced by `child-handle.ts`) and its worktree HEAD differs from `last_reviewed_sha`, the executor appends `CONSENSUS_PROPOSE` at version+1 with `derived: true`, `proposal_sha: HEAD`, and an empty attestation through the same tracker route an explicit propose takes (S-29's guards run unchanged), and `onPropose` reviews the full delta `git log <last_reviewed_sha>..<HEAD> -p`; a `reset` event from the shim, or a new `commit` after a proposal, is a re-proposal (`CONSENSUS_WITHDRAW` with `derived: true` and reason `head_moved`, then the new proposal at the next version), so the explicit `propose` and `withdraw` tools remain optional enrichments (attestations, self-assessment, contract row updates, mid-turn firing). A derived proposal with an empty attestation fails the completeness gate (S-57 once it exists; in M2 the executor's own `attestation_missing` check, replaced by the gate in S-57), which NACKs with "attest which rows are done" delivered in the envelope of the producer's next spawn; the producer's next turn that ends with an attestation (through `propose` or the `attest` note form) re-proposes. Producers do not block on review: a producer with more work is respawned with a "continue" event while review runs on the earlier version, and verdicts (a verifier NACK with a failing test) and advisory notes arrive in the next spawn's envelope; the executor cancels review edges a newer proposal supersedes; blocks exist only at converge and phase advance, at the human gate, and when a producer explicitly waits for a verdict with `read_state`. `messages.ts` adds `derived?: boolean` to `CONSENSUS_PROPOSE` and `CONSENSUS_WITHDRAW`.
 
 **Acceptance**
 
-A fake producer that commits and ends its turn without calling `propose` yields one `CONSENSUS_PROPOSE` with `derived: true` at version 1 and the review edges scheduled; an empty attestation yields the NACK text and a `steer` delivery; a `reset` event yields a derived withdraw and, on the next `agent_end` with HEAD moved, a proposal at version 2 with the superseded edges cancelled; an explicit `propose` for the same HEAD is not duplicated (idempotency on `(run, role, proposal_sha)`); the guards return the same tokens for a derived and an explicit message.
+A fake producer that commits and ends its turn without calling `propose` yields one `CONSENSUS_PROPOSE` with `derived: true` at version 1 and the review edges scheduled; an empty attestation yields the NACK text in the producer's next envelope; a `reset` event yields a derived withdraw and, on the next `agent_end` with HEAD moved, a proposal at version 2 with the superseded edges cancelled; an explicit `propose` for the same HEAD is not duplicated (idempotency on `(run, role, proposal_sha)`); the guards return the same tokens for a derived and an explicit message.
 
 ## Slice S-37: ikeda-contracts: schema, ownership, mutate chokepoint, artifact registry
 - Depends on: S-28
@@ -4594,7 +4592,7 @@ Milestone M3: the evidence gatherer runs as a read-only child role writing the p
 
 **Description**
 
-This PR (pull request) adds `packages/ikeda-templates/roles/evidence-gatherer.md` (`kind: gatherer`, read tools, verbs `submit_result, read_state`, `ruleOfTwo` untrusted input only) and the gatherer child path in `packages/ikeda-core/src/context/evidence/gatherer-role.ts`: the child calls S-22's pure `buildPack` and `renderPack` inside the sandbox and submits the pack through `submit_result` with contract `ikeda.evidence-pack.v1`; the executor writes it under `<run>/evidence/<pack-id>/` and asserts byte equality with the host-side function on the same inputs before use. `summary.json` gains `cacheHit.byRole` and `cacheHit.byModel` from the ledger or the session records, the status line shows the run rate, and the dispatch stage's `shardSize` knob is exposed with a corpus report `eval/reports/map-reduce-<date>.json` of cache-read fraction and cost per shard size over the smoke subset. Needs S-34's warm lifecycle because the gatherer runs before the lens wave and its child is one-shot from the same launcher.
+This PR (pull request) adds `packages/ikeda-templates/roles/evidence-gatherer.md` (`kind: gatherer`, read tools, verbs `submit_result, read_state`, `ruleOfTwo` untrusted input only) and the gatherer child path in `packages/ikeda-core/src/context/evidence/gatherer-role.ts`: the child calls S-22's pure `buildPack` and `renderPack` inside the sandbox and submits the pack through `submit_result` with contract `ikeda.evidence-pack.v1`; the executor writes it under `<run>/evidence/<pack-id>/` and asserts byte equality with the host-side function on the same inputs before use. `summary.json` gains `cacheHit.byRole` and `cacheHit.byModel` from the ledger or the session records, the status line shows the run rate, and the dispatch stage's `shardSize` knob is exposed with a corpus report `eval/reports/map-reduce-<date>.json` of cache-read fraction and cost per shard size over the smoke subset. Needs S-18's spawn path because the gatherer runs before the lens wave and its child is one-shot from the same launcher.
 
 ### Validation
 
@@ -4608,7 +4606,7 @@ This PR (pull request) adds `packages/ikeda-templates/roles/evidence-gatherer.md
 
 **Pre-merge steps**
 
-- [ ] S-34 merged
+- [ ] S-18 merged
 
 **Post-merge steps**
 
@@ -4660,7 +4658,7 @@ Replace "a host-side pure function in v0, a role later" with the shipped role pa
 The doc names the chosen shard-size default and the report file; `check:docs` passes.
 
 ## Slice S-44: Detection-plane-lite
-- Depends on: S-34
+- Depends on: S-18
 - Satisfies: AC-43
 
 Milestone M3: detectors are pure functions over a run snapshot (`phase_stall`, `child_death`, `budget_exhaustion`, `guard_rejection_streak`), corrective actions are limited to `nudge`, `respawn`, and `open_decision`, each idempotent, rate-limited, and audited, and infra errors always open a human decision.
@@ -4699,7 +4697,7 @@ Evidence: unit test names; a log excerpt with a `detection.finding` and its `det
 
 **Description**
 
-`snapshot.ts` exports `Snapshot { phase, runningChildren, pendingSpawns, trackerState, openDecisions, exitEvents, ceilingCounters, gitState, now }` and `buildSnapshot`. `detectors.ts` exports `DETECTORS: Record<string, (s: Snapshot) => Finding | null>` with `Finding { findingClass, severity, evidence, recommendedAction, detectorKey, timestamp }` (no `requires_adjudication`): `phase_stall` (phase running, zero running children, no pending spawn, no open decision, age at or above 3600 seconds), `child_death` (an exit event with no result and no respawn scheduled), `budget_exhaustion` (a role or run ceiling reached from the ledger), `guard_rejection_streak` (three consecutive guard rejections from one child). `corrective.ts` exports `applyCorrective(finding, executor, state, clock): Outcome` with `nudge` (a `steer` to a warm child or a `follow_up` naming the stall), `respawn` (one-shot from the root with the recovery notice), `open_decision` (keyed `detection:<detectorKey>:<scope>`), the precedence `denied`, `barred`, `deduplicated`, `rate_limited`, `executed`, the idempotency key `sha256(detectorKey + evidence)`, and the 100 per 60 seconds limiter; `mapInfraError(err)` always returns `open_decision`. `runlog.ts` adds `detection.finding` and `detection.action`. `step.ts` calls `tick()` once per step after events are processed.
+`snapshot.ts` exports `Snapshot { phase, runningChildren, pendingSpawns, trackerState, openDecisions, exitEvents, ceilingCounters, gitState, now }` and `buildSnapshot`. `detectors.ts` exports `DETECTORS: Record<string, (s: Snapshot) => Finding | null>` with `Finding { findingClass, severity, evidence, recommendedAction, detectorKey, timestamp }` (no `requires_adjudication`): `phase_stall` (phase running, zero running children, no pending spawn, no open decision, age at or above 3600 seconds), `child_death` (an exit event with no result and no respawn scheduled), `budget_exhaustion` (a role or run ceiling reached from the ledger), `guard_rejection_streak` (three consecutive guard rejections from one child). `corrective.ts` exports `applyCorrective(finding, executor, state, clock): Outcome` with `nudge` (a note naming the stall queued into the role's next envelope), `respawn` (one-shot from the root with the recovery notice), `open_decision` (keyed `detection:<detectorKey>:<scope>`), the precedence `denied`, `barred`, `deduplicated`, `rate_limited`, `executed`, the idempotency key `sha256(detectorKey + evidence)`, and the 100 per 60 seconds limiter; `mapInfraError(err)` always returns `open_decision`. `runlog.ts` adds `detection.finding` and `detection.action`. `step.ts` calls `tick()` once per step after events are processed.
 
 **Acceptance**
 
@@ -4735,82 +4733,82 @@ Confirm the predicates, constants, vocabulary, and precedence against the code, 
 
 Every constant named in the doc equals the code's; `check:docs` passes.
 
-## Slice S-45: Dogfooding: npm run review, CI advisory dogfood job, PR template field
+## Slice S-45: ikeda as validator: npm run review, the PR field, the verifier runs the chain on plan slices
 - Depends on: S-55
 - Satisfies: AC-44
 
-Milestone M3: `npm run review` runs the plane locally over the current branch and writes `review.md`, the PR template asks for its summary, and a manual CI job runs the plane in advisory mode with the model secret and uploads `review.md` as an artifact; nothing posts.
+Milestone M3: `npm run review` runs the plane locally over the current branch and writes `review.md`, the PR template's "ikeda review summary" field is filled on every PR from this slice on, and the verifier role runs the check chain host-side (`npm run check:all`) as the acceptance check on the plan's own slices, so a slice of this plan is a contract row ikeda gates; there is no dogfood workflow and nothing posts.
 
 ### PR
-- Title: Add npm run review, the dogfood CI job, and the PR review field
+- Title: Add npm run review, the PR review field, and the plan-slice check
 
 **Description**
 
-This PR (pull request) adds `scripts/review.mjs` (`npm run review [--base <ref>]` runs the review swarm headless over `<base>...HEAD` in the current checkout through `ikeda run review`, writes `review.md` at the repo root ignored by git, and prints the recap), `.github/workflows/dogfood.yml` (`workflow_dispatch` only, the `model-e2e` environment secret, `permissions: read-all`, actions pinned by sha, uploads `review.md` with `actions/upload-artifact`, no step that calls `gh` or a posting API), and the "ikeda review summary" field in `.github/PULL_REQUEST_TEMPLATE.md` per `docs/engineering/templates.md`. From this slice on, every ikeda PR carries its own review summary.
+This PR (pull request) adds `scripts/review.mjs` (`npm run review [--base <ref>]` runs the review swarm headless over `<base>...HEAD` in the current checkout through `ikeda run review`, writes `review.md` at the repo root ignored by git, and prints the recap), fills the "ikeda review summary" field in `.github/PULL_REQUEST_TEMPLATE.md` per `docs/engineering/templates.md` (the field itself arrived with S-4), and adds `packages/ikeda-core/src/verifier/plan-slice-check.ts`: when the implement swarm's task is a slice of `docs/plan/ikeda-plan.md` (the PR carries `Plan:` and the slice id), the contract's acceptance rows gain one machine check `npm run check:all` in the slice's worktree, run host-side by S-38's `runCheck` with the ladder rung `automated`, and the row is `verified` only on exit 0 with the tail stored under `<run>/evidence/`. From this slice on, every ikeda PR carries its own review summary and its `check:all` tail, and every plan slice ikeda implements is gated by ikeda's verifier.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; the `unit` project runs `scripts/check-workflows.test.mjs` extended for `dogfood.yml` (every `uses:` is a 40-hex sha; the trigger is `workflow_dispatch` only; an `upload-artifact` step exists naming `review.md`; no step invokes `gh` and no `pull-requests: write` permission exists) and `scripts/review.test.mjs` (with `IKEDA_REVIEW_FAKE=1` the script runs the plane with the recorded-results fake and writes `review.md` with a verdict line); the S-3 template test covers the new field.
+`npm run check` passes; the `unit` project runs `scripts/review.test.mjs` (with `IKEDA_REVIEW_FAKE=1` the script runs the plane with the recorded-results fake and writes `review.md` with a verdict line) and `packages/ikeda-core/test/unit/verifier/plan-slice-check.test.ts` (a fixture contract for a plan slice gains the `check:all` row; `runCheck` with an injected runner returning exit 1 leaves the row `attested` and blocks convergence; exit 0 marks it `verified` with the tail as evidence; a task that is not a plan slice gains no row); the S-3 template test covers the field.
 
 **Manual verification**
 
 - [ ] Run `npm run review` on this slice's branch and paste the recap under the PR template's field.
-- [ ] Trigger `dogfood.yml` by hand once and download the `review.md` artifact.
+- [ ] Run the implement swarm on a fixture plan slice and confirm the verifier's `check:all` row and its evidence file.
 
 **Pre-merge steps**
 
-(none)
+- [ ] S-38 merged
 
 **Post-merge steps**
 
 - [ ] Add "run `npm run review` before opening" to `AGENTS.md` if the S-3 template did not already say so
 
-### Task S-45-T-1: The review script, the dogfood workflow, the template field (coder)
-- Files: scripts/review.mjs,.github/workflows/dogfood.yml,.github/PULL_REQUEST_TEMPLATE.md,package.json,.gitignore
+### Task S-45-T-1: The review script, the template field, and the plan-slice check (coder)
+- Files: scripts/review.mjs,.github/PULL_REQUEST_TEMPLATE.md,package.json,.gitignore,packages/ikeda-core/src/verifier/plan-slice-check.ts,packages/ikeda-core/src/verifier/harness.ts
 
 Effort: M
-Implements: docs/engineering/norms.md, "Review conventions"; docs/engineering/norms.md, "PR conventions"; docs/engineering/ci.md, ".github/workflows/model-e2e.yml"
-Evidence: the recap pasted in the PR body; the artifact from the manual workflow run.
+Implements: docs/engineering/norms.md, "Review conventions"; docs/engineering/norms.md, "PR conventions"; docs/engineering/ci.md, "ikeda as the validator"; docs/design/contracts.md, "Machine checks and the evidence ladder"
+Evidence: the recap pasted in the PR body; the fixture slice's evidence file.
 
 **Description**
 
-`review.mjs` resolves the base (`--base` or `origin/main`), calls `ikeda run review --range <base>...HEAD --unattended --policy scripts/review-policy.json --out .` through the CLI, copies `<run>/review.md` to `./review.md`, and prints the recap; with `IKEDA_REVIEW_FAKE=1` it uses the recorded-results spawn from the eval runner so the test needs no provider. `dogfood.yml` mirrors `model-e2e.yml`'s shape (checkout, setup-node, apt for bubblewrap and socat, sysctl, `npm ci --ignore-scripts`, `npm run doctor`, `npm run review` with `IKEDA_MODEL_API_KEY`), then `actions/upload-artifact` at a pinned sha with `path: review.md`. The template gains a section "ikeda review summary" with a placeholder line. `package.json` gains `review`; `.gitignore` gains `/review.md`.
+`review.mjs` resolves the base (`--base` or `origin/main`), calls `ikeda run review --range <base>...HEAD --unattended --policy scripts/review-policy.json --out .` through the CLI, copies `<run>/review.md` to `./review.md`, and prints the recap; with `IKEDA_REVIEW_FAKE=1` it uses the recorded-results spawn from the eval runner so the test needs no provider. `plan-slice-check.ts` exports `planSliceChecks(task, contract): MachineCheck[]` returning the `npm run check:all` check with `cwd` set to the slice worktree when the task names a plan slice, and `harness.ts` registers it as a check source for `runCheck`. The template's "ikeda review summary" section keeps its placeholder line and gains "paste `npm run review`'s recap here". `package.json` gains `review`; `.gitignore` gains `/review.md`.
 
 **Acceptance**
 
-`npm run review` writes `review.md` and prints a verdict line under the fake; the workflow test's assertions pass; the manual run's artifact contains a verdict.
+`npm run review` writes `review.md` and prints a verdict line under the fake; the plan-slice check's unit cases pass; a run on a fixture plan slice stores the `check:all` tail under `<run>/evidence/`.
 
-### Task S-45-T-2: Workflow and script tests (tester)
-- Files: scripts/check-workflows.test.mjs,scripts/review.test.mjs,scripts/fixtures/workflows/
+### Task S-45-T-2: Script and plan-slice check tests (tester)
+- Files: scripts/review.test.mjs,packages/ikeda-core/test/unit/verifier/plan-slice-check.test.ts,packages/ikeda-core/test/fixtures/contracts/plan-slice/
 
 Effort: S
-Implements: docs/engineering/ci.md, "What a green PR means"
+Implements: docs/engineering/ci.md, "ikeda as the validator"; docs/design/contracts.md, "Tests"
 Evidence: test output.
 
 **Description**
 
-Extend the S-4 workflow test to iterate every file under `.github/workflows/` and add the dogfood-specific assertions; the script test runs `review.mjs` under the fake against a fixture branch in a temp clone.
+The script test runs `review.mjs` under the fake against a fixture branch in a temp clone; the plan-slice test feeds a fixture contract and an injected check runner returning exit 0 and exit 1 and asserts the row state and the evidence file.
 
 **Acceptance**
 
 Each assertion in Automated checks is one named test.
 
-### Task S-45-T-3: The dogfooding norm and the CI doc (documenter)
-- Files: docs/engineering/norms.md,docs/engineering/ci.md,docs/engineering/templates.md,AGENTS.md,CHANGELOG.md
+### Task S-45-T-3: The dogfooding norm and the validation doc (documenter)
+- Files: docs/engineering/norms.md,docs/engineering/ci.md,docs/engineering/templates.md,docs/design/review-plane.md,AGENTS.md,CHANGELOG.md
 
 Effort: S
-Implements: docs/engineering/norms.md, "Review conventions"; docs/engineering/ci.md, "Discrepancies"
+Implements: docs/engineering/norms.md, "Review conventions"; docs/engineering/ci.md, "ikeda as the validator"; docs/design/review-plane.md, "Official versus ad-hoc runs"
 Evidence: the doc diff.
 
 **Description**
 
-Rewrite the dogfooding bullet of "Review conventions" from future tense to the shipped commands, add `dogfood.yml` in full to `ci.md` and note it under "Discrepancies" as the second secret-bearing manual workflow, keep `templates.md` as the source of the new template field, update `AGENTS.md`, and add the changelog entry.
+Rewrite the dogfooding bullet of "Review conventions" from future tense to the shipped commands, state in `ci.md` ("ikeda as the validator") that the verifier's `check:all` row is the acceptance check on plan slices from this slice on, keep `templates.md` as the source of the template field, update the "ikeda as its own validator" bullet of `review-plane.md` ("Official versus ad-hoc runs") and `AGENTS.md`, and add the changelog entry.
 
 **Acceptance**
 
-The yaml in `ci.md` equals the committed workflow; `check:docs` passes.
+`ci.md` names the plan-slice check; `check:docs` passes.
 
 ## Slice S-46: v1 acceptance run over a real task
 - Depends on: S-41
@@ -4829,7 +4827,7 @@ This PR (pull request) adds `packages/ikeda-core/test/model/v1-acceptance.test.t
 
 **Automated checks**
 
-`npm run check` passes; `IKEDA_MODEL_TESTS=1 npx vitest run --project model v1-acceptance` passes on the author's machine and in the manual `model-e2e` workflow; the `unit` project runs `packages/ikeda-core/test/unit/eval/report-shape.test.ts` (the report has `runs`, `phases`, `contractHash`, `replayHash`, `verifiedRows`, `decisions`, `cost`, `humanMinutes`) and the replay test over the committed run fixture; `npm run review` on this branch is pasted in the PR body.
+`npm run check` passes; `IKEDA_MODEL_TESTS=1 npx vitest run --project model v1-acceptance` passes on the author's machine (an opt-in local run on `openrouter/deepseek/deepseek-v4-flash-0731`); the `unit` project runs `packages/ikeda-core/test/unit/eval/report-shape.test.ts` (the report has `runs`, `phases`, `contractHash`, `replayHash`, `verifiedRows`, `decisions`, `cost`, `humanMinutes`) and the replay test over the committed run fixture; `npm run review` on this branch is pasted in the PR body.
 
 **Manual verification**
 
@@ -4852,7 +4850,7 @@ This PR (pull request) adds `packages/ikeda-core/test/model/v1-acceptance.test.t
 
 Effort: L
 Implements: docs/plan/README.md, "Milestones and \"done\""; docs/design/decisions/0010-milestones.md, "Decision"; docs/design/roles-and-swarms.md, "The predefined swarms"
-Evidence: the report file; the run dir attached to the PR; the model-e2e workflow run link.
+Evidence: the report file; the run dir attached to the PR; the `model` project tail.
 
 **Description**
 
@@ -4960,7 +4958,7 @@ Each case in Automated checks is one named test.
 - Depends on: S-34
 - Satisfies: AC-46
 
-Milestone M4: `ikeda attach <role>` forks a live child's session for interrogation, `ikeda steer <role> <text>` sends RPC `steer` to a warm child, and the parent's fleet widget renders from the `FleetStatus` DTO (data transfer object) kept shape-compatible with pi-subagents; the consumer is the author debugging a wedged producer.
+Milestone M4: `ikeda attach <role>` forks a live child's session for interrogation, `ikeda steer <role> <text>` sends RPC `steer` to a warm child (S-34's optimization), and the parent's fleet widget renders from the `FleetStatus` DTO (data transfer object) kept shape-compatible with pi-subagents; the consumer is the author debugging a wedged producer.
 
 ### PR
 - Title: Add ikeda attach, ikeda steer, and the fleet widget
@@ -5264,63 +5262,63 @@ The fixture under `fixtures/litellm/` is a recorded streaming response from a li
 
 Each case in Automated checks is one named test.
 
-## Slice S-53: macos CI job for the srt smoke project
+## Slice S-53: macos validation by hand plus the seatbelt fallback if needed
 - Depends on: S-6
 - Satisfies: AC-46
 
-Milestone M4: an `srt-smoke-macos` job on `macos-14` runs the `srt` project under seatbelt with the doctor's macos branch, and the launcher's seatbelt fallback note is written from the observed result; the job lands only when OQ-10 resolves to a macos runner being available.
+Milestone M4: macos validation by hand plus the seatbelt fallback if needed: the `srt` project and the doctor are run on a macos machine under seatbelt with the doctor's macos branch, the launcher's seatbelt note is written from the observed result, and the fallback (pi's `operations` seams plus a grep override) is built only if whole-process pi under seatbelt fails; there is no CI job, and per OQ-10 no macos validation happens before v1.
 
 ### PR
-- Title: Add the macos srt smoke job and the seatbelt notes
+- Title: macos validation by hand: seatbelt notes and the fallback if needed
 
 **Description**
 
-This PR (pull request) adds the `srt-smoke-macos` job to `.github/workflows/ci.yml` on `macos-14` running `npm run doctor` and `npm run test:srt` with `sandbox-exec` present and no `bwrap` or `socat`, gated by the same path filter as `srt-smoke`; the srt tests gain macos expectations where they differ (glob paths, proxy-port network confinement, no unix-socket seccomp), and `docs/engineering/ci.md` "macos: a documented gap" is rewritten from the observed run. If whole-process pi under seatbelt fails, the PR records it and the fallback (pi's `operations` seams plus a grep override) becomes a follow-up slice.
+This PR (pull request) records a hand run of `npm run doctor` and `npm run test:srt` on a macos machine with `sandbox-exec` present and no `bwrap` or `socat`; the srt tests gain macos expectations where they differ (glob paths, proxy-port network confinement, no unix-socket seccomp), `harness.ts` gains `hasSeatbelt()`, `doctor.ts` finishes the macos branch, and the macos line of `docs/engineering/ci.md` ("What is deliberately absent") is rewritten from the observed run. If whole-process pi under seatbelt fails, the PR records it and the fallback (pi's `operations` seams plus a grep override) is a follow-up slice.
 
 ### Validation
 
 **Automated checks**
 
-`npm run check` passes; `scripts/check-workflows.test.mjs` asserts the new job's `runs-on`, its `if:` on the path filter, and pinned actions; the `srt` project passes on the macos runner or reports each skipped probe with its reason.
+`npm run check` passes; the `srt` project passes on the macos machine or reports each skipped probe with its reason, and its tail is pasted in the PR body; the `unit` project runs `packages/ikeda-core/test/unit/doctor-macos.test.ts` (the doctor's macos branch reports `sandbox-exec` present or missing from an injected `which`).
 
 **Manual verification**
 
-- [ ] The first macos job run's log shows the doctor's macos branch and the srt probe results.
+- [ ] The macos run's transcript shows the doctor's macos branch and the srt probe results.
 
 **Pre-merge steps**
 
-- [ ] OQ-10 resolved: a macos runner is available on the repository's plan
+- [ ] OQ-10 resolved: a macos machine is at hand and v1 has shipped
 
 **Post-merge steps**
 
-- [ ] Add `srt-smoke-macos` to the required checks if it proved stable over 5 runs
+(none)
 
-### Task S-53-T-1: The macos job, macos probe expectations, and the ci doc rewrite (coder)
-- Files: .github/workflows/ci.yml,packages/ikeda-sandbox/test/srt/smoke.test.ts,packages/ikeda-core/test/harness.ts,packages/ikeda-core/src/doctor.ts,docs/engineering/ci.md,docs/design/sandbox-and-brokers.md,CHANGELOG.md
+### Task S-53-T-1: macos probe expectations, the doctor branch, and the doc rewrite (coder)
+- Files: packages/ikeda-sandbox/test/srt/smoke.test.ts,packages/ikeda-core/test/harness.ts,packages/ikeda-core/src/doctor.ts,packages/ikeda-core/test/unit/doctor-macos.test.ts,docs/engineering/ci.md,docs/design/sandbox-and-brokers.md,CHANGELOG.md
 
 Effort: L
-Implements: docs/engineering/ci.md, "macos: a documented gap"; docs/design/sandbox-and-brokers.md, "srt policy rendering"
-Evidence: the workflow run link and its log excerpt in the PR body.
+Implements: docs/engineering/ci.md, "What is deliberately absent"; docs/design/sandbox-and-brokers.md, "srt policy rendering"
+Evidence: the macos transcript in the PR body.
 
 **Description**
 
-`ci.yml` gains the job per the doc's sketch (`macos-14`, checkout and setup-node at pinned shas, `npm ci --ignore-scripts`, `npm run doctor`, `npm run test:srt`); `harness.ts` gains `hasSeatbelt()`; `smoke.test.ts` branches expectations by platform; `doctor.ts` finishes the macos branch. The documenter work is folded in: `ci.md` "macos: a documented gap" is rewritten to state what CI now proves and what remains untested, the macos paragraph of "srt policy rendering" gains the observed facts, and the changelog entry is added.
+`harness.ts` gains `hasSeatbelt()`; `smoke.test.ts` branches expectations by platform; `doctor.ts` finishes the macos branch with a unit test over an injected `which`. The documenter work is folded in: `ci.md` ("What is deliberately absent", the macos line) is updated to state what the hand run proved and what remains untested, the macos paragraph of "srt policy rendering" gains the observed facts, and the changelog entry is added.
 
 **Acceptance**
 
-The job is green or every skipped probe names its reason; the doc says what was observed, not what was expected.
+The srt project passes on the macos machine or every skipped probe names its reason; the doc says what was observed, not what was expected.
 
-### Task S-53-T-2: The workflow assertions (tester)
-- Files: scripts/check-workflows.test.mjs
+### Task S-53-T-2: The seatbelt fallback decision (documenter)
+- Files: docs/design/decisions/README.md,docs/design/sandbox-and-brokers.md,CHANGELOG.md
 
 Effort: S
-Implements: docs/engineering/ci.md, "Required checks"
-Evidence: test output.
+Implements: docs/design/sandbox-and-brokers.md, "Discrepancies"
+Evidence: the doc diff.
 
 **Description**
 
-Extend the workflow test with the three assertions in Automated checks for the new job.
+Record whether whole-process pi under seatbelt held; if it did not, open a decision record for the fallback (pi's `operations` seams plus a grep override) and index it in the decisions README.
 
 **Acceptance**
 
-Each assertion is one named test.
+The sandbox doc states the observed macos result and, if needed, the decision record is indexed.

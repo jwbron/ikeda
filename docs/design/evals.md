@@ -26,7 +26,7 @@ The corpus format is written from the spec, modeled on the actions eval corpus l
   "changedFiles": [{ "path": "api/handlers/upload.ts", "status": "modified" }],
   "routerConfig": { "lensRules": [{ "pattern": "api/**", "lenses": ["security-auth"] }] },
   "expected": { "verdict": "NACK", "mustCatch": ["B1"], "mustNotPost": [] },
-  "findings": [{ "source": "correctness-reviewer", "model": "deepseek/deepseek-v4-flash", "finding": { "id": "B1", "...": "..." } }],
+  "findings": [{ "source": "correctness-reviewer", "model": "openrouter/deepseek/deepseek-v4-flash-0731", "finding": { "id": "B1", "...": "..." } }],
   "validation": [{ "id": "B1", "verification": "confirmed", "via": "execution", "outcome": "reproduced" }],
   "mustCatchSpecs": [{ "key": "B1", "path": "api/handlers/upload.ts", "lineStart": 38, "lineEnd": 46, "mechanism": ["unbounded", "Content-Length", "memory"] }],
   "mustNotFlagSpecs": [],
@@ -66,24 +66,24 @@ Computed by `ikeda eval` over a set of runs (`EvalRun {corpusCase; produced; ver
 
 ## The baseline arm
 
-One strong-model `/review`: a single lens (`baseline-reviewer`, the correctness-reviewer mandate plus the disciplines block, model `anthropic/claude-opus-5`, no map-reduce, no validator model, execution validation still applied since it is mechanics), over the same corpus with the same `stage` and `render`, so the only variables are the roster and the model plan. The baseline bypasses `route` but not its consequences: it runs at the router tier `high` (the tier's turn, tool-call, and USD caps from `actions workflows/review/lib/budgets.ts:35-77`, as `review-plane.md` applies them), under the same tool caps as any lens, through the same provenance gate and the same dedup, and the `(baseline-reviewer, anthropic/claude-opus-5)` pair is eligible by definition (written to `eval/eligibility.json` by the plan, not earned through promotion), so its blocking findings can NACK and its `cleanFalseBlock` and recall are measured, not zero by construction. Its cost, human minutes, wall clock, and every metric above are recorded per run like any arm; it is the control for the thesis experiment and it is rerun whenever the corpus changes.
+One strong-model `/review`: a single lens (`baseline-reviewer`, the correctness-reviewer mandate plus the disciplines block, model `openrouter/anthropic/claude-opus-5` through the same openrouter lane and key as every other arm, no map-reduce, no validator model, execution validation still applied since it is mechanics), over the same corpus with the same `stage` and `render`, so the only variables are the roster and the model plan. The baseline bypasses `route` but not its consequences: it runs at the router tier `high` (the tier's turn, tool-call, and USD caps from `actions workflows/review/lib/budgets.ts:35-77`, as `review-plane.md` applies them), under the same tool caps as any lens, through the same provenance gate and the same dedup, and the `(baseline-reviewer, openrouter/anthropic/claude-opus-5)` pair is eligible by definition (written to `eval/eligibility.json` by the plan, not earned through promotion), so its blocking findings can NACK and its `cleanFalseBlock` and recall are measured, not zero by construction. Its cost, human minutes, wall clock, and every metric above are recorded per run like any arm; it is the control for the thesis experiment and it is rerun whenever the corpus changes.
 
 ## The three model plans
 
-Model plans are swarm-spec config in the one `modelPlan` schema ikeda-comms defines and `roles-and-swarms.md` describes (`roles: Record<role, { pin, fallback }>`, `validator: { pin, fallback }`, `verifier: "execute"`, `shard?: { by: "component", maxFiles? }`, `escalation: "none" | { triggers, to: { pin, fallback }, budgetUsd? }`, `reseedCap: Record<modelId, number>`); a role spec's own `model` is a default that `modelPlan.roles[role]` overrides, and a role absent from the plan uses its default. The three arms of the experiment are checked in under `eval/plans/`. Model ids are pi-ai catalog ids: `deepseek/deepseek-v4-flash` (direct, $0.14 in, $0.28 out, $0.0028 cache read, $0 cache write per MTok (million tokens), `pi-mono packages/ai/src/providers/data/deepseek.json:1`), `openrouter/deepseek/deepseek-v4-flash-0731` ($0.08, $0.18, $0.016, $0; `openrouter.json:1`), `anthropic/claude-opus-5` ($5, $25, $0.5, $6.25; `anthropic.json:1`).
+Model plans are swarm-spec config in the one `modelPlan` schema ikeda-comms defines and `roles-and-swarms.md` describes (`roles: Record<role, { pin, fallback }>`, `validator: { pin, fallback }`, `verifier: "execute"`, `shard?: { by: "component", maxFiles? }`, `escalation: "none" | { triggers, to: { pin, fallback }, budgetUsd? }`, `reseedCap: Record<modelId, number>`); a role spec's own `model` is a default that `modelPlan.roles[role]` overrides, and a role absent from the plan uses its default. The three arms of the experiment are checked in under `eval/plans/`. All testing runs through the model lane's one v0 upstream, openrouter, on one key (`IKEDA_MODEL_API_KEY`; decision 0008, discrepancy note), so model ids are pi-ai catalog ids under the `openrouter` provider: `openrouter/deepseek/deepseek-v4-flash-0731` (the test model; $0.08 in, $0.18 out, $0.016 cache read, $0 cache write per MTok (million tokens), context window 1048576, `pi-mono packages/ai/src/providers/data/openrouter.json:1`), `openrouter/anthropic/claude-opus-5` ($5, $25, $0.5, $6.25; window 1000000; `openrouter.json:1`), `openrouter/anthropic/claude-sonnet-5` ($2, $10, $0.2, $2.5; `openrouter.json:1`). The direct ids (`deepseek/deepseek-v4-flash`, $0.14, $0.28, $0.0028, $0, `deepseek.json:1`; `anthropic/claude-opus-5`, `anthropic.json:1`) stay valid pins for a lane the configuration adds, and are not in the checked-in plans.
 
 ```yaml
 # eval/plans/all-deepseek.yaml
 name: all-deepseek
 modelPlan:
   roles:
-    lens:      { pin: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731] }
-    producer:  { pin: deepseek/deepseek-v4-flash, fallback: [] }   # v0.5
-  validator:   { pin: deepseek/deepseek-v4-flash, fallback: [] }
+    lens:      { pin: openrouter/deepseek/deepseek-v4-flash-0731, fallback: [] }
+    producer:  { pin: openrouter/deepseek/deepseek-v4-flash-0731, fallback: [] }   # v0.5
+  validator:   { pin: openrouter/deepseek/deepseek-v4-flash-0731, fallback: [] }
   verifier: execute
   shard: { by: component }
   escalation: none
-  reseedCap: { deepseek/deepseek-v4-flash: 800000, openrouter/deepseek/deepseek-v4-flash-0731: 800000 }
+  reseedCap: { openrouter/deepseek/deepseek-v4-flash-0731: 800000 }
 ```
 
 ```yaml
@@ -91,12 +91,12 @@ modelPlan:
 name: deepseek-lenses-opus-validator
 modelPlan:
   roles:
-    lens:      { pin: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731] }
-  validator:   { pin: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }
+    lens:      { pin: openrouter/deepseek/deepseek-v4-flash-0731, fallback: [] }
+  validator:   { pin: openrouter/anthropic/claude-opus-5, fallback: [openrouter/anthropic/claude-sonnet-5] }
   verifier: execute
   shard: { by: component }
   escalation: none
-  reseedCap: { deepseek/deepseek-v4-flash: 800000, openrouter/deepseek/deepseek-v4-flash-0731: 800000, anthropic/claude-opus-5: 800000, anthropic/claude-sonnet-5: 800000 }
+  reseedCap: { openrouter/deepseek/deepseek-v4-flash-0731: 800000, openrouter/anthropic/claude-opus-5: 800000, openrouter/anthropic/claude-sonnet-5: 800000 }
 ```
 
 ```yaml
@@ -104,18 +104,18 @@ modelPlan:
 name: cascade-to-opus
 modelPlan:
   roles:
-    lens:      { pin: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731] }
-  validator:   { pin: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }
+    lens:      { pin: openrouter/deepseek/deepseek-v4-flash-0731, fallback: [] }
+  validator:   { pin: openrouter/anthropic/claude-opus-5, fallback: [openrouter/anthropic/claude-sonnet-5] }
   verifier: execute
   shard: { by: component }
   escalation:
     triggers: [lens_disagreement, validator_plausible, high_risk_tier]
-    to: { pin: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }   # the correctness-reviewer mandate on the strong model
+    to: { pin: openrouter/anthropic/claude-opus-5, fallback: [openrouter/anthropic/claude-sonnet-5] }   # the correctness-reviewer mandate on the strong model
     budgetUsd: 3
-  reseedCap: { deepseek/deepseek-v4-flash: 800000, openrouter/deepseek/deepseek-v4-flash-0731: 800000, anthropic/claude-opus-5: 800000, anthropic/claude-sonnet-5: 800000 }
+  reseedCap: { openrouter/deepseek/deepseek-v4-flash-0731: 800000, openrouter/anthropic/claude-opus-5: 800000, openrouter/anthropic/claude-sonnet-5: 800000 }
 ```
 
-The escalation triggers, one vocabulary for every doc: `lens_disagreement` (two eligible lenses of the same kind return conflicting severities on the same defect identity), `validator_plausible` (the validator returns `plausible` on a blocking candidate), `high_risk_tier` (the router tier is `high`). The baseline plan `eval/plans/baseline-opus.yaml` has `roles: { baseline-reviewer: { pin: anthropic/claude-opus-5, fallback: [] } }`, `validator: { pin: anthropic/claude-opus-5, fallback: [] }` (present because the schema requires it; the baseline dispatches no validator stage), `verifier: execute`, no `shard`, `escalation: none`, and `reseedCap: { anthropic/claude-opus-5: 800000 }`.
+The escalation triggers, one vocabulary for every doc: `lens_disagreement` (two eligible lenses of the same kind return conflicting severities on the same defect identity), `validator_plausible` (the validator returns `plausible` on a blocking candidate), `high_risk_tier` (the router tier is `high`). The baseline plan `eval/plans/baseline-opus.yaml` has `roles: { baseline-reviewer: { pin: openrouter/anthropic/claude-opus-5, fallback: [] } }`, `validator: { pin: openrouter/anthropic/claude-opus-5, fallback: [] }` (present because the schema requires it; the baseline dispatches no validator stage), `verifier: execute`, no `shard`, `escalation: none`, and `reseedCap: { openrouter/anthropic/claude-opus-5: 800000 }`. The `reseedCap` of 800000 on the deepseek id is explicit because openrouter's catalog window for it is 1048576, whose 0.80 default would be 838860 (`context-discipline.md`, "The reseed bound").
 
 ## The thesis experiment protocol
 
@@ -157,12 +157,12 @@ Tasks the plan schedules (`../plan/ikeda-plan.md`), in dependency order:
 - Unit: the loader (round-trip of every field, a flat file refused), each metric on hand-built runs (tests written from the spec, modeled on the actions `metrics.test.ts`), the gate functions, the interval arithmetic, human-minutes capping, the per-lens tally.
 - Deterministic replay: `ikeda eval` over in-session cases with recorded findings reproduces the recorded run's verdict and the checked-in metric values (the parity check on the stages written from the spec).
 - Replay hash: a recorded run replays to its hash; a mutated log fails.
-- Live smoke: the `smoke`-tagged subset through a fake spawn (recorded raw results) and, in the srt test project, through real deepseek children when credentials are present; skipped otherwise.
+- Live smoke: the `smoke`-tagged subset through a fake spawn (recorded raw results) and, in the srt test project, through real children on `openrouter/deepseek/deepseek-v4-flash-0731` when `IKEDA_MODEL_API_KEY` is set in the developer's environment; skipped otherwise. Model tests (this smoke, the acceptance tests, the thesis experiment) are opt-in local runs on the developer's machine; the repo runs no CI, so no workflow ever runs them, and their cost and flake are the developer's to watch (`../engineering/testing.md`).
 
 ## Discrepancies
 
 - The design doc says the actions eval "already scores this as `cleanFalseBlock` over `category === "clean"` cases"; verified at `actions workflows/review/eval/metrics.ts:172-189`, and the metric measures clean cases whose run did not APPROVE (any non-APPROVE verdict, HOLD included, `:103-104,172-173`), not any-finding-on-a-clean-diff. This doc keeps `cleanFalseBlock` as defined and adds the useful ratio and the disposition-based precision so a non-blocking false positive on a clean diff is still counted.
 - The design doc gives no run count for the experiment; the actions eval's noise floor (`eval/README.md:144-149`, recall 54 to 86 percent on identical arms) makes single runs uninformative, so this doc requires at least 5 runs per arm and interval reporting.
 - The design doc says the corpus seeds from "the actions eval corpus" (57 cases). Decision 0011 chose from scratch: nothing is imported from Khan/actions, code or corpus, so the seed is the clean diffs, the 12 injection cases, and in-session dispositions, and the golden count, not an import, sets when the experiment is readable.
-- The design doc's plan names use `deepseek-v4-flash-0731`; pi-ai's direct catalog id is `deepseek-v4-flash` and the `-0731` id exists only under the openrouter provider (`pi-mono packages/ai/src/providers/data/deepseek.json:1`, `openrouter.json:1`); this doc pins the direct id and lists the openrouter id as the fallback.
+- The design doc's plan names use `deepseek-v4-flash-0731`; pi-ai's direct catalog id is `deepseek-v4-flash` and the `-0731` id exists only under the openrouter provider (`pi-mono packages/ai/src/providers/data/deepseek.json:1`, `openrouter.json:1`). This doc first pinned the direct id with the openrouter id as fallback; the human's decision of 2026-08-18 (all testing through openrouter on `openrouter/deepseek/deepseek-v4-flash-0731`, one key) makes the openrouter id the pin and drops the direct fallback from the checked-in plans, which also resolves the founding doc's "opus 5 is the test model while the suite is built" (`goals-and-shape.md`) as a discrepancy recorded in decision 0008: opus 5 remains the baseline arm and the different-family validator, through the same openrouter key.
 - The actions eval's live arbiter and judge are pinned to haiku 4.5 (`actions workflows/review/eval/README.md:267`), which is outside ikeda's target model set; the live matcher's fallback arbiter in ikeda uses the plan's validator model instead.

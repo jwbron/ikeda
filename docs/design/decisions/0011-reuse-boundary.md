@@ -15,7 +15,7 @@ Home, name, and language are settled (`0002-name-repo-typescript-monorepo.md`). 
 
 - Build from scratch (chosen): nothing is vendored or imported from Khan/agent-settings or Khan/actions, no code and no eval corpus; a ported module is a rewrite from the spec that carries the header comment `// modeled on <repo> <path>@<sha>; written from the spec, no code copied`, and a root `ports.json` lists `{ source, sha, path }` per module.
 - Vendor: copy each pure module into `packages/*/vendor/<origin>/` with a provenance header and a `vendor.lock.json` the pinned-deps check reads (the record's earlier default; the founding doc left the call without a lean, `../goals-and-shape.md:215`).
-- Depend at pinned SHAs: `git:` dependencies on `Khan/agent-settings` and `Khan/actions` at commit pins; requires those repos to stay reachable from every machine and CI runner that builds ikeda, and a token in CI for private repos.
+- Depend at pinned SHAs: `git:` dependencies on `Khan/agent-settings` and `Khan/actions` at commit pins; requires those repos to stay reachable from every machine that builds ikeda, and a token on each for private repos (the repo runs no CI, so every machine is a developer's).
 
 ## Decision
 

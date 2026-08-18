@@ -38,7 +38,7 @@ Meta's rule of two, as adopted in `goals-and-shape.md` ("Rule of two per role"):
 
 | role | untrusted input | credentials or sensitive data | external state change | gate on the third |
 | --- | --- | --- | --- | --- |
-| producer | yes (the checkout, NACK payloads, review notes steered into its session) | no (no provider key, no github token, no lane that holds one; the model lane holds the key host-side) | no (commits are local writes to its own worktree; it never pushes, never posts, and has no route to github or any external service through v1; the parent session pushes and opens PRs, decision 0021) | none needed; the profile is untrusted input plus local worktree writes |
+| producer | yes (the checkout, NACK payloads, review notes delivered in its next spawn envelope) | no (no provider key, no github token, no lane that holds one; the model lane holds the key host-side) | no (commits are local writes to its own worktree; it never pushes, never posts, and has no route to github or any external service through v1; the parent session pushes and opens PRs, decision 0021) | none needed; the profile is untrusted input plus local worktree writes |
 | lens (any reviewer) | yes (the diff, the evidence pack, the checkout) | no | no (findings are served to the plane, never posted) | none needed |
 | verifier | yes (the diff and the code it executes) | no | no (execution inside the sandbox is not external state) | none needed |
 | evidence gatherer | yes (the checkout) | no | no (read-only, writes only the pack in the run dir) | none needed |
@@ -128,17 +128,19 @@ Later upgrades, each behind a real need and none in v0: a VM member type (gondol
 
 ## What a reviewer of a security PR checks
 
+The repo runs no CI: the checks below are run by the author through `npm run check:all` (the check chain plus the rpc, policy, and srt projects, `check:audit` for `npm audit --omit=dev` and `npm audit signatures`, and `check:secrets` for gitleaks over the commit range), whose tail the PR body pastes, and by `ikeda review` over the branch, whose summary the PR body pastes from v0 (`../engineering/ci.md`, "validation without CI"); the reviewer reads both before the list.
+
 - The rendered srt policy for each predefined role did not gain a checkout `allowWrite` entry for a reader role, and the `denyRead` union did not shrink; the test that asserts the union is a superset of the agent-settings template at the sha `ports.json` records still passes.
-- The child environment denylist test still passes: no `*_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, or other credential variable reaches a child; nothing new is inherited from `process.env`, and `PATH` is still the built minimal one (`/usr/bin:/bin`, the `rg` and `fd` dir, and for producers the git shim dir; no gh shim dir before M4).
+- The child environment denylist test still passes: no `IKEDA_MODEL_API_KEY`, `*_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, or other credential variable reaches a child; nothing new is inherited from `process.env`, and `PATH` is still the built minimal one (`/usr/bin:/bin`, the `rg` and `fd` dir, and for producers the git shim dir; no gh shim dir before M4).
 - Policy inputs still come only from role specs and the run dir; no code path reads `.pi/` from the checkout, and no `IKEDA_*` override lets a child widen its own policy.
 - Every lane still authorizes by token in constant time before reading anything else; the token-to-role table is consulted, never the request body; the git lane's ref rules and the gh verb lists changed only if the PR says so and the change is per role, not per session; no child role gained a git or gh lane before M4; `pr merge` is still absent and gh writes are still empty for children.
 - No child can push: the producer policy still has no git lane, the git shim still holds no credential and only posts `commit` and `reset` events, the derived-proposal handling never triggers a push, and the salvage push is still executor-side with the executor's own credential.
 - The model lane still refuses at the ceiling with a `402` body `{ error: "ceiling", scope, spent, ceiling }`, a refused ledger entry, and an `ikeda:cost { refused: true }` event that the executor turns into the `ceiling` run-log entry; it forwards bodies unmodified and prices through `calculateCost` with no literal rates.
-- The in-child probes still run before the first prompt on every spawn, and a probe failure still refuses the child; a test skipped for a missing `bwrap` is reported as skipped, never as passed, and the CI job that has bwrap runs it.
+- The in-child probes still run before the first prompt on every spawn, and a probe failure still refuses the child; a test skipped for a missing `bwrap` is reported as skipped, never as passed, and the srt project in `npm run check:all` runs it on the author's linux machine, whose pasted tail shows it ran rather than skipped.
 - Any degradation the change introduces is declared in `summary.json` and in this doc's list, not only in a log line or a comment.
 - The provenance rule holds: no new verb that changes policy, roster, or gates is callable from a `role:*` token; new served content types carry a `source` label; the composer still fences `repo`, `pr`, and `web` content.
 - No new code path posts, merges, or auto-approves; a grep for `pr comment`, `pr merge`, `pr create`, `pr review`, and for keyed-decision defaults in ikeda-core, ikeda-review, and ikeda-client comes back with nothing; PRs are opened by the human from the parent session, outside ikeda code.
-- The srt and pi pins are exact and unchanged, or the PR is a pin bump with the doctor and the probes rerun on linux, and the version named in every citation of srt behavior matches.
+- The srt and pi pins are exact and unchanged, or the PR is a pin bump (a human PR found by `npm outdated`; there is no renovate) with the doctor and the probes rerun on linux, and the version named in every citation of srt behavior matches.
 - The injection corpus gained a case for any new content surface the change adds (a new served artifact, a new note kind, a new tool output shown to a lens).
 
 ## Discrepancies

@@ -49,9 +49,10 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - policy: the resolved allow and deny sets a child runs under; rendered by the executor from the role spec, never read from the checkout. See `security-model.md`.
 - guarantee class: `blocked-before`, `aborted-after`, or `advisory`, declared per resource on a role spec and mapped to the mechanism that provides it; the executor refuses a spec the host cannot meet. See `sandbox-and-brokers.md`.
 - declared degradation: an accepted gap between the required and the available guarantee, written into the run summary. See `sandbox-and-brokers.md`.
-- warm child: an RPC child kept alive across a slice's review cycle and steered or followed up rather than respawned. See `context-discipline.md`.
-- one-shot: a `--mode json` child that runs one prompt and exits; the recovery path. See `context-discipline.md`.
-- eviction: `ikeda evict <role>` drops a warm session that replays a wrong conclusion. See `context-discipline.md`.
+- warm child: an RPC child kept alive across a slice's review cycle and steered or followed up rather than respawned; the later (M4) optimization measured against one-shot, not the v0.5 lifecycle (decision 0016). See `context-discipline.md`.
+- one-shot per event: the v0.5 lifecycle for every role: each event is a fresh pi process in RPC mode that resumes the role's session file when the verified-resume checks pass and reseeds otherwise, and exits after its turn; verdicts and notes arrive in the next spawn's envelope. See `decisions/0016-lifecycle.md`.
+- one-shot (`--mode json`): a child that runs one positional prompt and exits with no RPC; lenses and the recovery path after an abnormal exit. See `context-discipline.md`.
+- eviction: `ikeda evict <role>` drops a role's session record so the next spawn reseeds instead of resuming a session that replays a wrong conclusion. See `context-discipline.md`.
 - worktree: a git worktree per slice in which the producer works and against which lenses read. See `roles-and-swarms.md`.
 
 ## Protocol
@@ -113,8 +114,8 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - repro: a command, failing test, or diagnostic the plane runs in the sandbox; "did not reproduce" downgrades the finding to advisory. See `review-plane.md`.
 - provenance gate: a diff-anchored finding must anchor to a changed line in the provenance map before it may block; non-diff artifacts anchor at slice level. See `review-plane.md`.
 - defect identity: the dedup key: the explicit `mechanism` tag when present, else the line anchor's `(path, line_start, line_end)`, else the normalized summary; then the text-similarity tiers catch reworded copies. See `review-plane.md`.
-- verdict: computed by code from validated findings: ACK, NACK, CONDITIONAL_ACK carrying a human obligation, or HOLD when a core lens produced no usable output; delivered to a warm producer as a steer or follow-up, never by holding its turn. See `review-plane.md`.
-- commit tier: the advisory review the executor runs on every commit event per the swarm's `commitReview` knob (`full` roster, `triage` one cheap lens, or `none`), execution-validated only, delivered to the producer as a follow-up under a per-commit budget; the proposal-time review at the idle point is the blocking one. See `review-plane.md`.
+- verdict: computed by code from validated findings: ACK, NACK, CONDITIONAL_ACK carrying a human obligation, or HOLD when a core lens produced no usable output; delivered in the envelope of the producer's next spawn, never by holding its turn. See `review-plane.md`.
+- commit tier: the advisory review the executor runs on every commit event per the swarm's `commitReview` knob (`full` roster, `triage` one cheap lens, or `none`), execution-validated only, delivered to the producer in its next spawn's envelope under a per-commit budget; the proposal-time review at the idle point is the blocking one. See `review-plane.md`.
 - per-lens tally: the run summary's `perLens` counts (findings, accepted, fixed, dismissed, wrong) per lens and model, a first-class output so an ad-hoc lens's value shows on its first run. See `review-plane.md`.
 - official run: a run with a pinned roster that has a replay corpus; the only kind that could ever be allowed to post, and posting from a local swarm does not exist. See `review-plane.md`.
 - ad-hoc run: any lenses locally, findings labeled unevaluated and advisory by default. See `review-plane.md`.
@@ -140,7 +141,8 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 ## Evaluation and cost
 
 - replay corpus: recorded runs plus labeled cases (clean diffs, injection cases, dispositions) over which the replay runner re-runs lenses or swarms. See `evals.md`.
-- baseline arm: one strong-model `/review` over the same corpus, the control for the thesis experiment. See `evals.md`.
+- baseline arm: one strong-model `/review` over the same corpus, the control for the thesis experiment; `openrouter/anthropic/claude-opus-5` through the same openrouter key. See `evals.md`.
+- test model: `openrouter/deepseek/deepseek-v4-flash-0731`, the model every acceptance test, model plan, and cost example runs on, through the model lane's one v0 upstream (openrouter); the founding doc's "opus 5 is the test model" is a recorded discrepancy in decision 0008. See `evals.md` and `sandbox-and-brokers.md`.
 - thesis experiment: v0's second acceptance test: the swarm under one of three model plans beats the baseline on precision at equal or lower cost, or on recall at equal precision. See `evals.md`.
 - protocol conformance: per-model rate of malformed submissions, missing attestations, and guard rejections; below threshold, not eligible for blocking roles. See `evals.md`.
 - human minutes per run: the time a human spends on dispositions and decisions, counted alongside dollars. See `evals.md`.
@@ -150,10 +152,11 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 ## Process
 
 - decision record: a short file under `docs/design/decisions/` recording one settled decision or one open call's outcome. See `decisions/README.md`.
-- open call: one of the eleven decisions the human makes; ten were accepted on 2026-08-18 and 0016 stays open on its default. See `decisions/README.md`.
+- open call: one of the eleven decisions the human makes; all eleven were accepted on 2026-08-18 (0016 in a second batch, as one-shot per event with verified resume). See `decisions/README.md`.
 - modeled on: the reuse boundary of decision 0011: a module written from an upstream spec with no code copied, carrying a `modeled on <repo> <path>@<sha>` header and an entry in the root `ports.json` that `scripts/check-ports.mjs` verifies. See `packages.md`.
 - spike: a time-boxed implementation task whose deliverable is a decision record; the spawner spike and the model-lane gates spike come first after bootstrap. See `../plan/ikeda-plan.md`.
 - doctor: `ikeda doctor`, the prerequisite check (node 24, the package manager, bwrap, socat, rg, pi 0.84.x at the pinned version, srt). See `../engineering/local-commands-and-doctor.md`.
+- check chain: `npm run check` (lint, typecheck, boundaries, pinned deps, lifecycle, docs, pi pin, ports, unit and plugin tests) and `npm run check:all` (adds the rpc, policy, and srt projects, `check:audit`, `check:secrets`), run by the git hooks and pasted into the PR body; the repo runs no CI, and from v0 `ikeda review` is the required pre-PR review, with the verifier running the chain host-side from v0.5. See `../engineering/ci.md`.
 - effort class: S, M, or L per task, never hours. See `../plan/ikeda-plan.md`.
 - rule of two: a role may hold at most two of untrusted input, credentials or sensitive data, and external state change in one session, else its external action sits behind a human gate. See `security-model.md`.
 - injection case: a hand-written corpus case with instructions embedded in diff content, comments, READMEs, fixtures, or PR text. See `security-model.md`.

@@ -1,11 +1,11 @@
 ---
 title: "testing"
-status: engineering spec, 2026-08-17; citation conventions in ../README.md
+status: engineering spec, 2026-08-18; citation conventions in ../README.md
 ---
 
 # Testing
 
-One runner (vitest 4.x, pinned exact) with six projects named by layer: `unit`, `plugin`, `rpc`, `policy`, `srt`, `model`. Each layer answers one question, runs one way, needs one set of prerequisites, and skips under one stated condition. This doc is the projects, an illustrative skeleton per layer, fixtures, determinism, coverage, naming, and how tests modeled on external ones are written. Commands are in `local-commands-and-doctor.md`; CI wiring is in `ci.md`.
+One runner (vitest 4.x, pinned exact) with six projects named by layer: `unit`, `plugin`, `rpc`, `policy`, `srt`, `model`. Each layer answers one question, runs one way, needs one set of prerequisites, and skips under one stated condition. This doc is the projects, an illustrative skeleton per layer, fixtures, determinism, coverage, naming, and how tests modeled on external ones are written. Commands are in `local-commands-and-doctor.md`; there is no CI (continuous integration), and `ci.md` says why the local chain is the whole gate.
 
 ## Why one runner
 
@@ -57,7 +57,7 @@ export default defineConfig({
 | rpc | executor against a real `pi --mode rpc` child through `RpcClient`; spawn contract, resume, event handling | spawns pi as a child of the test process | the pinned pi binary | `IKEDA_PI_BIN` unset and `node_modules/.bin/pi` missing |
 | policy | what a child sees from inside: loaded extensions, tools, denied paths, config dir contents | spawns pi with `-e <probe>` and exits in `before_agent_start` | the pinned pi | same as rpc |
 | srt | the sandbox holds: denied read fails, allowed write works, denied host unreachable, alias port reachable | spawns `srt --settings <tmp> node -e "..."` | linux, `bwrap`, `socat`, `srt` at the pinned version, capability-bearing user namespaces | any of those missing (reported as skipped with the reason) |
-| model | the two v0 acceptance tests and the thesis experiment | real provider calls through the model lane | `IKEDA_MODEL_TESTS=1` and `IKEDA_MODEL_API_KEY` | either unset (always in the default CI job) |
+| model | the two v0 acceptance tests and the thesis experiment | real provider calls through the model lane to openrouter, model `openrouter/deepseek/deepseek-v4-flash-0731` | `IKEDA_MODEL_TESTS=1` and `IKEDA_MODEL_API_KEY` (the developer's openrouter key, an environment variable and never a repo file) | either unset (always in `check` and `check:all`; the project is opt-in) |
 
 Fixture and prerequisite detection is centralized in `packages/ikeda-core/test/harness.ts` (`hasPi()`, `hasSrt()`, `piBin()`), so a layer's skip condition is one function, not a per-file guess.
 
@@ -154,7 +154,7 @@ describe.skipIf(!hasPi())("child policy as seen from inside", () => {
 
 ### srt: the sandbox holds
 
-Spawns `srt --settings <tmp> node -e "..."` (`srt readme`, "Specify custom settings file"), where the settings file is rendered by ikeda-sandbox's policy renderer from a fixture role spec, and asserts from inside the wrapped process: reading a `denyRead` path fails; writing under `allowWrite` succeeds; a `fetch` to a host outside `allowedDomains` rejects; a `fetch` to `127.0.0.2:<port>` where the test has bound a listener succeeds. Skipped unless `bwrap`, `socat`, and `srt` are present (linux); on ubuntu 24.04 hosts the runner needs `kernel.apparmor_restrict_unprivileged_userns=0` (`srt readme`, "Ubuntu 24.04+ note"), which CI's `srt-smoke` job sets (`ci.md`).
+Spawns `srt --settings <tmp> node -e "..."` (`srt readme`, "Specify custom settings file"), where the settings file is rendered by ikeda-sandbox's policy renderer from a fixture role spec, and asserts from inside the wrapped process: reading a `denyRead` path fails; writing under `allowWrite` succeeds; a `fetch` to a host outside `allowedDomains` rejects; a `fetch` to `127.0.0.2:<port>` where the test has bound a listener succeeds. Skipped unless `bwrap`, `socat`, and `srt` are present (linux); on ubuntu 24.04 hosts the machine needs `kernel.apparmor_restrict_unprivileged_userns=0` (`srt readme`, "Ubuntu 24.04+ note"), which the person sets by hand (`onboarding.md`). The project runs where bubblewrap exists and nowhere else; a contributor without it reports the skip line in the PR (pull request) body and the owner runs the project on a linux host before merging a sandbox-relevant change (`ci.md`, "A contributor without bubblewrap").
 
 ```typescript
 describe.skipIf(!hasSrt())("srt smoke", () => {
@@ -169,7 +169,7 @@ describe.skipIf(!hasSrt())("srt smoke", () => {
 
 ### model: opt-in, real provider
 
-Runs only with `IKEDA_MODEL_TESTS=1` and `IKEDA_MODEL_API_KEY` set. Contains `v0-plane.test.ts` (the first acceptance test: `/review` over a branch diff and over a clean diff, probe-verified children, byte-identical root and envelope across two runs, byte-identical replay, cost reported, no posting path) and `v0-thesis.test.ts` (the second acceptance test: the corpus, the baseline arm, the three model plans, the precision and cost comparison), both as written in `../design/goals-and-shape.md` "v0, and what comes after" and `../design/evals.md`. Never in the default CI job; runs from `model-e2e.yml` on demand (`ci.md`).
+Runs only with `IKEDA_MODEL_TESTS=1` and `IKEDA_MODEL_API_KEY` set, on the developer's machine, against openrouter (`https://openrouter.ai/api/v1`, pi's native `openrouter` provider) with the test model `openrouter/deepseek/deepseek-v4-flash-0731` (pi-ai catalog: 0.08 in, 0.18 out, 0.016 cache read per million tokens, `pi-mono packages/ai/src/providers/data/openrouter.json`); the thesis experiment's baseline arm and its different-family validator use `openrouter/anthropic/claude-opus-5` through the same key (`../design/evals.md`). Contains `v0-plane.test.ts` (the first acceptance test: `/review` over a branch diff and over a clean diff, probe-verified children, byte-identical root and envelope across two runs, byte-identical replay, cost reported, no posting path) and `v0-thesis.test.ts` (the second acceptance test: the corpus, the baseline arm, the three model plans, the precision and cost comparison), both as written in `../design/goals-and-shape.md` "v0, and what comes after" and `../design/evals.md`. Never in `check` or `check:all`; a person runs `IKEDA_MODEL_TESTS=1 IKEDA_MODEL_API_KEY=... npm run test:model` on demand and pastes the run's summary and cost line into the PR when the PR claims a model-visible behavior (`ci.md`). It also needs srt, so the sandbox prerequisites apply.
 
 ## Fixtures and recorded runs
 
@@ -196,3 +196,4 @@ Runs only with `IKEDA_MODEL_TESTS=1` and `IKEDA_MODEL_API_KEY` set. Contains `v0
 
 - Two readings of the vitest layout were possible (projects per package, or projects per layer). This doc uses six projects by layer (the layer is what decides how a test runs and when it skips) and selects a package with vitest's path filter (`npx vitest run packages/ikeda-review`); the intent (run one package's tests) is met, the flag differs.
 - An earlier draft of the policy-layer command line omitted `--no-session`; agent-settings' actual invocation includes it (`agent-settings test/pi-sandbox-integration.test.mjs:77-106`), and without it a probe run would write a session file under the runner's home; this doc uses the full form.
+- The 2026-08-17 draft ran the `model` project from a `model-e2e.yml` workflow with a repository secret and had CI's `srt-smoke` job set the ubuntu sysctl; the no-CI decision of 2026-08-18 (`ci.md`) makes `model` a local opt-in run on the developer's openrouter key against `openrouter/deepseek/deepseek-v4-flash-0731` and makes `srt` run wherever bubblewrap exists.

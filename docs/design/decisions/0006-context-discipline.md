@@ -18,7 +18,7 @@ egg's context work has the most measured lessons and the least deployment coupli
 
 ## Decision
 
-The first option, in v0. Settled before the repo existed; the lifecycle half is also open call `0016-lifecycle.md`.
+The first option, in v0. Settled before the repo existed; the lifecycle half was open call `0016-lifecycle.md`, accepted on 2026-08-18 as one-shot per event with verified session resume, so "warm RPC child within a slice cycle" above reads as the M4 optimization and everything else in the option stands.
 
 ## Consequences
 

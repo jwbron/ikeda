@@ -1,11 +1,11 @@
 ---
 title: "templates"
-status: engineering spec, 2026-08-17; citation conventions in ../README.md
+status: engineering spec, 2026-08-18; citation conventions in ../README.md
 ---
 
 # Templates
 
-The PR (pull request) template, the three issue templates, `CODEOWNERS`, and the example spec files the design docs cite. Milestone 0 materializes the `.github/` files from the fenced blocks below byte for byte (the plan task names this doc as the source), so a change to a template is a change here first and the doc-touch check maps `.github/**` back to this doc (`../design/packages.md`, "Ownership table").
+The PR (pull request) template, the three issue templates, `CODEOWNERS`, and the example spec files the design docs cite. `.github/` holds exactly these files and nothing else: no workflows, because the repo runs no CI (continuous integration) and the PR body carries the check evidence (`ci.md`). Milestone 0 materializes the `.github/` files from the fenced blocks below byte for byte (the plan task names this doc as the source), so a change to a template is a change here first and the doc-touch check maps `.github/**` back to this doc (`../design/packages.md`, "Ownership table").
 
 ## `.github/PULL_REQUEST_TEMPLATE.md`
 
@@ -25,20 +25,25 @@ One paragraph: why this change and why this way; cite the design doc section or 
 - `docs/design/<doc>.md`: what changed in the doc.
 - (or) `no-doc-change` label applied because: <reason>.
 
-## Tests run
+## Validation
 
-- `npx vitest --project <name>`: <pass count>, on <host and operating system>.
-- `npm run check`: paste the last lines.
-- (ikeda-sandbox only) `npx vitest --project srt`: <pass count>, on <host>, bwrap <version>.
+There is no CI; this section is the evidence a reviewer reads (`docs/engineering/ci.md`).
+
+- `npm run check:all` tail, pasted verbatim inside a fenced block, on <host and operating system>.
+- Projects run: <unit, plugin, rpc, policy, srt as they ran>; skipped: <project and the reason printed>, or none.
+- (ikeda-sandbox or a policy fragment) `npx vitest --project srt`: <pass count>, on <linux host>, bwrap <version>; or "not run here, owner to run before merge".
+- `npm run check:pr` output, including any `waived:` line and the matching label applied.
+- (only when the PR claims a model-visible behavior) `npm run test:model` summary and cost line, model `openrouter/deepseek/deepseek-v4-flash-0731`.
 
 ## ikeda review
 
-Paste the rendered summary of a local `ikeda review` of this branch (once the plane exists), and answer every finding: fixed, deferred to #<issue>, or disagree because <reason>.
+From v0 on this section is required: paste the rendered summary of a local `ikeda review` of this branch, and answer every finding: fixed, deferred to #<issue>, or disagree because <reason>. Before v0 write "plane not yet built".
 
 ## Checklist
 
 - [ ] No em dashes, no bold, no numbered lists in prose; commits have no attribution trailers or "Generated with" footers.
-- [ ] `CHANGELOG.md` has an entry under Unreleased, or the `no-changelog` label is applied and honest.
+- [ ] `CHANGELOG.md` has an entry under Unreleased, or `check:changelog` was waived with a reason and the `no-changelog` label is applied and honest.
+- [ ] Design docs touched, or `check:doc-touch` was waived with a reason and the `no-doc-change` label is applied and honest.
 - [ ] No pin was bumped, or this PR is a pin bump by a human and lists the citation re-verification.
 - [ ] No policy was widened; any tightening is called out above.
 - [ ] Security-relevant (`docs/engineering/security-scanning.md`): no / yes, and the checklist in `docs/design/security-model.md` was applied.
@@ -161,9 +166,10 @@ Milestone 0 copies these into `examples/roles/producer.md`, `examples/lenses/cor
 ## Labels the templates and checks use
 
 - `bug`, `task`, `decision`: set by the templates.
-- `no-changelog`, `no-doc-change`: read by `scripts/check-changelog.mjs` and `scripts/check-doc-touch.mjs` from the event payload.
+- `no-changelog`, `no-doc-change`: applied by the author when `scripts/check-changelog.mjs` or `scripts/check-doc-touch.mjs` was run with `--waive <reason>`, so the reviewer sees the waiver in the PR list (`local-commands-and-doctor.md`); no script reads them.
 - `security-relevant`, `pin-bump`: set by the author; the reviewer applies the matching checklist.
 
 ## Discrepancies
 
+- The 2026-08-17 draft's PR template had a "Tests run" section with `npm run check` and read the two waiver labels from an event payload; the no-CI decision of 2026-08-18 (`ci.md`) renames it "Validation", asks for the `check:all` tail, the projects run and skipped, and the `check:pr` output, and makes the `ikeda review` section required from v0.
 - `repo-layout.md` names runnable examples at `examples/roles/producer.md`, `examples/lenses/correctness.md`, `examples/swarms/implement.ts`, and `examples/swarms/adhoc-review.js`; `../README.md` lists `design/examples/` as the example spec files the docs cite; this spec keeps both: the markdown under `docs/design/examples/` is the cited spec form, the root `examples/` is the runnable form, and a test ties them.

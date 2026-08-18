@@ -133,7 +133,7 @@ One more rule the script checks: no package imports pi's internal paths (only th
 
 ## Ownership table (for the docs check)
 
-`scripts/check-doc-touch.mjs` maps a changed path to the design docs a PR must touch or waive:
+`scripts/check-doc-touch.mjs` (part of `npm run check`, run by the git hooks; the repo runs no CI) maps a changed path to the design docs a PR must touch or waive:
 
 - `packages/ikeda-comms/**` -> `protocol.md`.
 - `packages/ikeda-core/src/context/**` -> `context-discipline.md`; `src/gates/**` -> `protocol.md` and `roles-and-swarms.md`; `src/policy/**` -> `sandbox-and-brokers.md` and `security-model.md`; `src/spawn/**` -> `context-discipline.md` and `architecture.md`; `src/cli.ts` -> `../engineering/local-commands-and-doctor.md`.
@@ -143,7 +143,7 @@ One more rule the script checks: no package imports pi's internal paths (only th
 - `packages/ikeda-review/**` -> `review-plane.md`; `src/metrics/**` -> `evals.md`.
 - `packages/ikeda-contracts/**` -> `contracts.md`.
 - `packages/ikeda-templates/**` -> `roles-and-swarms.md`.
-- `scripts/**`, `.github/**`, `.githooks/**` -> the matching `../engineering/*.md`; `ports.json` -> the design doc of the package the entry's `path` is under.
+- `scripts/**`, `.github/**` (the PR and issue templates and CODEOWNERS only; no workflows), `.githooks/**` -> the matching `../engineering/*.md`; `ports.json` -> the design doc of the package the entry's `path` is under.
 
 ## Discrepancies
 
