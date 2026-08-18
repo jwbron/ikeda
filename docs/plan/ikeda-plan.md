@@ -4010,7 +4010,7 @@ The worked example's message sequence matches the recorded run; `check:docs` pas
 - Files: packages/ikeda-core/src/eval/export-dispositions.ts,packages/ikeda-core/src/worktrees/feedback-contract.ts,packages/ikeda-core/test/unit/export-feedback-labels.test.ts
 
 Effort: S
-Implements: docs/design/evals.md, "Ground truth sources"; docs/design/roles-and-swarms.md, "The Feedback Contract"
+Implements: docs/design/evals.md, "Ground truth sources"; docs/design/review-plane.md, "BRC integration"
 Evidence: `unit` test names; an exported case from the v0.5 acceptance run with `groundTruth.source: "feedback-contract"`.
 
 **Description**
