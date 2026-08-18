@@ -107,7 +107,7 @@ A short note at the repo root: the repo is private; report a vulnerability to th
 
 ## Security-relevant PRs
 
-A PR is security-relevant when it touches anything under `packages/ikeda-sandbox/` or `packages/ikeda-core/src/policy/`, the broker lanes, token minting in ikeda-comms, any `vendor/` file from agent-settings, a pin bump of pi or srt, or any workflow file. For those, the reviewer applies the checklist in `../design/security-model.md` ("Review checklist for security-relevant changes"): which guarantee class each touched resource keeps, which probe proves it (a denied read fails, a denied host is unreachable), whether policy could now be read from the checkout, whether a credential could reach a child, and whether the change widens a policy (agents may not, `norms.md`). The PR template has a checkbox for it (`templates.md`).
+A PR is security-relevant when it touches anything under `packages/ikeda-sandbox/` or `packages/ikeda-core/src/policy/`, the broker lanes, token minting in ikeda-comms, any module listed in `ports.json`, a pin bump of pi or srt, or any workflow file. For those, the reviewer applies the checklist in `../design/security-model.md` ("Review checklist for security-relevant changes"): which guarantee class each touched resource keeps, which probe proves it (a denied read fails, a denied host is unreachable), whether policy could now be read from the checkout, whether a credential could reach a child, and whether the change widens a policy (agents may not, `norms.md`). The PR template has a checkbox for it (`templates.md`).
 
 ## Discrepancies
 

@@ -27,7 +27,7 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - role spec: a markdown file with frontmatter and a policy block declaring mandate, model pin and fallback list, tool surface, sandbox and broker policy, protocol verbs, budget, output contract, guarantee classes, memory handle. See `roles-and-swarms.md`.
 - swarm spec: the roster, selection, coordination protocol, stages, gates, model plan, budget and shed ranking, outputs; predefined swarms are typescript modules, on-the-fly swarms are short scripts. See `roles-and-swarms.md`.
 - lens: a reviewer; a role spec whose output contract is the finding schema. See `review-plane.md`.
-- producer: the one role per slice that writes code, tests, and docs in a worktree and proposes. See `roles-and-swarms.md`.
+- producer: the one role per slice that writes code, tests, and docs in a worktree and commits locally; its commits become derived proposals, and it never pushes. See `roles-and-swarms.md`.
 - verifier: the role that runs tests and probes with host-run evidence and can NACK with a failing test. See `roles-and-swarms.md`.
 - validator: the review-plane stage (execution first, a different-family model second) that attacks each finding's failure scenario. See `review-plane.md`.
 - evidence gatherer: what builds the byte-identical evidence pack shared by sibling lenses; a host-side pure function in the executor in v0, a read-only role in v1. See `context-discipline.md` and `roles-and-swarms.md`.
@@ -42,9 +42,9 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - launcher: the ikeda-sandbox component that renders policy to an srt settings file and a per-child pi config dir and starts the child. See `sandbox-and-brokers.md`.
 - per-child config dir: the run-owned `PI_CODING_AGENT_DIR` holding three files, a `settings.json` with no packages and compaction off, a `models.json` routing the provider through the model lane, and a `policy.json`, and no `auth.json`. See `sandbox-and-brokers.md`.
 - credential broker: the localhost service that holds credentials outside the sandbox and exposes lanes. See `sandbox-and-brokers.md`.
-- push window: the receive-pack window the git lane opens only for a propose that bundles the push; outside it a producer's push is refused. See `sandbox-and-brokers.md`.
 - host capabilities: what `hostCapabilities()` probes on the machine (bwrap, seccomp, seatbelt, alias binding) to decide which guarantee classes it can supply. See `sandbox-and-brokers.md`.
-- lane: one broker function reachable at one alias port: the git lane (smart-HTTP), the gh lane (PATH shim with a verb allowlist), the model lane (provider reverse proxy with metering and ceilings). See `sandbox-and-brokers.md`.
+- lane: one broker function reachable at one alias port: the model lane (provider reverse proxy with metering and ceilings) in v0, and later (M4) the git lane (smart-HTTP) and the gh lane (PATH shim with a verb allowlist); through v1 children reach only the model lane and the coordination alias. See `sandbox-and-brokers.md`.
+- git shim: the `git` PATH shim in a producer's sandbox that runs the real git and posts a commit event to the coordination service when HEAD moved; the source of derived proposals and withdraws. See `protocol.md` and `sandbox-and-brokers.md`.
 - model lane: the per-provider reverse proxy that injects the provider credential, prices each call from usage with pi-ai's `calculateCost`, and refuses a call past a ceiling. See `sandbox-and-brokers.md`.
 - policy: the resolved allow and deny sets a child runs under; rendered by the executor from the role spec, never read from the checkout. See `security-model.md`.
 - guarantee class: `blocked-before`, `aborted-after`, or `advisory`, declared per resource on a role spec and mapped to the mechanism that provides it; the executor refuses a spec the host cannot meet. See `sandbox-and-brokers.md`.
@@ -62,7 +62,9 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - tracker: the pure state machine over CONSENSUS_* messages per (slice, producer), one edge per (reviewer, producer); contract-blind, its `isConverged` takes `gateOk` and the critical-edge map from the executor. See `protocol.md`.
 - guards and invariants: the pure predicates (INV-1 to INV-6) that accept or reject a message against the tracker state. See `protocol.md`.
 - note: the one bounded typed role-to-role message verb, appended to the log. See `protocol.md`.
-- attestation: a structured claim carried by a proposal (tests run, docs touched), checked by code where a check exists. See `protocol.md`.
+- attestation: a structured claim carried by a proposal (tests run, docs touched), checked by code where a check exists; empty on a derived proposal until the producer enriches it. See `protocol.md`.
+- derived proposal: a `CONSENSUS_PROPOSE` the executor appends on the producer's behalf (`derived: true`) when a commit event is followed by the producer's turn ending with a moved HEAD; the explicit `propose` tool enriches it, and a git reset derives the withdraw. See `protocol.md`.
+- enrichment: an explicit `propose` at the current derived proposal's sha and version, which fills attestations, self-assessment, and contract updates without a version bump. See `protocol.md`.
 - run: one execution of a swarm; identified by a run id; owns a run dir. See `protocol.md`.
 - run dir: the on-disk state of a run: JSON state, the run log, per-role memory, per-role srt policy and config dirs, the children's session files. See `architecture.md`.
 - RESULT: the message kind that carries a `submit_result` payload (a findings payload whose `target.kind` is `proposal`, `diff`, or `artifact`, or another role's output) so an executor-computed ACK or NACK can reference it by `seq`; the producing model is stamped on it, never inside a finding. See `protocol.md`.
@@ -111,8 +113,10 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - repro: a command, failing test, or diagnostic the plane runs in the sandbox; "did not reproduce" downgrades the finding to advisory. See `review-plane.md`.
 - provenance gate: a diff-anchored finding must anchor to a changed line in the provenance map before it may block; non-diff artifacts anchor at slice level. See `review-plane.md`.
 - defect identity: the dedup key: the explicit `mechanism` tag when present, else the line anchor's `(path, line_start, line_end)`, else the normalized summary; then the text-similarity tiers catch reworded copies. See `review-plane.md`.
-- verdict: computed by code from validated findings: ACK, NACK, CONDITIONAL_ACK carrying a human obligation, or HOLD when a core lens produced no usable output. See `review-plane.md`.
-- official run: a run with a pinned roster that has a replay corpus; the only kind allowed to post. See `review-plane.md`.
+- verdict: computed by code from validated findings: ACK, NACK, CONDITIONAL_ACK carrying a human obligation, or HOLD when a core lens produced no usable output; delivered to a warm producer as a steer or follow-up, never by holding its turn. See `review-plane.md`.
+- commit tier: the advisory review the executor runs on every commit event per the swarm's `commitReview` knob (`full` roster, `triage` one cheap lens, or `none`), execution-validated only, delivered to the producer as a follow-up under a per-commit budget; the proposal-time review at the idle point is the blocking one. See `review-plane.md`.
+- per-lens tally: the run summary's `perLens` counts (findings, accepted, fixed, dismissed, wrong) per lens and model, a first-class output so an ad-hoc lens's value shows on its first run. See `review-plane.md`.
+- official run: a run with a pinned roster that has a replay corpus; the only kind that could ever be allowed to post, and posting from a local swarm does not exist. See `review-plane.md`.
 - ad-hoc run: any lenses locally, findings labeled unevaluated and advisory by default. See `review-plane.md`.
 - eligibility set: the (lens, model) pairs the corpus has shown may block; findings from other pairs are advisory and labeled unevaluated. See `review-plane.md`.
 - useful ratio: the fraction of rendered findings the human accepted or fixed; the initial target is 80 percent. See `evals.md`.
@@ -146,7 +150,8 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 ## Process
 
 - decision record: a short file under `docs/design/decisions/` recording one settled decision or one open call's outcome. See `decisions/README.md`.
-- open call: one of the eleven decisions the human makes; the plan starts on the stated default. See `../plan/ikeda-plan.md`.
+- open call: one of the eleven decisions the human makes; ten were accepted on 2026-08-18 and 0016 stays open on its default. See `decisions/README.md`.
+- modeled on: the reuse boundary of decision 0011: a module written from an upstream spec with no code copied, carrying a `modeled on <repo> <path>@<sha>` header and an entry in the root `ports.json` that `scripts/check-ports.mjs` verifies. See `packages.md`.
 - spike: a time-boxed implementation task whose deliverable is a decision record; the spawner spike and the model-lane gates spike come first after bootstrap. See `../plan/ikeda-plan.md`.
 - doctor: `ikeda doctor`, the prerequisite check (node 24, the package manager, bwrap, socat, rg, pi 0.84.x at the pinned version, srt). See `../engineering/local-commands-and-doctor.md`.
 - effort class: S, M, or L per task, never hours. See `../plan/ikeda-plan.md`.

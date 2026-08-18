@@ -1,7 +1,7 @@
 ---
 title: "0012: control-plane ownership"
-status: open
-date: 2026-08-17
+status: accepted
+date: 2026-08-18
 call: "Control-plane ownership"
 ---
 
@@ -13,18 +13,19 @@ The skeleton is a deterministic executor plus a local coordination service; agen
 
 ## Options
 
-- The executor (default): deterministic code spawns on events, enforces gates, keeps the run dir; the parent session authors specs through tools.
+- The executor (chosen): deterministic code spawns on events, enforces gates, keeps the run dir; the parent session authors specs through tools.
 - A parent model in the loop: the interactive session's model calls spawn tools and decides what happens next.
 
 ## Decision
 
-Open; the human confirms the skeleton. The plan starts on the default.
+The executor; the human confirmed the skeleton on 2026-08-18. The plan continues on it unchanged.
 
 ## Consequences
 
-- Default: ikeda-core is the control plane; ikeda-pi is UI and tools. If the other option is chosen: ikeda-core shrinks to a spawn library, the run log loses its "every executor decision is a pure function of the log" property, replay of a whole run becomes impossible (only per-spawn replay survives), and the v0 acceptance test's "replays byte-identically" clause is dropped; the plan would remove the coordination-service and BRC-lite slices from v0.5.
-- Blocked on the call: nothing in milestone 0; v0's executor slice assumes the default and is the first thing that would change.
+- ikeda-core is the control plane; ikeda-pi is UI and tools; every executor decision is a pure function of the run log, and replay of a whole run is the v0 acceptance test's "replays byte-identically" clause (`../protocol.md`, "Run log format and replay"). Under decisions 0018 and 0021 the executor also derives proposals and withdraws from git and RPC events, which is only possible because the control plane is code.
+- If the other option is ever chosen: ikeda-core shrinks to a spawn library, the run log loses its pure-function property, whole-run replay becomes impossible (only per-spawn replay survives), the v0 acceptance test's replay clause is dropped, and the coordination-service and BRC-lite slices leave v0.5.
+- Plan tasks that depend on it: v0's executor slice and everything under ikeda-core.
 
 ## Evidence
 
-egg's rule against model-held control flow and the reviewer's 07-21 conformance failure (`../goals-and-shape.md`, "Architecture skeleton").
+egg's rule against model-held control flow and the reviewer's 07-21 conformance failure (`../goals-and-shape.md`, "Architecture skeleton"); the human's decision of 2026-08-18.

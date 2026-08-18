@@ -5,7 +5,7 @@ status: example, 2026-08-17; illustrative only, not the shipped correctness-revi
 
 # Example: correctness lens
 
-A lens is a role spec whose `kind` is `lens` and whose output contract is the finding schema (`ikeda.findings.v1`, `../protocol.md`). The predefined correctness-reviewer that ships in ikeda-review is ported from the actions roster with its own mandate, hunts, and payloads (`../review-plane.md`); this file shows the shape, with placeholder values, so a reader can see how a lens differs from a producer: read-only tools, no write globs, no lanes but model and coord, `submit_result` as its only verb of consequence, an evidence tail list, and a hunt list. The whole file below is one lens spec.
+A lens is a role spec whose `kind` is `lens` and whose output contract is the finding schema (`ikeda.findings.v1`, `../protocol.md`). The predefined correctness-reviewer that ships in ikeda-review is ported from the actions roster with its own mandate, hunts, and payloads (`../review-plane.md`); this file shows the shape, with placeholder values, so a reader can see how a lens differs from a producer: read-only tools, no write globs, an empty `broker` block (the model and coord lanes are what every role has through v1), `submit_result` as its only verb of consequence, an evidence tail list, and a hunt list. The whole file below is one lens spec.
 
 ```markdown
 ---

@@ -18,7 +18,7 @@ ikeda/
   biome.json              formatter and linter, one file (lint-and-format.md)
   tsconfig.json           one root config, no per-package tsconfig (typescript-and-build.md)
   vitest.config.ts        six projects by layer (testing.md)
-  vendor.lock.json        origin, path, sha, local path for every vendored file (dependencies-and-pinning.md)
+  ports.json              source repo, path, sha, local path for every module modeled on an external one (dependencies-and-pinning.md)
   renovate.json           weekly grouped pin updates; pi, typebox, and srt excluded (dependencies-and-pinning.md)
   .gitleaks.toml          gitleaks rules and allowlist (security-scanning.md)
   CHANGELOG.md            keep-a-changelog with an Unreleased section (versioning-and-release.md)
@@ -31,8 +31,8 @@ ikeda/
     ikeda-core/           src/ test/ package.json          (src/cli.ts is the ikeda binary)
     ikeda-pi/             src/ test/ extensions/ikeda-pi.ts package.json
     ikeda-client/         src/ test/ extensions/ikeda-client.ts package.json
-    ikeda-sandbox/        src/ test/ vendor/ package.json
-    ikeda-review/         src/ src/lenses/ test/ vendor/ package.json
+    ikeda-sandbox/        src/ test/ package.json
+    ikeda-review/         src/ src/lenses/ test/ package.json
     ikeda-contracts/      src/ schema/ test/                (directory, no package.json yet)
     ikeda-templates/      roles/ swarms/ README.md          (directory, no package.json yet)
   scripts/                owned check scripts (*.mjs), the doctor wrapper, and their tests (*.test.mjs)
@@ -47,10 +47,10 @@ ikeda/
 - `packages/<name>/src/`: the package's source, entry `src/index.ts`; the package's `exports` map points at it because there is no build (`typescript-and-build.md`).
 - `packages/<name>/test/`: tests, one subdirectory per layer (`unit/`, `plugin/`, `rpc/`, `policy/`, `srt/`, `model/`) plus `fixtures/`; the vitest project globs select by that subdirectory (`testing.md`).
 - `packages/ikeda-pi/extensions/ikeda-pi.ts` and `packages/ikeda-client/extensions/ikeda-client.ts`: the only two files the pi manifest names; each is a thin default export that calls into its package's `src/`. pi loads a package's extension entry points with jiti and requires a default-exported function (`pi-mono packages/coding-agent/src/core/extensions/loader.ts:444-459`).
-- `packages/<name>/vendor/<origin>/<file>`: vendored code with a provenance header, private to the package that vendored it (`../design/packages.md`, "Import rules"; `dependencies-and-pinning.md`).
+- No `vendor/` directory anywhere (decision 0011, build from scratch): a module modeled on an external one lives in its package's `src/` like any other, starts with a `// modeled on <repo> <path>@<sha>; written from the spec, no code copied` header, and is listed in `ports.json` (`dependencies-and-pinning.md`).
 - `packages/ikeda-review/src/lenses/`: the predefined lens files (under `src/` so the `exports` map, tsc, and biome see them); `packages/ikeda-templates/roles/` and `swarms/`: the predefined role files and swarm modules (`../design/roles-and-swarms.md`).
 - `packages/ikeda-contracts/` and `packages/ikeda-templates/`: directories today; each gains a `package.json` and enters `workspaces` only when a consumer outside the suite needs it (`../design/packages.md`).
-- `scripts/`: every owned check (`check-import-boundaries.mjs`, `check-pinned-deps.mjs`, `check-actions-pinned.mjs`, `check-audit-allow.mjs`, `check-docs.mjs`, `check-commit-message.mjs`, `check-pi-pin.mjs`, `check-vendor-lock.mjs`, `check-changelog.mjs`, `check-doc-touch.mjs`, `check-plan.mjs`, `render-install-line.mjs`) as plain `.mjs` with no dependencies beyond node builtins, so a hook or a CI step can run one without `npm ci` having finished, plus `doctor.mjs`, the wrapper `npm run doctor` runs around `packages/ikeda-core/src/doctor.ts`, and `release.mjs`; each check has a sibling `*.test.mjs` run by the `unit` project.
+- `scripts/`: every owned check (`check-import-boundaries.mjs`, `check-pinned-deps.mjs`, `check-actions-pinned.mjs`, `check-audit-allow.mjs`, `check-docs.mjs`, `check-commit-message.mjs`, `check-pi-pin.mjs`, `check-ports.mjs`, `check-changelog.mjs`, `check-doc-touch.mjs`, `check-plan.mjs`, `render-install-line.mjs`) as plain `.mjs` with no dependencies beyond node builtins, so a hook or a CI step can run one without `npm ci` having finished, plus `doctor.mjs`, the wrapper `npm run doctor` runs around `packages/ikeda-core/src/doctor.ts`, and `release.mjs`; each check has a sibling `*.test.mjs` run by the `unit` project.
 - `docs/`: `README.md` is the index and `check-docs.mjs` fails on a markdown file not listed there (`documentation.md`).
 - `examples/`: `roles/producer.md`, `lenses/correctness.md`, `swarms/implement.ts`, `swarms/adhoc-review.js`, the files the design docs cite; they are checked by the docs script like any other repo path (`templates.md`).
 - `.github/`: workflows, `PULL_REQUEST_TEMPLATE.md`, `ISSUE_TEMPLATE/`, `CODEOWNERS`, `audit-allow.json` (`ci.md`, `security-scanning.md`, `templates.md`); `renovate.json` and `.gitleaks.toml` are root files, not `.github/` files.

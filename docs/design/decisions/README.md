@@ -1,11 +1,11 @@
 ---
 title: "decision records"
-status: index, 2026-08-17
+status: index, 2026-08-18
 ---
 
 # Decision records
 
-One short record per decision that shapes the code, numbered in the order it was recorded. Records 0001 to 0010 are the founding decisions, settled before this repo had code; they are the defaults every plan task builds on. Records 0011 to 0021 are the eleven open calls from `../goals-and-shape.md` ("Open calls, each with a lean"): the human decides them, each record carries the design doc's recommended default, what changes in the plan if the other option is chosen, and which tasks are blocked on the call. Where a founding decision already fixes a call's default (the runner, the lifecycle, BRC confirm, the safety bar), the open record says so and stays open until the human closes it. The two spikes named in the design doc produce their own records when they run (`../../plan/ikeda-plan.md`, milestone 0).
+One short record per decision that shapes the code, numbered in the order it was recorded. Records 0001 to 0010 are the founding decisions, settled before this repo had code; they are the defaults every plan task builds on. Records 0011 to 0021 are the eleven open calls from `../goals-and-shape.md` ("Open calls, each with a lean"): the human decides them, and each record carries the options, the choice, what changes in the plan if it is reversed, and which tasks depend on it. Ten of the eleven were closed on 2026-08-18 and are `accepted`; 0016 (lifecycle) was not discussed and stays open on its default, which decision 0006 already fixes. The two spikes named in the design doc produce their own records when they run (`../../plan/ikeda-plan.md`, milestone 0).
 
 To add a record: copy `template.md` to `NNNN-short-title.md` with the next number, fill every section, and link it from the doc it changes. A superseded record keeps its file and gains `status: superseded by NNNN`. Records are the changelog of design; `../goals-and-shape.md` stays the narrative and is not rewritten.
 
@@ -23,16 +23,18 @@ To add a record: copy `template.md` to `NNNN-short-title.md` with the next numbe
 - `0010-milestones.md`: v0 is "review a local diff with a swarm" with two acceptance tests; v0.5 adds writers; v1 is egg's shape; the rest is later.
 - `0022-plan-defined-milestone-checks.md`: the v1 acceptance run (S-46) and dogfooding (S-45) are plan-defined milestone checks; the thesis experiment's result will be recorded as 0023.
 
-## Open calls
+## The eleven calls
 
-- `0011-reuse-boundary.md`: vendor or depend on agent-settings pieces at pinned SHAs. Default: vendor the pure `.mjs` libraries with provenance headers.
-- `0012-control-plane-ownership.md`: deterministic executor plus coordination service, or a parent model driving children turn by turn. Default: the executor.
-- `0013-runner.md`: pi in pi for every role, or the actions engine as the reviewer runner. Default: pi in pi (fixed by 0004).
-- `0014-child-model-credential.md`: the model lane, srt TLS termination, or the key inside the child as a declared degradation. Default: the model lane, with the four spike gates and the fallback ordering.
-- `0015-spawner.md`: an owned spawner, pi-subagents, or pi-extensible-workflows. Default: decided by the spike; the plan assumes owned.
-- `0016-lifecycle.md`: warm child within a slice cycle plus reseed, or strict one-shot per event. Default: warm child (fixed by 0006).
-- `0017-brc-confirm.md`: drop confirm in v0, or keep it. Default: drop (fixed by 0007).
-- `0018-review-triggers.md`: commit-time advisory lens and push-time full BRC at the broker. Default: both tiers as stated.
-- `0019-safety-bar-v1.md`: laptop posture with declared degradations; github app installation tokens now or later. Default: laptop posture; app tokens later.
-- `0020-ad-hoc-lens-findings.md`: advisory by default, blocking only with a corpus or a per-swarm human promotion. Default: advisory.
-- `0021-posting-to-github.md`: no posting from a local swarm by default; if ever, through the gh lane behind a keyed decision. Default: no.
+Accepted on 2026-08-18 unless marked open:
+
+- `0011-reuse-boundary.md`: build from scratch; nothing vendored or imported from Khan/agent-settings or Khan/actions; ports are rewrites from the specs with a `modeled on` header and a root `ports.json` that `scripts/check-ports.mjs` verifies; the eval corpus seeds from clean diffs, the twelve injection cases, and in-session dispositions.
+- `0012-control-plane-ownership.md`: the executor (deterministic code plus the coordination service), not a parent model driving children.
+- `0013-runner.md`: pi in pi for every role (0004 confirmed), not the actions engine.
+- `0014-child-model-credential.md`: the model lane in v0 with the written fallback (key in child with egress allowlisted and the degradation recorded if S-10's gate (a) or (b) fails; lane in v0.5); S-10 still runs the gates.
+- `0015-spawner.md`: an owned launcher with the per-child srt CLI as the default; S-9 measures the shared-proxy variant as an implementation measurement only.
+- `0016-lifecycle.md`: open (not discussed); stays on its default, warm child within a slice cycle plus reseed (fixed by 0006), with strict one-shot as the alternative.
+- `0017-brc-confirm.md`: dropped; completeness is three code-checked facts and a confirm round would add a model's claim.
+- `0018-review-triggers.md`: both tiers, reshaped: proposals derived from git and RPC events (the commit event plus the producer's turn end), the explicit `propose` as enrichment, producers never blocking on review, and the commit tier as the swarm knob `commitReview` (default `full`); no push tier.
+- `0019-safety-bar-v1.md`: laptop posture with declared degradations; a personal access token for now; app installation tokens stay S-51; no VM tier before a role needs untrusted input plus push without a human gate.
+- `0020-ad-hoc-lens-findings.md`: advisory by default; every finding tagged (lens, model) with a disposition and a per-lens tally in the run summary; the eval gates only the right to block.
+- `0021-posting-to-github.md`: no posting from a local swarm and children never push; the parent session pushes and opens PRs; the git and gh lanes move to later (M4); `pushMode` and the push window are gone.

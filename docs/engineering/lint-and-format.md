@@ -18,7 +18,6 @@ One tool for formatting and linting (biome), one owned script for the rule that 
       "packages/*/src/**/*.ts",
       "packages/*/test/**/*.ts",
       "packages/*/extensions/**/*.ts",
-      "packages/*/vendor/**/*",
       "scripts/**/*.mjs",
       "examples/**/*.ts",
       "examples/**/*.js",
@@ -51,10 +50,10 @@ One tool for formatting and linting (biome), one owned script for the rule that 
 }
 ```
 
-- `recommended: true` is the base; the deltas are few and each is stated: `useConst` error, `noExplicitAny` error (pi-mono turns it off, `pi-mono biome.json:13`; ikeda keeps it on because the protocol and policy code is exactly where an `any` hides a wrong shape; vendored files that need it carry a line-level suppression with the reason), `useImportType` error (the same rule `verbatimModuleSyntax` enforces, `typescript-and-build.md`), `useNodejsImportProtocol` error (`node:fs`, never bare `fs`), unused imports and variables as errors so `--error-on-warnings` never has warnings to promote.
+- `recommended: true` is the base; the deltas are few and each is stated: `useConst` error, `noExplicitAny` error (pi-mono turns it off, `pi-mono biome.json:13`; ikeda keeps it on because the protocol and policy code is exactly where an `any` hides a wrong shape), `useImportType` error (the same rule `verbatimModuleSyntax` enforces, `typescript-and-build.md`), `useNodejsImportProtocol` error (`node:fs`, never bare `fs`), unused imports and variables as errors so `--error-on-warnings` never has warnings to promote.
 - `noRestrictedImports` is `off` at the root and turned on per directory in `overrides` (below).
-- Formatter: tabs, line width 120. Tabs and width are a tiebreaker: they match pi-mono (`pi-mono biome.json:19-25`), so contributions from that repo and vendored pi examples do not reformat on arrival. pi-mono also sets `indentWidth: 3` (`pi-mono biome.json:23`), which only affects how biome measures a tab against the width; ikeda leaves biome's default and accepts the rare reflow.
-- `vendor/` is included: vendored code is formatted and linted like owned code, because it is owned code once vendored (`dependencies-and-pinning.md`); test fixtures are excluded because their content is data.
+- Formatter: tabs, line width 120. Tabs and width are a tiebreaker: they match pi-mono (`pi-mono biome.json:19-25`), so contributions from that repo do not reformat on arrival. pi-mono also sets `indentWidth: 3` (`pi-mono biome.json:23`), which only affects how biome measures a tab against the width; ikeda leaves biome's default and accepts the rare reflow.
+- There is no `vendor/` directory to include or exclude (decision 0011): a module modeled on external code is owned code written from the spec (`dependencies-and-pinning.md`) and is formatted and linted like everything else; test fixtures are excluded because their content is data.
 - `--error-on-warnings` on every invocation (`check:lint` and the hook), so the config's warning level is never a soft state.
 - biome is pinned exact (`2.3.5` at the time of writing, `pi-mono package.json:53`; the exact number is whatever the root `devDependencies` say, `dependencies-and-pinning.md`).
 
@@ -77,7 +76,7 @@ The allowed edges, copied from `../design/packages.md` "Import rules" (that doc 
 | ikeda-contracts | ikeda-comms | typebox |
 | ikeda-templates | ikeda-core (types only) | none |
 
-Two rules apply to every row: no package imports another package's `vendor/` directory, and no package imports pi's internal paths (only `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-ai/compat`, `@earendil-works/pi-agent-core`, `@earendil-works/pi-tui`, and pi's documented subpath exports such as `@earendil-works/pi-coding-agent/client`, `pi-mono packages/coding-agent/package.json:14-26`).
+One rule applies to every row: no package imports pi's internal paths (only `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-ai/compat`, `@earendil-works/pi-agent-core`, `@earendil-works/pi-tui`, and pi's documented subpath exports such as `@earendil-works/pi-coding-agent/client`, `pi-mono packages/coding-agent/package.json:14-26`).
 
 Two enforcers, coarse and exact:
 
@@ -98,7 +97,6 @@ Two enforcers, coarse and exact:
         "@earendil-works/pi-ai": "ikeda-client uses pi-coding-agent types only"
       },
       "patterns": [
-        { "group": ["**/vendor/**"], "message": "vendored code is private to its package" },
         { "group": ["@earendil-works/*/src/**", "@earendil-works/*/dist/**"], "message": "pi internals are not imported" }
       ]
     } } } } }
@@ -114,12 +112,11 @@ The overrides can only see specifiers, so "types only" and "no relative import a
 
 ### scripts/check-import-boundaries.mjs (exact, the gate)
 
-- Input: every `.ts`, `.mts`, `.js`, `.mjs` file under `packages/*/src`, `packages/*/extensions`, `packages/*/roles`, `packages/*/swarms`, `packages/*/vendor`, and `examples/`; test files are included too (a test may only import what its package may import, plus vitest and the harness).
+- Input: every `.ts`, `.mts`, `.js`, `.mjs` file under `packages/*/src`, `packages/*/extensions`, `packages/*/roles`, `packages/*/swarms`, and `examples/`; test files are included too (a test may only import what its package may import, plus vitest and the harness).
 - Extraction: a regex over `import ... from "<spec>"`, `import "<spec>"`, `export ... from "<spec>"`, `import type ... from "<spec>"`, and dynamic `import("<spec>")` with a string literal; comments and template strings are stripped first by a small tokenizer that understands `//`, `/* */`, and backtick strings. The extractor is fenced by `scripts/check-import-boundaries.test.mjs` with the tricky cases: a specifier inside a comment, inside a template string, `export * from`, `export { a as b } from`, multi-line import lists, `import type` versus `import { type X }`, and a dynamic import with a non-literal argument (ignored, reported as a warning line).
-- Resolution: a specifier starting with `@ikeda/` resolves to that workspace package; a relative specifier resolves against the importing file and, if the resolved path leaves the importing package's root, becomes an edge to whichever package (or `vendor/` of whichever package) it lands in; anything else is external.
+- Resolution: a specifier starting with `@ikeda/` resolves to that workspace package; a relative specifier resolves against the importing file and, if the resolved path leaves the importing package's root, becomes an edge to whichever package it lands in; anything else is external.
 - The allowed-edges table is data at the top of the script (`ALLOWED_EDGES`, an object keyed by package name with `suite`, `suiteTypesOnly`, and `external` arrays) and mirrors the table above; the doc-touch check (`documentation.md`) maps the script to this doc, so a table change here and in `../design/packages.md` travels with the code change.
 - Types-only edges (ikeda-client to pi-coding-agent, ikeda-templates to ikeda-core): the import statement must be `import type` or every specifier in it must carry `type`; a value import on such an edge fails.
-- Vendor privacy: an edge whose resolved target is under `packages/<other>/vendor/` fails; an import of the importing package's own `vendor/` is allowed.
 - No pi internals: a specifier starting with `@earendil-works/` must be one of the allowed public entry points listed above; `.../src/...`, `.../dist/...`, or any other subpath fails.
 - No `.js` relative specifiers and no relative specifier without an extension (pi-mono's `check-ts-relative-imports.mjs` rule, `pi-mono scripts/check-ts-relative-imports.mjs:71`, generalized).
 - Declared graph equals actual graph: for each workspace `package.json`, every `@ikeda/*` in `dependencies` must be an allowed suite edge, and every actual suite edge must appear in `dependencies` (peer packages in `peerDependencies`); a missing or extra entry fails. This is the phantom-import check pnpm's strict layout would have given for free (`repo-layout.md`).
@@ -128,7 +125,7 @@ The overrides can only see specifiers, so "types only" and "no relative import a
 
 ## Prose checks: scripts/check-docs.mjs
 
-Walks every `.md` in the repo except `node_modules/`, `.git/`, and `vendor/`, skips fenced code, frontmatter, and inline code (backticked spans) for the prose kinds, exempts the frozen `docs/research/` and `docs/design/reviews/` from the prose kinds and `missing-file-ref` (`documentation.md` owns the full kind list and the scope), and reports, one line each as `<file>:<line>: <kind>: <excerpt>`:
+Walks every `.md` in the repo except `node_modules/` and `.git/`, skips fenced code, frontmatter, and inline code (backticked spans) for the prose kinds, exempts the frozen `docs/research/` and `docs/design/reviews/` from the prose kinds and `missing-file-ref` (`documentation.md` owns the full kind list and the scope), and reports, one line each as `<file>:<line>: <kind>: <excerpt>`:
 
 - `em-dash`: any U+2014.
 - `bold`: text wrapped in a pair of double asterisks outside inline code, outside `docs/plan/ikeda-plan.md`, where bold labels are grammar tokens of the actionable-plans parser (`../plan/README.md`); the plan file is the only allow-listed path.

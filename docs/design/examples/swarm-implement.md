@@ -30,6 +30,7 @@ export default defineSwarm({
   protocol: "brc-lite",
   stages: ["spawn-producer", "propose", "review-edges", "verify", "converge", "close-slice"],
   gates: { human: ["close-slice"], completeness: true, provenance: true },
+  commitReview: "full",                                            // the default written out; "triage" runs one cheap lens per commit, "none" nothing (../review-plane.md, "BRC integration")
   modelPlan: {
     roles: {
       producer: { pin: "deepseek/deepseek-v4-flash", fallback: ["openrouter/deepseek/deepseek-v4-flash"] },
@@ -52,11 +53,13 @@ export default defineSwarm({
   async run(x: Executor, ctx: SwarmContext) {
     for (const slice of ctx.readySlices()) {          // slices whose parents converged; the executor bounds concurrency
       x.log("stage", { stage: "spawn-producer", slice: slice.id });
+      // spawn resolves at the producer's idle point with the derived proposal (its HEAD at agent_end), or with the explicit propose when the tool fired first;
+      // the commit tier ran on every commit in between per commitReview and its notes were followed up into the producer, not returned here
       let proposal = await x.spawn("producer", { slice: slice.id, event: "start" });
       for (;;) {
-        // completeness gate on propose is inside the service; a rejection surfaces here as proposal.rejected
+        // completeness gate on an explicit propose is inside the service; on a derived proposal the executor steers the rejection into the producer; either surfaces here as proposal.rejected
         if (proposal.rejected) { proposal = await x.spawn("producer", { slice: slice.id, event: "propose-rejected", payload: proposal }); continue; }
-        const verdict = await x.review({ kind: "proposal", slice: slice.id, sha: proposal.sha });   // review edges through the plane
+        const verdict = await x.review({ kind: "proposal", slice: slice.id, sha: proposal.sha });   // review edges through the plane; superseded by a newer derived proposal if the producer commits again first
         const verify = await x.spawn("verifier", { slice: slice.id, sha: proposal.sha });           // host-run checks write verified rows
         const contract = await x.spawn("reviewer_contract", { slice: slice.id, sha: proposal.sha });
         const gate = await x.gate("completeness", { slice: slice.id, check: "converge" });
@@ -102,6 +105,7 @@ return { status: "nonconvergence", cycles: 3 };
 Notes:
 
 - The script cannot widen anything: the roles it names come from the resolved role files with their policies, the model plan comes from the run's configuration, and the ceiling is the run's; if the producer's role file needs a policy the human has not granted, the executor's validation refuses the spawn and opens a `permission` decision, not the script.
+- `proposal` in both forms is the derived proposal (`../protocol.md`, "Derived proposals and withdraws"): a `spawn("producer", ...)` resolves when the producer's turn ends with a moved HEAD, or earlier when the explicit `propose` tool fires; the script never asks the producer to push, and nothing in either form pushes or opens a PR (the human does, from the parent session; decision 0021). The script form has no `commitReview` field, so it runs the default `full` commit tier.
 - The `for` bound and the `nonconvergence` decision are the script's own convergence loop; the predefined module leaves that to `onStop` and the executor's `max_hitl_review_cycles`. Both are fine: the executor logs every spawn and decision either way, and the run replays from the log.
 - Decision options are objects `{ id, label, description? }` and a resolution is read through `option` (`../protocol.md`, the `Decision` schema); a bare string list is a validation error.
 - The model plan is the one `ModelPlan` schema from ikeda-comms (`../roles-and-swarms.md`): a role's own `model` in its file is the default, and a role missing from `roles` (the documenter here) runs on that default; `escalation.to` carries its own fallback list like the validator.

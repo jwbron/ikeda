@@ -1,7 +1,7 @@
 ---
 title: "0019: safety bar for v1"
-status: open
-date: 2026-08-17
+status: accepted
+date: 2026-08-18
 call: "Safety bar for v1"
 ---
 
@@ -13,19 +13,20 @@ The laptop posture with declared degradations: srt around the whole child, fail 
 
 ## Options
 
-- Laptop posture as stated, app tokens later (default).
+- Laptop posture as stated, app tokens later (chosen).
 - Laptop posture plus app tokens in v1 (needs a github app on the account).
 - A stronger tier (VM member type) in v1 (this record's addition; the founding doc's call names only the laptop posture and the app-token question).
 
 ## Decision
 
-Open; the plan starts on the default.
+The laptop posture with declared degradations; the human decided on 2026-08-18. A personal access token is fine for now; github app installation tokens stay S-51 (later); no VM tier before a role needs untrusted input plus push without a human gate, which under decision 0021 no role has through v1.
 
 ## Consequences
 
-- Default: v1's RBAC-hardening slice implements guarantee classes and declared degradations; the gh lane uses the broker's existing token. App tokens in v1: the gh lane gains an installation-token minting path and the doctor checks the app config; a milestone-3 task moves up from later. VM tier: a new member type in ikeda-sandbox with gondolin, a milestone-4 item pulled forward.
-- Blocked on the call: none before v1.
+- v1's RBAC-hardening slice implements guarantee classes and declared degradations (`../sandbox-and-brokers.md`, `../security-model.md`); the personal access token stays in the parent's broker, and since children never push or reach github through v1 (0021) no child token carries it anywhere.
+- App tokens (S-51, later): when the gh lane arrives (M4) it may gain an installation-token minting path and the doctor a check of the app config. VM tier: a new member type in ikeda-sandbox (gondolin or docker sandboxes), pulled forward only when a role needs untrusted input plus push without a human gate.
+- Plan tasks that depend on it: none before v1; S-51 stays where it is.
 
 ## Evidence
 
-`~/khan/plans/reviewer-migration/pi-credential-broker.md` (local); the sandbox research report.
+The human's decision of 2026-08-18; `~/khan/plans/reviewer-migration/pi-credential-broker.md` (local); the sandbox research report.

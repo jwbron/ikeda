@@ -19,7 +19,7 @@ ikeda ("egg in pi") is a suite of pi packages that runs coordinated swarms of sa
 These scripts exist from milestone 0 (`docs/plan/ikeda-plan.md` S-1); before that the repo is docs only and there is nothing to run.
 
 - `npm run setup`: `npm ci`, hooks path, doctor. `npm run doctor`: prerequisite check, one line per item.
-- `npm run check`: exactly what CI (continuous integration) runs (biome, tsc, boundaries, pinned deps, lifecycle, docs, pi pin, vendor lock, `unit` and `plugin` tests). Run it before claiming done and paste the tail.
+- `npm run check`: exactly what CI (continuous integration) runs (biome, tsc, boundaries, pinned deps, lifecycle, docs, pi pin, ports, `unit` and `plugin` tests). Run it before claiming done and paste the tail.
 - `npm run check:all`: adds the `rpc`, `policy`, and `srt` projects; required when touching ikeda-sandbox, the coordination service, or an extension.
 - `npx vitest --project <unit|plugin|rpc|policy|srt|model>` runs one layer; `npm run fix` applies biome fixes.
 - `npm run release -- <patch|minor|major>` is human-only.
@@ -35,10 +35,11 @@ These scripts exist from milestone 0 (`docs/plan/ikeda-plan.md` S-1); before tha
 
 ## Do not
 
-- Do not bump a pin (`PI_VERSION`, the srt dependency pin, `PACKAGE_PIN`, a vendored sha, a dependency, an action sha); pin bumps are human PRs.
+- Do not bump a pin (`PI_VERSION`, the srt dependency pin, `PACKAGE_PIN`, a sha in `ports.json`, a dependency, an action sha); pin bumps are human PRs.
 - Do not widen a policy (hosts, paths, verbs, tools, guarantee classes) anywhere; tightening is fine and is called out.
 - Do not edit `docs/design/goals-and-shape.md`, a research report, or an accepted decision record; open a new decision record to disagree.
 - Do not force-push, rewrite `main`, run `sudo`, or install global tools; print the command for the human.
+- Do not push or open a PR from a swarm child; children commit locally in their worktrees and the parent session (the human) pushes and opens PRs (decision 0021).
 - Do not claim done without `npm run check` output and evidence for every behavioral claim; mark anything unchecked "unverified:".
 
 ## Working a slice
@@ -52,7 +53,7 @@ These scripts exist from milestone 0 (`docs/plan/ikeda-plan.md` S-1); before tha
 
 The code layout below is created in milestone 0 (`docs/engineering/repo-layout.md`); until then only `docs/`, `AGENTS.md`, and `README.md` exist.
 
-- `packages/<name>/src`, `test`, `extensions/` (entry points in ikeda-pi and ikeda-client only), `vendor/` (provenance headers, `vendor.lock.json` at the root).
+- `packages/<name>/src`, `test`, `extensions/` (entry points in ikeda-pi and ikeda-client only); no `vendor/` anywhere: a module modeled on external code is written from the spec, carries a `// modeled on` header, and is listed in `ports.json` at the root.
 - `scripts/` owned check scripts; `.github/` workflows and templates; `.githooks/` the pre-commit and commit-msg hooks; `docs/design/examples/` the illustrative role, lens, and swarm files the design docs cite today, and root `examples/` (created in milestone 0) their runnable copies.
 - `docs/design/` specs, `docs/design/decisions/` records, `docs/engineering/` how the repo works, `docs/plan/` the plan, `docs/research/` frozen reports.
 - Runs land under the run dir named in `docs/design/architecture.md`; a run dir is the ground truth for a bug report.

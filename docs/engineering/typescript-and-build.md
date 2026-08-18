@@ -43,7 +43,6 @@ One file at the root; no per-package `tsconfig.json`, no build-only tsconfig, no
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
     "packages/*/extensions/**/*.ts",
-    "packages/*/vendor/**/*.ts",
     "examples/**/*.ts",
     "vitest.config.ts"
   ]
@@ -76,7 +75,7 @@ Not set, on purpose: `rewriteRelativeImportExtensions` (pi-mono sets it for its 
 - Type-only imports say so: `import type { X } from "..."`, or `import { type X, y } from "..."`. Under `verbatimModuleSyntax` tsc rejects the untyped form when only types are used.
 - No `.js` specifiers anywhere: nothing exists as `.js`, and pi-mono's `check-ts-relative-imports.mjs` rule (`pi-mono scripts/check-ts-relative-imports.mjs:71`) is inherited as a case in the boundaries script.
 - No top-level `await` in an extension entry point: pi's loader expects a synchronous default export of a function; async work goes inside handlers.
-- Vendored `.mjs` stays `.mjs` until ikeda needs types from it, then it is ported to `.ts` with the same constraints (`dependencies-and-pinning.md`).
+- A module modeled on an external `.mjs` is written as `.ts` from the start under the same constraints (`dependencies-and-pinning.md`); no `.mjs` source lives under `packages/`.
 - Scripts under `scripts/` are plain `.mjs` (node builtins only) so a hook can run them before any install; they are not typechecked by tsc, they are tested by the `unit` project.
 
 ## The no-build model per runner

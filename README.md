@@ -16,7 +16,7 @@ The suite, as designed:
 - ikeda-core: the executor as a library and CLI (run dir, scheduling and spawning on protocol events, gates and keyed decisions, the spawn contract and the context discipline, per-role policy generation).
 - ikeda-pi: the parent-session extension (commands, authoring tools, decision answering, a status view).
 - ikeda-client: the child-side extension (protocol tools, structured result submission, the child-ask-to-parent-decision link, executor-supplied policy).
-- ikeda-sandbox: what stands between a child and the outside world (the whole-process sandbox launcher and the credential broker with git, gh, and model lanes).
+- ikeda-sandbox: what stands between a child and the outside world (the whole-process sandbox launcher and the credential broker; the model lane is what children reach through v1, the git and gh lanes are specified for later).
 - ikeda-review: the review pipeline as a library plus the predefined lenses and consumer config loaders.
 - ikeda-contracts and ikeda-templates: the contract schema and gates, and the predefined swarms, both starting as directories.
 
@@ -24,7 +24,7 @@ The suite, as designed:
 
 Design phase, no code. `docs/design/goals-and-shape.md` is the founding design doc: goals, the plugin suite, the architecture, the review pipeline, the external landscape, questioned patterns, new ideas, the open calls, and the definition of v0 and what follows it. It went through four review rounds before this repo existed; the review notes are under `docs/design/reviews/`, and git history covers revisions from here on. The research behind it is under `docs/research/`: three internal reports on the inputs it draws from and five external reports on orchestration, sandboxing and security, review and verification, context and cost, and libraries, with `docs/design/references.md` indexing the external sources by topic.
 
-The founding doc is expanded into a design document set under `docs/design/` (architecture, packages, protocol, sandbox and brokers, context discipline, review plane, contracts, roles and swarms, evals, observability and cost, security model, a glossary, and decision records under `docs/design/decisions/`), an engineering design under `docs/engineering/` (how the repo is built, checked, tested, released, and documented), and a plan-as-contract under `docs/plan/` that splits the work into milestones and one-PR slices. `docs/README.md` indexes everything and states the citation conventions. The eleven open calls are recorded as decision records with the design doc's defaults; the plan starts on those defaults and names what changes if the human chooses otherwise.
+The founding doc is expanded into a design document set under `docs/design/` (architecture, packages, protocol, sandbox and brokers, context discipline, review plane, contracts, roles and swarms, evals, observability and cost, security model, a glossary, and decision records under `docs/design/decisions/`), an engineering design under `docs/engineering/` (how the repo is built, checked, tested, released, and documented), and a plan-as-contract under `docs/plan/` that splits the work into milestones and one-PR slices. `docs/README.md` indexes everything and states the citation conventions. The eleven open calls (0011 to 0021) are now decided and recorded as accepted decision records, except 0016 (lifecycle), which stays open with its default of a warm child plus reseed; `docs/design/decisions/README.md` lists each call and its outcome, and the plan follows those decisions.
 
 ## Working in this repo
 

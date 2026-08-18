@@ -5,7 +5,7 @@ status: engineering spec, 2026-08-17; citation conventions in ../README.md
 
 # Dependencies and pinning
 
-Every dependency ikeda declares is exact-pinned, every third-party github action is pinned by commit SHA (secure hash algorithm, the 40-hex git commit id), and the two dependencies that define the runtime (pi and srt) carry one constant each that the doctor, the tests, and this doc agree on. This doc specifies the pins, the check scripts, the vendoring convention (decision 0011's default), the update policy, and the checklist for adding a dependency. The reasoning for each choice is on the merits; where a choice merely matches pi-mono, the doc says "tiebreaker".
+Every dependency ikeda declares is exact-pinned, every third-party github action is pinned by commit SHA (secure hash algorithm, the 40-hex git commit id), and the two dependencies that define the runtime (pi and srt) carry one constant each that the doctor, the tests, and this doc agree on. This doc specifies the pins, the check scripts, the ports convention (decision 0011), the update policy, and the checklist for adding a dependency. The reasoning for each choice is on the merits; where a choice merely matches pi-mono, the doc says "tiebreaker".
 
 Current pi pin: `0.84.1`
 
@@ -33,10 +33,10 @@ audit=false
 
 Owned script, modeled on `pi-mono scripts/check-pinned-deps.mjs:1-62` (which checks `dependencies`, `devDependencies`, and `optionalDependencies` for exact semver, exempting internal `@earendil-works/pi-*` names and non-registry specifiers). ikeda's version differs in three places: `peerDependencies` are checked too, git specifiers must carry a 40-hex commit, and lifecycle scripts fail. It reads `package.json` files only; the `uses:` pins in workflows are checked by `scripts/check-actions-pinned.mjs` (`security-scanning.md`), and `check:pinned` runs both scripts. Behavior, all of it a failure with the file and key named:
 
-- Walks every `package.json` under the repo root, skipping `node_modules`, `.git`, and `vendor/`.
+- Walks every `package.json` under the repo root, skipping `node_modules` and `.git`.
 - For each of `dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`: the specifier must match `^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$`. `*`, `^`, `~`, `>=`, `latest`, and `workspace:` all fail.
 - Internal workspace names (`ikeda-comms`, `ikeda-core`, `ikeda-pi`, `ikeda-client`, `ikeda-sandbox`, `ikeda-review`) use exact `x.y.z` equal to the root version; npm workspaces link a matching local package instead of fetching it, so no `workspace:` protocol is needed and none is allowed (npm does not read it). The release script keeps these in lockstep (`versioning-and-release.md`).
-- A git specifier (`git+https://`, `git+ssh://`, `github:`, `git:`) must end in `#<40 hex>`; a tag or branch fails. Today no git dependency exists; the rule is there for decision 0011's alternative.
+- A git specifier (`git+https://`, `git+ssh://`, `github:`, `git:`) must end in `#<40 hex>`; a tag or branch fails. Today no git dependency exists and decision 0011 (build from scratch) means none is planned; the rule stays so a future git dependency cannot arrive unpinned.
 - Any of `preinstall`, `install`, `postinstall`, `prepare`, `prepublish`, `prepublishOnly`, `prepack`, `postpack` in any `scripts` block fails, with the message that pi runs `npm install` without `--ignore-scripts` in consumers (`pi-mono packages/coding-agent/src/core/package-manager.ts:1744-1750`). `npm run check:lifecycle` is an alias that runs only this part.
 - Exit 0 with one summary line on success; exit 1 listing every failure otherwise. Wired into `npm run check` as `check:pinned` (`local-commands-and-doctor.md`).
 
@@ -67,37 +67,33 @@ A pi bump is one human PR (pull request) that: changes `PI_VERSION` (and `TYPEBO
 
 `@anthropic-ai/sandbox-runtime` is an exact `dependencies` entry of `packages/ikeda-sandbox/package.json` (for its settings type and to put the `srt` binary in `node_modules/.bin`). The launcher and the doctor resolve the CLI (command-line interface) as `IKEDA_SRT_BIN` when set, else `<repo>/node_modules/.bin/srt`; neither searches `PATH`, because a global srt at another version would silently change the sandbox semantics. The pinned version has one source, the `dependencies` entry itself (read from `packages/ikeda-sandbox/package.json` by the doctor and by `packages/ikeda-sandbox/src/srt-version.ts`, which exports it as `SRT_VERSION` for the launcher's `run.json` record); the doctor reads `version` from `node_modules/@anthropic-ai/sandbox-runtime/package.json` (the package the resolved binary belongs to) and compares it with the dependency entry (`local-commands-and-doctor.md`); it does not run `srt --version`, because srt's CLI prints `process.env.npm_package_version || '1.0.0'` (`srt dist/cli.js:39` in 0.0.49), a placeholder that never equals the pin. `check-pi-pin.mjs` also asserts the dependency entry and the `Current srt pin` line above agree. unverified: 0.0.73 is the version the design names from the research report; the locally installed srt is 0.0.49 and the milestone 0 bootstrap confirms the number against the npm registry.
 
-## Vendoring (decision 0011 default)
+## Ports (decision 0011)
 
-Layout: `packages/<pkg>/vendor/<origin>/<file>` where `<origin>` is `agent-settings` or `actions`. Every vendored file starts with one header line in the file's comment syntax:
+Decision 0011 chose build from scratch: nothing is vendored or imported from Khan/agent-settings or Khan/actions, no code and no eval corpus, and no `vendor/` directory exists anywhere in the repo. Where an owned module is modeled on an external one (ikeda-sandbox's lanes on agent-settings' broker, ikeda-review's stages and their tests on the actions reviewer, `check-pinned-deps.mjs` on pi-mono's script), it is a rewrite from the spec or the read of the source at a named sha, and it carries one header line in the file's comment syntax as its first line:
 
 ```typescript
-// vendored from Khan/agent-settings@4fcbfe4dbdbe9d029e5a48ed779b79746e04d93d lib/sandbox-lib.mjs, MIT
+// modeled on Khan/agent-settings lib/sandbox-lib.mjs@4fcbfe4dbdbe9d029e5a48ed779b79746e04d93d; written from the spec, no code copied
 ```
 
-`vendor.lock.json` at the repo root:
+`ports.json` at the repo root lists every ported module:
 
 ```json
 {
   "version": 1,
   "entries": [
     {
-      "origin": "Khan/agent-settings",
-      "sha": "4fcbfe4dbdbe9d029e5a48ed779b79746e04d93d",
+      "repo": "Khan/agent-settings",
       "path": "lib/sandbox-lib.mjs",
-      "local": "packages/ikeda-sandbox/vendor/agent-settings/sandbox-lib.ts",
-      "license": "MIT",
-      "ported": true
+      "sha": "4fcbfe4dbdbe9d029e5a48ed779b79746e04d93d",
+      "local": "packages/ikeda-sandbox/src/lanes/model.ts"
     }
   ]
 }
 ```
 
-`scripts/check-vendor-lock.mjs`: every file under any `vendor/` has a header; every header parses to `(origin, sha, path, license)`; the tuple matches exactly one lock entry whose `local` is that file; every lock entry's `local` exists; `sha` is 40 hex. Fails naming the file. Vendored `.mjs` is ported to `.ts` when ikeda needs types (`ported: true`), and the origin's tests come along under `packages/<pkg>/test/vendor/`. No package imports another package's `vendor/` (`../design/packages.md`, "Import rules").
+`scripts/check-ports.mjs` (`npm run check:ports`): every entry's `local` exists and its first line parses as the header with `(repo, path, sha)` equal to the entry; every file under `packages/*/src`, `packages/*/test`, and `scripts/` whose first line begins `// modeled on` has exactly one entry whose `local` is that file; `sha` is 40 hex; the header ends with the literal text `written from the spec, no code copied`. Fails naming the file. A ported module's tests are owned tests in the package's own `test/` directory (`testing.md`), written against ikeda's spec with titles that may mirror the source's so a side-by-side read stays easy. Because no code is copied there is no license line to carry; the header is provenance for the reader and for the citation bump procedure, not a license notice.
 
-Re-vendor procedure: read the origin at the new sha, copy or re-port, update the header and the lock entry in the same commit, run the vendored tests, list the design-doc citations that name the old sha in the PR (`documentation.md`), add a `Changed` entry. License note: agent-settings is private and its license line is whatever its `package.json` states at the pinned sha; the actions repo's lib is under Khan's license; the header carries the origin's license string verbatim, and a file whose license the author cannot state is not vendored. unverified: the license field of both origins at the cited shas.
-
-If the human chooses "depend at pinned SHAs" instead: the `vendor/` directories become git `dependencies` (`github:Khan/agent-settings#<40 hex>`), `check-pinned-deps.mjs`'s git rule is the gate, `check-vendor-lock.mjs` is deleted, CI gains a read-only token secret for the private fetch, and the doctor gains a check that the fetch works.
+Re-port procedure: when the source repo moves in a way the design cares about, read it at the new sha, revise the local module against the spec, update the header and the `ports.json` entry in the same commit, run the package's tests, list the design-doc citations that name the old sha in the PR (`documentation.md`), add a `Changed` entry. Nothing in `ports.json` is fetched or installed; the file is a record.
 
 ## Updates: renovate
 

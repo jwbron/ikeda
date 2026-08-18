@@ -1,7 +1,7 @@
 ---
 title: "0017: BRC confirm in v0"
-status: open
-date: 2026-08-17
+status: accepted
+date: 2026-08-18
 call: "BRC confirm"
 ---
 
@@ -13,18 +13,19 @@ Fixed as part of `0007-one-producer-verifier-lenses.md`; with code-computed verd
 
 ## Options
 
-- Drop confirm in v0 (default); add it back only if agents are observed acting on stale state.
+- Drop confirm (chosen); add it back only if agents are observed acting on stale state.
 - Keep confirm.
 
 ## Decision
 
-Open for confirmation; the plan starts on the default.
+Dropped; the human decided on 2026-08-18. The reasoning: completeness is three code-checked facts, every critical edge ACKed at the current version by a computed verdict, the completeness gate with host-run verified checks and a matching attestation, and converge-before-advance with the human phase gate; a confirm round would add a model's claim on top of facts code already holds.
 
 ## Consequences
 
-- Default: CONFIRMED stays in the message alphabet for wire compatibility with egg but no guard requires it; convergence is "every critical lens ACKed at the current version". If kept: the tracker gains the confirm state and INV checks from egg, ikeda-client gains a `confirm` verb, and v0.5's BRC-lite slice grows by one state and its tests.
-- Blocked on the call: none in v0; v0.5's tracker slice implements the chosen shape.
+- `CONSENSUS_CONFIRMED` stays in the message alphabet for wire compatibility with egg and `applyMessage` rejects it with `confirm_disabled`; convergence is "every critical edge ACKed at the current version and `gateOk`" (`../protocol.md`, "Tracker states, guards, invariants"); ikeda-client registers no `confirm` tool.
+- If confirm is ever added back (agents observed acting on stale state): the tracker gains the confirm state and INV checks from egg, ikeda-client gains a `confirm` verb, and the BRC-lite slice grows by one state and its tests; this record is superseded.
+- Plan tasks that depend on it: v0.5's tracker slice implements the confirm-less shape.
 
 ## Evidence
 
-egg `action_guards.py` (cited in `../protocol.md`); the conformity studies in the design doc.
+The human's decision of 2026-08-18; egg `action_guards.py` (cited in `../protocol.md`); the conformity studies in the design doc.

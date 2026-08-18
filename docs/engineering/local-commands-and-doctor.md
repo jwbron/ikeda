@@ -13,7 +13,7 @@ Every command a person or an agent runs in the repo is an npm script in the root
 {
   "scripts": {
     "setup": "npm ci && git config core.hooksPath .githooks && npm run doctor",
-    "check": "npm run check:lint && npm run check:ts && npm run check:boundaries && npm run check:pinned && npm run check:lifecycle && npm run check:docs && npm run check:pi-pin && npm run check:vendor && vitest run --project unit --project plugin",
+    "check": "npm run check:lint && npm run check:ts && npm run check:boundaries && npm run check:pinned && npm run check:lifecycle && npm run check:docs && npm run check:pi-pin && npm run check:ports && vitest run --project unit --project plugin",
     "check:all": "npm run check && vitest run --project rpc --project policy --project srt",
     "check:ts": "tsc --noEmit -p tsconfig.json",
     "check:lint": "biome check --error-on-warnings .",
@@ -22,7 +22,7 @@ Every command a person or an agent runs in the repo is an npm script in the root
     "check:lifecycle": "node scripts/check-pinned-deps.mjs --only lifecycle",
     "check:docs": "node scripts/check-docs.mjs",
     "check:pi-pin": "node scripts/check-pi-pin.mjs",
-    "check:vendor": "node scripts/check-vendor-lock.mjs",
+    "check:ports": "node scripts/check-ports.mjs",
     "check:changelog": "node scripts/check-changelog.mjs --base main",
     "check:doc-touch": "node scripts/check-doc-touch.mjs --base main",
     "check:commits": "git log --format=%B%x1e main..HEAD | node scripts/check-commit-message.mjs --stdin",
@@ -47,13 +47,13 @@ Every command a person or an agent runs in the repo is an npm script in the root
 ## What each script does
 
 - `setup`: `npm ci` (from the committed lockfile, no resolution), `git config core.hooksPath .githooks` (activates the hooks for this clone only), then `npm run doctor`. Idempotent; run it after pulling a lockfile change too.
-- `check`: what CI runs, in the order a failure is cheapest to read: format and lint, typecheck, import boundaries, pinning, lifecycle scripts, docs, pi pin, vendor lock, then the in-process tests (`unit` and `plugin`). Each step is its own script so a person can run one. `check` runs everything to the first failure; to see every failure at once run the steps individually.
+- `check`: what CI runs, in the order a failure is cheapest to read: format and lint, typecheck, import boundaries, pinning, lifecycle scripts, docs, pi pin, ports, then the in-process tests (`unit` and `plugin`). Each step is its own script so a person can run one. `check` runs everything to the first failure; to see every failure at once run the steps individually.
 - `check:all`: `check` plus the process-spawning layers `rpc`, `policy`, and `srt` (`testing.md`); the pre-merge command for a pi or srt bump and the one an agent runs before proposing a change under `packages/ikeda-sandbox/` or `packages/ikeda-core/src/spawn/`.
 - `check:ts`, `check:lint`, `check:boundaries`: `typescript-and-build.md`, `lint-and-format.md`.
 - `check:pinned`: two scripts in sequence: `check-pinned-deps.mjs` (every dependency exact, every git dependency at a 40-hex commit, no lifecycle scripts; `dependencies-and-pinning.md`) and `check-actions-pinned.mjs` (every `uses:` in `.github/workflows/**` at a 40-hex SHA with a version comment; `security-scanning.md`); `check:lifecycle` is the first script restricted to the lifecycle rule so the hook can run just that part.
 - `check:docs`: prose rules, dead links, missing file references, index coverage (`lint-and-format.md`, `documentation.md`).
 - `check:pi-pin`: every `peerDependencies` entry for a pi package, the root devDependency used for tests, and the version stated in `dependencies-and-pinning.md` agree with `PI_VERSION` in `packages/ikeda-core/src/pi-version.ts`.
-- `check:vendor`: every file under `packages/*/vendor/` carries a header that matches `vendor.lock.json` (`dependencies-and-pinning.md`).
+- `check:ports`: every module whose first line is a `// modeled on` header has a matching entry in `ports.json` and every entry names an existing file with a matching header (`dependencies-and-pinning.md`).
 - `check:changelog`, `check:doc-touch`, `check:commits`: the PR-context checks CI runs against `origin/<base>`; locally they compare against `main`, and a branch that is not off `main` passes `--base <ref>` after `--`. `check:commits` uses `--format=%B%x1e` so each body ends in a record separator (U+001E) that `check-commit-message.mjs --stdin` splits on; plain `%B` runs the bodies together with nothing between them.
 - `check:plan`: `scripts/check-plan.mjs` runs the actionable-plans lint, validate, and parse commands over `docs/plan/ikeda-plan.md` when that CLI is on `PATH` and fails if the parsed contract differs from the committed `docs/plan/ikeda-plan.contract.json`; when the CLI is absent it prints one skip line and exits 0. It is not part of `check` until CI can install the tooling (`docs/plan/README.md`).
 - `test`, `test:<layer>`, `test:watch`, `coverage`: `testing.md`. `test:srt` and `test:model` skip themselves when their prerequisites are missing and say why.
@@ -124,4 +124,4 @@ When pi installs ikeda as a git package it clones the repo under `~/.pi/agent/gi
 
 ## Discrepancies
 
-- The first draft of the check chain had `npm run check` running `biome check --error-on-warnings .` first and `vitest run --project unit --project plugin` last with `check:boundaries`, `check:pinned`, `check:lifecycle`, `check:docs`, `check:pi-pin` between; this doc adds `check:vendor` to that chain (the dependencies section of the same file defines `scripts/check-vendor-lock.mjs` and CI must run it somewhere) and gives the lifecycle rule to `check-pinned-deps.mjs --only lifecycle` rather than a second script, since one script owns the package.json rules.
+- The first draft of the check chain had `npm run check` running `biome check --error-on-warnings .` first and `vitest run --project unit --project plugin` last with `check:boundaries`, `check:pinned`, `check:lifecycle`, `check:docs`, `check:pi-pin` between; this doc adds `check:ports` to that chain (the dependencies section of the same file defines `scripts/check-ports.mjs` and CI must run it somewhere) and gives the lifecycle rule to `check-pinned-deps.mjs --only lifecycle` rather than a second script, since one script owns the package.json rules.

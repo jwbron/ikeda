@@ -18,7 +18,7 @@ Fixed as part of `0006-context-discipline.md`; egg's one-shot came from kubernet
 
 ## Decision
 
-Open for confirmation; the plan starts on the default.
+Open for confirmation; not discussed when the other ten calls were closed on 2026-08-18, so it stays on the default 0006 fixes and the plan starts on it. Under decision 0018 the warm child is also what receives verdicts by `steer` and `follow_up` without blocking, which strict one-shot could not do.
 
 ## Consequences
 

@@ -1,11 +1,11 @@
 ---
 title: "packages"
-status: spec, 2026-08-17; expands "The plugin suite" in goals-and-shape.md and decision 0003; citation conventions in ../README.md
+status: spec, 2026-08-17; expands "The plugin suite" in goals-and-shape.md and decisions 0003, 0011, 0021; citation conventions in ../README.md
 ---
 
 # Packages
 
-Seven packages in one monorepo under `packages/`, one lockstep version, delivered as one git pi package with two extension entry points (decisions 0002 and 0003). This doc gives each package's responsibility, public interface, dependencies, and tests, then the import rules the lint enforces and the ownership table the docs check reads. Layout and tooling are in `../engineering/repo-layout.md`. The docs name packages by directory (`ikeda-comms`); the npm workspace name carries the internal scope `@ikeda/` (`@ikeda/ikeda-comms`), which is what import specifiers and package.json dependencies use; nothing is published (decision 0002).
+Seven packages in one monorepo under `packages/`, one lockstep version, delivered as one git pi package with two extension entry points (decisions 0002 and 0003). This doc gives each package's responsibility, public interface, dependencies, and tests, then the import rules the lint enforces and the ownership table the docs check reads. Nothing is vendored or imported from Khan/agent-settings or Khan/actions (decision 0011): a module modeled on one of theirs is a rewrite from the spec with the header comment `// modeled on <repo> <path>@<sha>; written from the spec, no code copied`, and the root `ports.json` lists every such module as `{ source, sha, path }`; `scripts/check-ports.mjs` verifies that every header matches an entry and every entry has its header. The "modeled on" lists below are those entries. Layout and tooling are in `../engineering/repo-layout.md`. The docs name packages by directory (`ikeda-comms`); the npm workspace name carries the internal scope `@ikeda/` (`@ikeda/ikeda-comms`), which is what import specifiers and package.json dependencies use; nothing is published (decision 0002).
 
 ## Summary table
 
@@ -13,8 +13,8 @@ Seven packages in one monorepo under `packages/`, one lockstep version, delivere
 - ikeda-core: executor library and CLI, spawn contract, context discipline, gates and keyed decisions, policy generation, run dir. Parent side only. Depends on: ikeda-comms, ikeda-review, ikeda-sandbox, ikeda-contracts (dir), ikeda-templates (dir), pi-ai (peer, for `calculateCost` and the catalog), pi-coding-agent (peer, for `RpcClient` and `parseFrontmatter`).
 - ikeda-pi: the parent-session extension: commands, authoring tools, decision answering, status line. Depends on: ikeda-core, ikeda-comms, pi-coding-agent (peer).
 - ikeda-client: the child-side extension: protocol tools bound to the session token, `submit_result`, the decision link, compaction cancel (defense in depth; the config dir already sets `compaction.enabled: false`), masking through ikeda-comms's `maskingPlan`, policy override. Depends on: ikeda-comms, pi-coding-agent (peer, types and `ExtensionAPI` only). Never imports ikeda-core, ikeda-pi, ikeda-sandbox, or ikeda-review.
-- ikeda-sandbox: the whole-process srt launcher, policy renderer, per-child config dir, the credential broker with git, gh, and model lanes. Depends on: ikeda-comms (for token minting and audit shapes), `@anthropic-ai/sandbox-runtime` (exact pin, for the settings type; the CLI is invoked as a subprocess), vendored agent-settings libraries.
-- ikeda-review: the review plane as pure stages taking an injected spawn function, the predefined lens files, the consumer config loaders. Depends on: ikeda-comms (finding schema is defined there and re-exported), vendored actions lib modules. Never imports ikeda-core, ikeda-pi, or ikeda-sandbox.
+- ikeda-sandbox: the whole-process srt launcher, policy renderer, per-child config dir, the `git` PATH shim that emits commit events, the credential broker with the model lane (v0) and, later (M4), the git and gh lanes. Depends on: ikeda-comms (for token minting and audit shapes), `@anthropic-ai/sandbox-runtime` (exact pin, for the settings type; the CLI is invoked as a subprocess). Its lanes and deny lists are written from the agent-settings specs and modeled on them (`ports.json`).
+- ikeda-review: the review plane as pure stages taking an injected spawn function, the predefined lens files, the consumer config loaders. Depends on: ikeda-comms (finding schema is defined there and re-exported). Its stages are written from the actions specs and modeled on the actions lib modules (`ports.json`). Never imports ikeda-core, ikeda-pi, or ikeda-sandbox.
 - ikeda-contracts (directory): contract schema, field ownership, completeness gate, plan parser, artifact registry. Depends on: ikeda-comms (typebox schemas). Becomes a package when a consumer outside the suite needs it.
 - ikeda-templates (directory): predefined review, refine, plan, implement swarms as role files (producer, verifier, documenter, evidence-gatherer) and swarm modules; lenses and the phase reviewers are ikeda-review lens files referenced by name. Depends on: the executor interface type from ikeda-core (types only). Becomes a package when someone ejects it.
 
@@ -83,12 +83,12 @@ Responsibility: what stands between a child and the outside world.
 
 Public interface (`packages/ikeda-sandbox/src/index.ts`):
 
-- `launcher/`: `renderSrtSettings(policy): SrtSettings` (pure), `renderChildConfigDir(policy, lanes): { settingsJson, modelsJson, policyJson }` (pure; the three files of the child's config dir, `sandbox-and-brokers.md`), `launchChild({ runDir, role, plan, piBinary, srtBinary }): ChildProcess` (impure; builds argv, environment, and stdio), `probeChild(handle)` (the v0 acceptance probes).
-- `broker/`: `createBroker({ token providers, config, auditAppend })` with `startLane("git" | "gh" | "model", options)`; the git and gh lanes vendored from `agent-settings pi/extensions/sandbox/github-broker.mjs` and `github-broker-lib.mjs` (decision 0011) with ikeda's per-role branch patterns and phase locks layered on; the model lane new (`sandbox-and-brokers.md`).
+- `launcher/`: `renderSrtSettings(policy): SrtSettings` (pure), `renderChildConfigDir(policy, lanes): { settingsJson, modelsJson, policyJson }` (pure; the three files of the child's config dir, `sandbox-and-brokers.md`), `launchChild({ runDir, role, plan, piBinary, srtBinary }): ChildProcess` (impure; builds argv, environment, and stdio), `probeChild(handle)` (the v0 acceptance probes), and `gitShim(dir)` (v0.5: writes the `git` PATH shim that runs the real git and posts `{ op, head_before, head_after, ref, subjects }` to `POST /v1/commit` when HEAD moved, the source of the `commit` run-log entry and of derived proposals, decision 0018; `protocol.md`).
+- `broker/`: `createBroker({ token providers, config, auditAppend })` with `startLane("model", options)` in v0 and `startLane("git" | "gh", options)` later (M4; children never push or reach github through v1, decision 0021); the model lane is ikeda's; the git and gh lanes, when they come, are written from the spec of `agent-settings pi/extensions/sandbox/github-broker.mjs` and `github-broker-lib.mjs` with ikeda's per-role branch patterns and phase locks (`sandbox-and-brokers.md`).
 - `guarantees/`: `hostCapabilities(): HostCapabilities` (probes bwrap, seccomp, seatbelt, alias binding) and `classFor(resource, mechanism)`.
-- vendored: `vendor/agent-settings/sandbox-lib.ts` (config resolution, deny lists, mount pre-creation, `.mcp.json` repair), `github-broker-lib.ts`, `github-broker.ts`, with provenance headers.
+- modeled on (entries in `ports.json`, each with the header comment): `src/launcher/sandbox-config.ts` on `agent-settings pi/extensions/sandbox/sandbox-lib.mjs` (config resolution, deny lists, mount pre-creation, `.mcp.json` repair); later (M4) `src/broker/lane-git.ts` and `src/broker/lane-gh.ts` on `github-broker-lib.mjs` and `github-broker.mjs`.
 
-Tests: unit for the renderers, srt project for the launcher and probes (skipped without bwrap), unit plus e2e for the lanes (the broker e2e pattern from `agent-settings pi/extensions/sandbox/github-broker-git-e2e.test.mjs`).
+Tests: unit for the renderers and the git shim (a fixture repo: a commit posts one event with the right shas and ref, a no-op git command posts nothing), srt project for the launcher and probes (skipped without bwrap), unit plus e2e for the model lane; later (M4) the git and gh lane tests modeled on the broker e2e pattern of `agent-settings pi/extensions/sandbox/github-broker-git-e2e.test.mjs`.
 
 ## ikeda-review
 
@@ -98,11 +98,11 @@ Public interface (`packages/ikeda-review/src/index.ts`):
 
 - `stages/`: `stage(input): StagedDiff`, `route(staged, config): RoutingResult`, `dispatch(routing, evidence, spawn): Promise<RawResult[]>` (the spawn function is injected), `validate(findings, provenance, { execute, judge }): Promise<Validated[]>`, `dedupe(validated, prior): Deduped`, `verdict(deduped, eligibility): Verdict`, `render(verdict, target: "session" | "file"): Rendered` (the type names are `review-plane.md`'s); every stage pure except `dispatch` and the execution half of `validate`, which take injected effect functions.
 - `lenses/`: the predefined lens files (markdown with frontmatter; the actions roster in v0, the three egg phase reviewers `reviewer_refine`, `reviewer_plan`, `reviewer_contract` in v1) and `loadLens(path)`, `validateLens(spec)`.
-- `config/`: `parseRouting(text)` (the actions `ROUTING` grammar, vendored parser), `loadPayloads(dir)`, `loadReviewMd(dir)`.
-- `metrics/`: review-specific eval metrics (`evals.md`), used by `ikeda eval`.
-- vendored: `vendor/actions/{diff,provenance,router,routing-config,glob-match,budgets,dispatch-roster,investigation-cap,dedup,dedup-text,dedup-cluster,dedup-crossfile,dedup-adjudicated,verdict,render-comment}.ts` at a pinned sha, adapted at the edges (local `git diff` instead of github patches; the ikeda finding schema from ikeda-comms instead of the label contract, so `finding-schema.ts` is not vendored).
+- `config/`: `parseRouting(text)` (the actions `ROUTING` grammar; the parser is modeled on the actions one), `loadPayloads(dir)`, `loadReviewMd(dir)`.
+- `metrics/`: review-specific eval metrics (`evals.md`), used by `ikeda eval`, including the `perLens` tally (findings, accepted, fixed, dismissed, wrong per lens and model; decision 0020).
+- modeled on (entries in `ports.json`, each with the header comment): `src/stages/{diff,provenance,router,routing-config,glob-match,budgets,dispatch-roster,investigation-cap,dedup,dedup-text,dedup-cluster,dedup-crossfile,dedup-adjudicated,verdict,render}.ts` on the same-named modules under `actions workflows/review/lib/` at the sha `ports.json` records, written from their documented behavior and adapted at the edges (local `git diff` instead of github patches; the ikeda finding schema from ikeda-comms instead of the label contract, so nothing is modeled on `finding-schema.ts`).
 
-Tests: unit per stage with the actions tests ported where the module was vendored, replay tests over the corpus (`ikeda eval`), plugin tests for `dispatch` with a fake spawn.
+Tests: unit per stage with tests modeled on the actions tests where the module is modeled on an actions module (rewritten from their cases, decision 0011), replay tests over the corpus (`ikeda eval`), plugin tests for `dispatch` with a fake spawn.
 
 ## ikeda-contracts (directory)
 
@@ -129,7 +129,7 @@ Allowed edges (everything else fails `scripts/check-import-boundaries.mjs` and t
 - ikeda-contracts -> ikeda-comms.
 - ikeda-templates -> ikeda-core (types only).
 
-Two rules the script also checks: no package imports another package's `vendor/` directory (vendored code is private to the package that vendored it; shared pieces move to ikeda-comms), and no package imports pi's internal paths (only the package's public exports).
+One more rule the script checks: no package imports pi's internal paths (only the package's public exports). Provenance of modeled-on modules is `scripts/check-ports.mjs`'s job, not the boundary script's: it reads the root `ports.json` and fails when a listed path lacks the `modeled on` header, a header names a source or sha the file does not list, or a header exists with no entry.
 
 ## Ownership table (for the docs check)
 
@@ -143,8 +143,10 @@ Two rules the script also checks: no package imports another package's `vendor/`
 - `packages/ikeda-review/**` -> `review-plane.md`; `src/metrics/**` -> `evals.md`.
 - `packages/ikeda-contracts/**` -> `contracts.md`.
 - `packages/ikeda-templates/**` -> `roles-and-swarms.md`.
-- `scripts/**`, `.github/**`, `.githooks/**` -> the matching `../engineering/*.md`.
+- `scripts/**`, `.github/**`, `.githooks/**` -> the matching `../engineering/*.md`; `ports.json` -> the design doc of the package the entry's `path` is under.
 
 ## Discrepancies
 
+- Earlier drafts of this doc carried `vendor/` directories, `vendor.lock.json`, `check:vendor`, and a "no imports of another package's `vendor/`" rule; decision 0011 as accepted (2026-08-18) builds from scratch, so those are gone and `ports.json` plus `scripts/check-ports.mjs` replace them. Nothing else in the package layout moved.
+- `goals-and-shape.md`'s v0.5 paragraph puts the git and gh lanes in v0.5; decision 0021 moves them to later (M4) and leaves ikeda-sandbox with the model lane, the coordination alias, and the git shim through v1.
 - `goals-and-shape.md` lists `ikeda run|resume|status|evict|attach|mcp` as the CLI; this spec adds `replay`, `eval`, `steer`, and `doctor` (the doc names `ikeda evict`, `ikeda attach`, `ikeda steer`, the replay subcommand, and the doctor command in other sections, so this is a consolidation, not a change).

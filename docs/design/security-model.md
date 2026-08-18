@@ -5,7 +5,7 @@ status: spec, 2026-08-17; expands "RBAC" under "The goals, mapped", "Sandboxing 
 
 # Security model
 
-This doc states what ikeda defends, against whom, with which mechanism and which guarantee class, and what it only advises. It expands the sections named in the frontmatter of `goals-and-shape.md`, follows decisions 0004, 0014, 0019, and 0021, and is the doc a reviewer of a security change reads first. The mechanisms themselves (srt, the launcher, the lanes, the guarantee-class probes) are specified in `sandbox-and-brokers.md`; the processes and trust boundaries are in `architecture.md`; the review plane's handling of findings is in `review-plane.md`. srt means `@anthropic-ai/sandbox-runtime`; RBAC means role-based access control; BRC means egg's Broadcast-Review-Converge protocol.
+This doc states what ikeda defends, against whom, with which mechanism and which guarantee class, and what it only advises. It expands the sections named in the frontmatter of `goals-and-shape.md`, follows decisions 0004, 0011, 0014, 0018, 0019, and 0021, and is the doc a reviewer of a security change reads first. The mechanisms themselves (srt, the launcher, the lanes, the guarantee-class probes) are specified in `sandbox-and-brokers.md`; the processes and trust boundaries are in `architecture.md`; the review plane's handling of findings is in `review-plane.md`. srt means `@anthropic-ai/sandbox-runtime`; RBAC means role-based access control; BRC means egg's Broadcast-Review-Converge protocol.
 
 ## Threat model
 
@@ -14,12 +14,12 @@ Assets, in the order a compromise would hurt:
 - Credentials: the provider API keys, the github token, anything under `~/.pi/agent/auth.json`, `~/.ssh`, `~/.aws`, and the rest of the `denyRead` union (`sandbox-and-brokers.md`, "srt policy rendering"); also each child's session token, which is a capability handle for its own lanes and nothing more: it is deliberately not a credential, it sits in the child's environment and `models.json` by design, and a leaked token grants only what the child already had (`sandbox-and-brokers.md`, "The launcher").
 - The checkout and every other repository on the machine: their history, hooks, and config; the base branch on github; any other worktree.
 - The user's home: shell startup files, package caches, other projects, other runs under `~/.ikeda/runs/`.
-- The run's integrity: run state advances only through the executor from guarded protocol events; a verdict is computed from validated findings; a keyed decision is answered by a human or by policy; nothing is posted; the run log replays.
+- The run's integrity: run state advances only through the executor from guarded protocol events; a verdict is computed from validated findings; a keyed decision is answered by a human or by policy; nothing is posted and no child pushes; the run log replays.
 - Spend: per-run and per-role ceilings in USD (US dollars), and the human's minutes.
 
 Adversaries the design holds against:
 
-- A compromised or injected child model: a child whose model follows instructions found in the material it reads, or which is simply wrong, and which then tries to read a credential, write outside its worktree, push to the wrong branch, post, call a verb it does not hold, exceed its budget, or steer a decision.
+- A compromised or injected child model: a child whose model follows instructions found in the material it reads, or which is simply wrong, and which then tries to read a credential, write outside its worktree, push (which no child can do through v1) or post, call a verb it does not hold, exceed its budget, or steer a decision.
 - Malicious repo content: a diff, comment, README, fixture, file name, commit message, or hook in the checkout or in a PR crafted to change a lens's verdict, loosen a child's policy, or run code on the host.
 - A malicious or careless on-the-fly spec: a role, lens, or swarm spec written in the parent session (by the human, or by the parent's model on the human's behalf) that would grant a child a wider policy than the human intended.
 - A buggy extension in the parent: a third-party pi extension in the user's session that misbehaves; ikeda does not depend on any of them, publishes versioned accessors, and never lets one advance run state.
@@ -38,15 +38,15 @@ Meta's rule of two, as adopted in `goals-and-shape.md` ("Rule of two per role"):
 
 | role | untrusted input | credentials or sensitive data | external state change | gate on the third |
 | --- | --- | --- | --- | --- |
-| producer | yes (the checkout, NACK payloads, notes) | no (the git lane holds the token; no provider key) | yes (commits, and a push through the lane) | none needed; the push is a code gate (propose guard plus review) and the role never holds a credential |
+| producer | yes (the checkout, NACK payloads, review notes steered into its session) | no (no provider key, no github token, no lane that holds one; the model lane holds the key host-side) | no (commits are local writes to its own worktree; it never pushes, never posts, and has no route to github or any external service through v1; the parent session pushes and opens PRs, decision 0021) | none needed; the profile is untrusted input plus local worktree writes |
 | lens (any reviewer) | yes (the diff, the evidence pack, the checkout) | no | no (findings are served to the plane, never posted) | none needed |
 | verifier | yes (the diff and the code it executes) | no | no (execution inside the sandbox is not external state) | none needed |
 | evidence gatherer | yes (the checkout) | no | no (read-only, writes only the pack in the run dir) | none needed |
 | validator (model stage) | yes (findings and code) | no | no | none needed |
-| model lane, git lane, gh lane | no (they forward bodies and argv, they do not interpret them) | yes | yes (API calls, receive-pack, gh writes) | policy per role, verbs and refs allowlisted; gh writes off for children |
-| parent tools (`ikeda_*`, `/decide`, `/swarm`) | the parent's model reads served content with labels | yes (the parent's own pi and gh) | yes (starts runs, answers decisions, may `pr create` in v0.5) | human-driven: every external action is a command the human issued or a keyed decision the human answered |
+| model lane (the git and gh lanes from M4) | no (they forward bodies and argv, they do not interpret them) | yes | yes (API calls; from M4 upload-pack and gh reads) | policy per role, verbs and refs allowlisted; gh writes and receive-pack off for every child role |
+| parent tools (`ikeda_*`, `/decide`, `/swarm`) | the parent's model reads served content with labels | yes (the parent's own pi, git, and gh through the human's agent-settings broker) | yes (starts runs, answers decisions; the human pushes producer branches and opens PRs from the parent session) | human-driven: every external action is a command the human issued or a keyed decision the human answered |
 
-Reader roles get no network beyond their lanes; a reader that ever needs github reads gets the gh lane's read verbs only, which is the GET-only posture the design names for readers.
+Through v1 no child role holds a credential and no child role changes external state: a producer's profile is untrusted input plus local worktree writes, every reader's is untrusted input alone, so the rule of two holds for every child without a gate, and the third leg (push, PR, post) is the human's, executed from the parent session with the human's own broker (decision 0021). Reader roles get no network beyond the model lane and the coordination service; a reader that ever needs github reads gets, from M4, the gh lane's read verbs only, which is the GET-only posture the design names for readers.
 
 ## Enforced versus advisory
 
@@ -58,7 +58,7 @@ Enforced, with the class the mechanism supplies (`sandbox-and-brokers.md`, "Guar
 - Credentials: never in a child while the model lane runs (`blocked-before`); `advisory` under the fallback route of decision 0014, declared in `summary.json`.
 - Tool set: `--tools` plus ikeda-client's `tool_call` block, `blocked-before`.
 - Protocol verbs: the coordination service authorizes each verb against the token's role, never the body, `blocked-before`; verbs that change policy, roster, or gates require human or executor provenance (below).
-- Git refs and gh verbs: the lanes, `blocked-before` (owner allowlist, session repo, `refs/heads/` only, no deletion, per-role branch patterns, the propose push window, `DEFAULT_GH_ALLOW` reads, no writes for children).
+- Github: through v1 no child has any route to github (srt's empty namespace and the alias-only allowlist; no git or gh lane in any child's registry), `blocked-before`; from M4 the git and gh lanes, `blocked-before` (owner allowlist, session repo, `refs/heads/` only, no deletion, per-role branch patterns, `DEFAULT_GH_ALLOW` reads, no gh writes and no receive-pack for any child role; there is no push window, decision 0021).
 - Spend: the model lane refuses past a ceiling, `aborted-after` with one call of overshoot; projected spend at run start, `blocked-before`.
 - Extension and resource loading in children: `-ne`, `-e <ikeda-client>`, empty `packages`, `--no-approve`, `PI_CODING_AGENT_DIR`, `blocked-before`.
 
@@ -100,8 +100,9 @@ What a correct lens does, following the actions review disciplines: everything r
 
 ## Invariants
 
-- No posting: no code path in ikeda-review, ikeda-core, or ikeda-client posts to github or anywhere else; children get no gh write verbs; the v0 acceptance test asserts "no code path can post anywhere" (decision 0010), and a later `pr create` from `/swarm` runs in the parent behind a keyed decision through the parent's own gh (decision 0021).
-- No merge path: `pr merge` is in no allowlist and cannot be added by a role spec; the git lane accepts only `refs/heads/` targets matching per-role patterns that never match the base branch, denies deletions, and pushes only inside a propose window for producers; the executor never merges (`sandbox-and-brokers.md`, "The git lane" and "The gh lane").
+- No posting: no code path in ikeda-review, ikeda-core, or ikeda-client posts to github or anywhere else; children get no gh write verbs in any version; the v0 acceptance test asserts "no code path can post anywhere" (decision 0010); PRs are opened by the human from the parent session with their own gh, outside ikeda code (decision 0021).
+- No push from a child: no child role holds a git lane through v1, a producer's git reaches no remote (empty namespace, alias-only allowlist), a proposal never bundles a push, and the git lane at M4 refuses receive-pack for every child role; the only push ikeda itself makes is the executor's host-side salvage push with the executor's own credential and its own `ikeda/recovered/<run>/*` pattern (`context-discipline.md`, "Salvage before destroy"); producer branches are pushed by the human from the parent session (decision 0021).
+- No merge path: `pr merge` is in no allowlist and cannot be added by a role spec; the git lane, when it lands, accepts only `refs/heads/` targets matching per-role patterns that never match the base branch and denies deletions; the executor never merges (`sandbox-and-brokers.md`, "The git lane" and "The gh lane").
 - No auto-approve: a keyed decision is resolved by a human in the parent or by a policy file entry keyed on the decision key; unattended with no entry means the run stops with a `waiting` entry; there is no default answer and no timeout that approves (`architecture.md`, "The decision flow"; `protocol.md`).
 - Spend: no model call leaves without a ceiling check at the lane; a run refuses to start when projected spend exceeds its ceiling; at most one call overshoots; every call is in the ledger.
 - No credential in a child: the child env carries no provider or github variable and a minimal `PATH`, the config dir has no `auth.json` (which is also why `models.json`'s `apiKey` token, not a stored credential, is what pi sends), the credential paths are denied, and the token that is in the child's environment and `models.json` is a capability for the child's own lanes, deliberately not a credential; the launcher's tests and the in-child probes (including the one that asserts the token, not a key, reaches the lane's credential header) assert it on every spawn.
@@ -113,7 +114,7 @@ Headless ask semantics: a child in `--mode rpc` or `--mode json` has no interact
 
 ## Safety bar for v1 and the declared degradations
 
-Decision 0019's default is the laptop posture with declared degradations: srt around the whole child process, fail closed; the broker's git, gh, and model lanes; url-gate and pi-permission-system in the parent; localhost lanes with per-child tokens; guarantee classes declared per role; v0 is srt only, no VM tier. Every run writes its degradations to `summary.json` (shape in `sandbox-and-brokers.md`, "Guarantee classes"). The standing list, with its sources:
+Decision 0019's default is the laptop posture with declared degradations: srt around the whole child process, fail closed; the broker's model lane (the git and gh lanes from M4, decision 0021); url-gate and pi-permission-system in the parent; localhost lanes with per-child tokens; guarantee classes declared per role; v0 is srt only, no VM tier. Every run writes its degradations to `summary.json` (shape in `sandbox-and-brokers.md`, "Guarantee classes"). The standing list, with its sources:
 
 - From pi-credential-broker.md, quoted from the plans factsheet of `~/khan/plans/reviewer-migration/pi-credential-broker.md:53-61`: "no namespace/network isolation, the localhost port is reachable by any same-user process and the session token is the mitigation, not a boundary; `.git` metadata stays visible in the sandbox; pi-process compromise equals token compromise". ikeda inherits all three: the alias ports are reachable by any same-user process, and every lane's port is reachable by every child at the transport, the token check at each lane is the mitigation, `.git` is visible read-only to lenses and writable inside a producer's worktree, and a compromised parent process holds every token and credential.
 - Added by `goals-and-shape.md` ("Deltas to the companion docs"): children reach the lanes through the srt proxy alias, so the proxy is on the path of every child request.
@@ -127,16 +128,16 @@ Later upgrades, each behind a real need and none in v0: a VM member type (gondol
 
 ## What a reviewer of a security PR checks
 
-- The rendered srt policy for each predefined role did not gain a checkout `allowWrite` entry for a reader role, and the `denyRead` union did not shrink; the test that asserts the union is a superset of the agent-settings template at the vendored SHA still passes.
-- The child environment denylist test still passes: no `*_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, or other credential variable reaches a child; nothing new is inherited from `process.env`, and `PATH` is still the built minimal one (`/usr/bin:/bin`, the gh shim dir, the `rg` and `fd` dir).
+- The rendered srt policy for each predefined role did not gain a checkout `allowWrite` entry for a reader role, and the `denyRead` union did not shrink; the test that asserts the union is a superset of the agent-settings template at the sha `ports.json` records still passes.
+- The child environment denylist test still passes: no `*_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, or other credential variable reaches a child; nothing new is inherited from `process.env`, and `PATH` is still the built minimal one (`/usr/bin:/bin`, the `rg` and `fd` dir, and for producers the git shim dir; no gh shim dir before M4).
 - Policy inputs still come only from role specs and the run dir; no code path reads `.pi/` from the checkout, and no `IKEDA_*` override lets a child widen its own policy.
-- Every lane still authorizes by token in constant time before reading anything else; the token-to-role table is consulted, never the request body; the git lane's ref rules and the gh verb lists changed only if the PR says so and the change is per role, not per session; `pr merge` is still absent and gh writes are still empty for children.
-- The propose push window is opened only by a passed propose guard and closed by the completing receive-pack or the timeout, and both are logged.
+- Every lane still authorizes by token in constant time before reading anything else; the token-to-role table is consulted, never the request body; the git lane's ref rules and the gh verb lists changed only if the PR says so and the change is per role, not per session; no child role gained a git or gh lane before M4; `pr merge` is still absent and gh writes are still empty for children.
+- No child can push: the producer policy still has no git lane, the git shim still holds no credential and only posts `commit` and `reset` events, the derived-proposal handling never triggers a push, and the salvage push is still executor-side with the executor's own credential.
 - The model lane still refuses at the ceiling with a `402` body `{ error: "ceiling", scope, spent, ceiling }`, a refused ledger entry, and an `ikeda:cost { refused: true }` event that the executor turns into the `ceiling` run-log entry; it forwards bodies unmodified and prices through `calculateCost` with no literal rates.
 - The in-child probes still run before the first prompt on every spawn, and a probe failure still refuses the child; a test skipped for a missing `bwrap` is reported as skipped, never as passed, and the CI job that has bwrap runs it.
 - Any degradation the change introduces is declared in `summary.json` and in this doc's list, not only in a log line or a comment.
 - The provenance rule holds: no new verb that changes policy, roster, or gates is callable from a `role:*` token; new served content types carry a `source` label; the composer still fences `repo`, `pr`, and `web` content.
-- No new code path posts, merges, or auto-approves; a grep for `pr comment`, `pr merge`, `pr create`, `pr review`, and for keyed-decision defaults in ikeda-core, ikeda-review, and ikeda-client comes back with nothing outside the parent's decision-gated `/swarm` path.
+- No new code path posts, merges, or auto-approves; a grep for `pr comment`, `pr merge`, `pr create`, `pr review`, and for keyed-decision defaults in ikeda-core, ikeda-review, and ikeda-client comes back with nothing; PRs are opened by the human from the parent session, outside ikeda code.
 - The srt and pi pins are exact and unchanged, or the PR is a pin bump with the doctor and the probes rerun on linux, and the version named in every citation of srt behavior matches.
 - The injection corpus gained a case for any new content surface the change adds (a new served artifact, a new note kind, a new tool output shown to a lens).
 

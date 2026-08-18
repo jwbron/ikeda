@@ -17,7 +17,7 @@ Beyond what biome enforces (`lint-and-format.md`):
 - typebox schemas are the single source of a type: `const Foo = Type.Object(...)` and `type Foo = Static<typeof Foo>`; no hand-written interface duplicates a schema; validation uses `Value.Check` at process boundaries (a message arriving, a spec file loading, a tool argument) and nowhere else.
 - No `any` (biome `noExplicitAny` is an error); `unknown` plus a schema check at the boundary.
 - Small fixed tool sets: a role's tool surface is a closed list in its spec, a child's ikeda-client registers exactly the protocol tools its role may call, and no code path adds a tool at runtime.
-- Relative imports carry the `.ts` extension; imports across packages go through the package name and its `src/index.ts` (`typescript-and-build.md`); nothing imports another package's `vendor/` or pi's internal paths (`../design/packages.md`, "Import rules").
+- Relative imports carry the `.ts` extension; imports across packages go through the package name and its `src/index.ts` (`typescript-and-build.md`); nothing imports pi's internal paths (`../design/packages.md`, "Import rules").
 - Constants that a check script reads (`PI_VERSION`, `SRT_VERSION`, `PACKAGE_SOURCE`, `PACKAGE_PIN`, `PROTOCOL_VERSION`) live in one named module each and are imported, never retyped.
 
 ## Commit conventions
@@ -48,7 +48,7 @@ Checked by `scripts/check-commit-message.mjs` in the `commit-msg` hook (`local-c
 
 - A reviewer checks, in this order: does the change do what the PR says; does it match the design doc it cites, and if not, does the PR update the doc or open a decision record; are the tests the ones that would fail if the change were wrong; does the import graph still match the allowed edges; is anything security-relevant (`security-scanning.md`, "Security-relevant PRs"); is the changelog entry consumer-facing.
 - Blocking needs a failure scenario, the same rule the review plane holds its lenses to (`../design/review-plane.md`): a blocking comment names the input or state that produces the wrong output, or an executable repro; a comment without one is advisory and the author may resolve it with a reason.
-- Dogfooding: once the plane exists (v0), every PR is reviewed locally with `ikeda review` before it is opened and the rendered summary is pasted into the PR body under its own heading; findings the author disagrees with are answered in the body (fixed, deferred with an issue, disagree with a reason: egg's Feedback Contract, `../design/protocol.md`). Later, a CI (continuous integration) job runs the same review in advisory mode and attaches the summary as a job artifact; it never posts to the PR (decision 0021) and never blocks.
+- Dogfooding: once the plane exists (v0), every PR is reviewed locally with `ikeda review` before it is opened and the rendered summary is pasted into the PR body under its own heading; findings the author disagrees with are answered in the body (fixed, deferred with an issue, disagree with a reason: egg's Feedback Contract, `../design/protocol.md`). Later, a CI (continuous integration) job runs the same review in advisory mode and attaches the summary as a job artifact; it never posts to the PR (decision 0021) and never blocks. The same decision governs a swarm run in this repo: children commit locally in their worktrees and never push, and the parent session (the human, with their own agent-settings broker) pushes and opens the PR.
 - The human reviewer's disposition of each finding is recorded in the PR (accepted, fixed, dismissed with a reason, wrong), because those dispositions are the ground truth the eval corpus grows from (`../design/evals.md`).
 - Approval is by the owner (CODEOWNERS, `templates.md`); a self-approved PR is allowed for docs-only changes and pin bumps and is still opened as a PR so the checks run.
 
@@ -57,7 +57,7 @@ Checked by `scripts/check-commit-message.mjs` in the `commit-msg` hook (`local-c
 For any agent (pi, claude code, or another) working in this repo:
 
 - Read `AGENTS.md` first, then the docs it names in order; follow this doc's conventions as written; when a convention and a task conflict, stop and say so rather than picking.
-- Never bump a pin (`PI_VERSION`, the srt dependency pin, `PACKAGE_PIN`, a vendored sha, a dependency version, an action sha); pin bumps are human PRs.
+- Never bump a pin (`PI_VERSION`, the srt dependency pin, `PACKAGE_PIN`, a sha in `ports.json`, a dependency version, an action sha); pin bumps are human PRs.
 - Never widen a policy: no new allowed host, path, verb, tool, or guarantee-class downgrade in any policy fragment, role spec, srt settings, or broker rule; tightening is fine and is called out in the PR.
 - Never edit `docs/design/goals-and-shape.md`, a research report, or an accepted decision record; propose a new decision record instead.
 - Always run `npm run check` (and `npm run check:all` when touching ikeda-sandbox, ikeda-comms' service, or an extension) before claiming done, and paste the last lines of its output as evidence; "tests pass" without output is not evidence.

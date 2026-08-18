@@ -1,7 +1,7 @@
 ---
 title: "0013: runner, pi in pi versus the actions engine"
-status: open
-date: 2026-08-17
+status: accepted
+date: 2026-08-18
 call: "Runner"
 ---
 
@@ -13,18 +13,19 @@ Fixed as a founding decision in `0004-pi-in-pi.md`; this record exists so the hu
 
 ## Options
 
-- Pi in pi for every role (default): owning an eval corpus and the whole-process launcher.
+- Pi in pi for every role (chosen): owning an eval corpus and the whole-process launcher.
 - The actions engine as the reviewer runner: a dependency on Khan/actions PR #305 and two execution planes.
 
 ## Decision
 
-Open for confirmation; the plan starts on the default.
+Pi in pi for every role; the human confirmed 0004 on 2026-08-18.
 
 ## Consequences
 
-- Default: as in 0004. If the engine is chosen: ikeda-review's dispatch stage gains an engine adapter that runs the engine as a subprocess with its hermeticity contract, the lens files stay ikeda's, the v0 acceptance test's in-child probes apply only to producers, and the plan adds a task to consume #305 at a pin; the sandbox and context-discipline slices are unchanged because producers still run pi in pi.
-- Blocked on the call: none; the engine option can be added later as the "optional external member" the design already allows.
+- As in 0004: every role is a pi child launched whole inside srt with a run-owned config dir and executor-supplied policy; the actions engine stays the "optional external member" the design allows and is not consumed. With decision 0011 the eval corpus is ikeda's own from the start.
+- If the engine is ever chosen: ikeda-review's dispatch stage gains an engine adapter that runs the engine as a subprocess with its hermeticity contract, the lens files stay ikeda's, the v0 acceptance test's in-child probes apply only to producers, and the plan adds a task to consume #305 at a pin; the sandbox and context-discipline slices are unchanged because producers still run pi in pi.
+- Plan tasks that depend on it: none are blocked; the engine option can be added later without reopening this record.
 
 ## Evidence
 
-`~/khan/plans/reviewer-migration/engine-and-hosts.md` gates H and I (local, not in this repo); the design doc's "Patterns questioned", first bullet.
+`~/khan/plans/reviewer-migration/engine-and-hosts.md` gates H and I (local, not in this repo); the design doc's "Patterns questioned", first bullet; the human's decision of 2026-08-18.

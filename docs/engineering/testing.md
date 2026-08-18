@@ -5,11 +5,11 @@ status: engineering spec, 2026-08-17; citation conventions in ../README.md
 
 # Testing
 
-One runner (vitest 4.x, pinned exact) with six projects named by layer: `unit`, `plugin`, `rpc`, `policy`, `srt`, `model`. Each layer answers one question, runs one way, needs one set of prerequisites, and skips under one stated condition. This doc is the projects, an illustrative skeleton per layer, fixtures, determinism, coverage, naming, and how vendored tests are carried. Commands are in `local-commands-and-doctor.md`; CI wiring is in `ci.md`.
+One runner (vitest 4.x, pinned exact) with six projects named by layer: `unit`, `plugin`, `rpc`, `policy`, `srt`, `model`. Each layer answers one question, runs one way, needs one set of prerequisites, and skips under one stated condition. This doc is the projects, an illustrative skeleton per layer, fixtures, determinism, coverage, naming, and how tests modeled on external ones are written. Commands are in `local-commands-and-doctor.md`; CI wiring is in `ci.md`.
 
 ## Why one runner
 
-vitest 4.x pinned exact is the runner for every layer, including the ones that spawn processes; node's built-in `node:test` is not used, so there is one reporter, one watch mode, one coverage tool (`@vitest/coverage-v8`), and one place to set timeouts and env. Reason on the merits: vitest is actively maintained, its `projects` feature gives per-layer include globs and settings in one config, its transform runs `.ts` with the same `verbatimModuleSyntax` rules tsc enforces, and it is what pi-mono (`pi-mono packages/coding-agent/package.json:41`, `vitest --run`) and the actions reviewer (`actions package.json:8`) already use, so vendored tests arrive runnable (tiebreaker). agent-settings uses `node:test` (`agent-settings package.json:17-22`); its `.mjs` tests are ported to vitest when vendored, keeping names.
+vitest 4.x pinned exact is the runner for every layer, including the ones that spawn processes; node's built-in `node:test` is not used, so there is one reporter, one watch mode, one coverage tool (`@vitest/coverage-v8`), and one place to set timeouts and env. Reason on the merits: vitest is actively maintained, its `projects` feature gives per-layer include globs and settings in one config, its transform runs `.ts` with the same `verbatimModuleSyntax` rules tsc enforces, and it is what pi-mono (`pi-mono packages/coding-agent/package.json:41`, `vitest --run`) and the actions reviewer (`actions package.json:8`) already use, so tests modeled on the actions ones read the same way (tiebreaker). agent-settings uses `node:test` (`agent-settings package.json:17-22`); a test modeled on one of its `.mjs` tests is written in vitest.
 
 ## vitest.config.ts
 
@@ -184,13 +184,13 @@ Runs only with `IKEDA_MODEL_TESTS=1` and `IKEDA_MODEL_API_KEY` set. Contains `v0
 - `TZ=UTC` in every project; the run log stores ISO strings in UTC.
 - Byte-identity assertions (protected root, envelope, replay) compare `Buffer`s, not parsed objects.
 
-## Coverage, naming, and vendored tests
+## Coverage, naming, and tests modeled on external ones
 
 - Coverage: `@vitest/coverage-v8`, reported (text and lcov) in milestone 0 and not gated; a floor of 80 percent lines on the `unit` and `plugin` projects is added to `vitest.config.ts` (`coverage.thresholds`) when v0 lands.
 - Naming: `<module>.test.ts` next to the module's layer directory (`test/unit/dedup.test.ts` for `src/stages/dedup.ts`); `describe` names the exported symbol; `it` is a sentence stating the behavior; no `should`.
-- Vendored actions modules (vitest, `actions workflows/review/lib/*.test.ts`) come along with their tests under `packages/ikeda-review/vendor/actions/` and are run by the `unit` project as they are, with imports rewritten to `.ts` specifiers; test titles are kept verbatim so a diff against upstream stays readable.
-- Ported egg modules (pytest, `egg orchestrator/tests/test_action_guards.py` and friends) are rewritten to vitest with the pytest test names kept as `it` titles (`test_zero_proposal_producers` stays `test_zero_proposal_producers`), so the port can be checked against upstream by name.
-- Ported agent-settings `.mjs` tests (`node:test`) are rewritten to vitest with names kept, in the package that vendored the module.
+- Nothing is vendored (decision 0011): no test file is copied from actions, agent-settings, or egg. A test for a module modeled on an external one is written against ikeda's spec in the package's own `test/` directory and run by the project its layer belongs to; its `it` titles may mirror the source's test titles (`actions workflows/review/lib/*.test.ts` for the review stages) so a side-by-side read against the source stays easy, and the module's `// modeled on` header plus `ports.json` name the source (`dependencies-and-pinning.md`).
+- Modules modeled on egg's (pytest, `egg orchestrator/tests/test_action_guards.py` and friends) get vitest tests whose `it` titles mirror the pytest names (`test_zero_proposal_producers` stays `test_zero_proposal_producers`), so the rewrite can be checked against the source by name.
+- Modules modeled on agent-settings' `.mjs` (`node:test`) get vitest tests with mirrored names in the package that owns the module.
 
 ## Discrepancies
 

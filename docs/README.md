@@ -51,7 +51,7 @@ Every claim that comes from a file is cited as `<repo> <path>:<line>` with the r
 - `engineering/testing.md`: the test layers and how each runs.
 - `engineering/ci.md`: the github actions workflows for a private repo.
 - `engineering/local-commands-and-doctor.md`: `npm run check`, `npm run setup`, the doctor, pre-commit hooks.
-- `engineering/dependencies-and-pinning.md`: exact pins, the pi peer pin, vendoring, updates.
+- `engineering/dependencies-and-pinning.md`: exact pins, the pi peer pin, ports, updates.
 - `engineering/versioning-and-release.md`: lockstep versions, changelog, tags, the pi package pin discipline.
 - `engineering/security-scanning.md`: audit, secret scanning, action pinning.
 - `engineering/documentation.md`: the docs index, checkers, doc-touch norm, ADRs, changelog.
