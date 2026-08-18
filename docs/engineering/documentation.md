@@ -9,20 +9,20 @@ How the docs stay indexed, linked, styled, and true: the index rule, `scripts/ch
 
 ## The docs index rule
 
-`docs/README.md` is the index. Every markdown file under `docs/` is linked from it as a backticked relative path (`design/protocol.md`, `research/data/` for a directory of raw files), grouped by area, one line each. A file that is not listed does not exist to a reader, and the check fails on it. Directories of many small files (`docs/research/data/`, `docs/design/reviews/`) are listed as the directory. `docs/engineering/README.md` and `docs/plan/README.md` are secondary indexes for their areas and are themselves listed in the top index.
+`docs/README.md` is the index. Every markdown file under `docs/` is linked from it as a backticked relative path (`design/protocol.md`, `research/data/` for a directory of raw files), grouped by area, one line each. A file that is not listed does not exist to a reader, and the check fails on it. The one directory of raw non-markdown files (`docs/research/data/`) is listed as the directory; the review notes under `docs/design/reviews/` are listed one per line like every other file. `docs/engineering/README.md` and `docs/plan/README.md` are secondary indexes for their areas and are themselves listed in the top index.
 
 ## `scripts/check-docs.mjs`
 
-Owned, no dependencies, wired into `npm run check` as `check:docs` and into the `pre-commit` hook for staged markdown. It walks every `.md` under the repo root except `node_modules`, `.git`, and `vendor/`, and reports `<file>:<line>: <kind>: <detail>`, exit 1 on any finding. Kinds:
+Owned, no dependencies, wired into `npm run check` as `check:docs` and into the `pre-commit` hook for staged markdown. It walks every `.md` under the repo root except `node_modules`, `.git`, and `vendor/`, and reports `<file>:<line>: <kind>: <detail>`, exit 1 on any finding. Scope: `docs/research/` and `docs/design/reviews/` are frozen snapshots ("Maintenance cadence" below) and are exempt from the prose kinds (`em-dash`, `bold`, `numbered-list`, `hard-wrap?`, `undefined-shorthand`) and from `missing-file-ref`; `unindexed`, `dead-link`, and `frontmatter` still apply to them. Every prose kind ignores text inside backticks (inline code) as well as fenced blocks, so a glob such as `packages/**` is never read as bold. Kinds:
 
-- `unindexed`: a file under `docs/` that `docs/README.md` (or, for files under `docs/engineering/` and `docs/plan/`, that area's `README.md`) does not link. Skips `docs/design/decisions/*.md` (indexed by `decisions/README.md`) and anything under `docs/research/data/` and `docs/design/reviews/`.
+- `unindexed`: a file under `docs/` that `docs/README.md` (or, for files under `docs/engineering/` and `docs/plan/`, that area's `README.md`) does not link. Skips `docs/design/decisions/*.md` (indexed by `decisions/README.md`) and anything under `docs/research/data/`.
 - `dead-link`: a markdown link (bracketed text followed by a parenthesized path) to a local file that does not exist (fragments stripped, `http`, `https`, and `mailto` skipped).
 - `missing-file-ref`: a backticked path that looks like a repo file (starts with `docs/`, `packages/`, `scripts/`, `.github/`, `.githooks/`, `examples/`, `./`, `../`, or names a root file such as `package.json`, `AGENTS.md`, `CHANGELOG.md`, `biome.json`, `.npmrc`) and does not exist; a `:line` or `:from-to` suffix is stripped first; a path with a space, `<`, `*`, or `{` is a template and is skipped; a path with a repo prefix (`pi-mono `, `egg `, `agent-settings `, `actions `, `actionable-plans `) is a citation into another repo and is skipped.
 - `em-dash`: the character U+2014 anywhere outside a fenced block.
-- `bold`: double-asterisk emphasis outside a fenced block; files under `docs/plan/` are exempt because the actionable-plans grammar requires bold field labels (`actionable-plans docs/actionable-plan-framework.md:234`, `:327`, `:375`).
+- `bold`: double-asterisk emphasis outside a fenced block and outside inline code; files under `docs/plan/` are exempt because the actionable-plans grammar requires bold field labels (`actionable-plans docs/actionable-plan-framework.md:234`, `:327`, `:375`).
 - `numbered-list`: a line starting with `\d+\.` and a space.
 - `hard-wrap?`: two consecutive prose lines (neither a list item, heading, table row, quote, or fence) where the first is under 100 characters and does not end in two spaces; a paragraph is one line.
-- `undefined-shorthand`: an uppercase abbreviation from a fixed list (`ADR`, `BRC`, `CI`, `CLI`, `HITL`, `JSONL`, `MCP`, `PR`, `RPC`, `SHA`, `SDLC`, `TLS`) used before a line in the same file writes its expansion in parentheses; the list lives at the top of the script and grows by PR.
+- `undefined-shorthand`: an uppercase abbreviation from a fixed list (`ADR`, `BRC`, `CI`, `CLI`, `HITL`, `JSONL`, `MCP`, `PR`, `RPC`, `SHA`, `SDLC`, `TLS`) used in prose before a line in the same file writes its expansion in parentheses; the expansion is required once per file, and a use inside a heading or inside inline code neither needs the expansion nor counts as the first use (a heading is a label and a backticked token is a name). The list lives at the top of the script and grows by PR.
 - `frontmatter`: a file under `docs/` that does not start with `---`, a `title:` line, a `status:` line, and `---`.
 
 Fenced blocks and frontmatter are exempt from the prose kinds. The script has a `--fix` for nothing; findings are fixed by hand so the author reads the sentence.
@@ -55,7 +55,7 @@ The prose rules the checker enforces are also the norm for anything a human or a
 - Lowercase product names in prose: github, typescript, biome, egg, pi, srt, vitest, npm, node, renovate, gitleaks; proper casing only inside a package name or a path.
 - Exact numbers, never "several" or "a few" where a count exists.
 - Citations as `<repo> <path>:<line>` with the prefixes from `../README.md` ("Citation conventions"); paths in this repo have no prefix.
-- Shorthand is expanded in parentheses at its first use in each file.
+- Shorthand is expanded in parentheses at its first use in prose in each file; headings and inline code are neither a use nor an expansion, and the frozen research reports and review notes are exempt.
 - "unverified:" in front of any claim not checked against source in the pass that wrote it; the claim becomes a task for the milestone that touches it.
 - Illustrative snippets are labeled illustrative; sample transcripts and sample outputs are not promises of exact bytes.
 

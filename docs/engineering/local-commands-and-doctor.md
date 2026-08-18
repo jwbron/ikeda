@@ -18,14 +18,15 @@ Every command a person or an agent runs in the repo is an npm script in the root
     "check:ts": "tsc --noEmit -p tsconfig.json",
     "check:lint": "biome check --error-on-warnings .",
     "check:boundaries": "node scripts/check-import-boundaries.mjs",
-    "check:pinned": "node scripts/check-pinned-deps.mjs",
+    "check:pinned": "node scripts/check-pinned-deps.mjs && node scripts/check-actions-pinned.mjs",
     "check:lifecycle": "node scripts/check-pinned-deps.mjs --only lifecycle",
     "check:docs": "node scripts/check-docs.mjs",
     "check:pi-pin": "node scripts/check-pi-pin.mjs",
     "check:vendor": "node scripts/check-vendor-lock.mjs",
     "check:changelog": "node scripts/check-changelog.mjs --base main",
     "check:doc-touch": "node scripts/check-doc-touch.mjs --base main",
-    "check:commits": "git log --format=%B main..HEAD | node scripts/check-commit-message.mjs --stdin",
+    "check:commits": "git log --format=%B%x1e main..HEAD | node scripts/check-commit-message.mjs --stdin",
+    "check:plan": "node scripts/check-plan.mjs",
     "test": "vitest run --project unit --project plugin",
     "test:unit": "vitest run --project unit",
     "test:plugin": "vitest run --project plugin",
@@ -36,7 +37,7 @@ Every command a person or an agent runs in the repo is an npm script in the root
     "test:watch": "vitest --project unit --project plugin",
     "coverage": "vitest run --project unit --project plugin --coverage",
     "fix": "biome check --write --error-on-warnings .",
-    "doctor": "node packages/ikeda-core/src/doctor.ts",
+    "doctor": "node scripts/doctor.mjs",
     "release": "node scripts/release.mjs",
     "review": "echo 'ikeda review lands with the review plane (v0); use pi and /review' && exit 1"
   }
@@ -49,11 +50,12 @@ Every command a person or an agent runs in the repo is an npm script in the root
 - `check`: what CI runs, in the order a failure is cheapest to read: format and lint, typecheck, import boundaries, pinning, lifecycle scripts, docs, pi pin, vendor lock, then the in-process tests (`unit` and `plugin`). Each step is its own script so a person can run one. `check` runs everything to the first failure; to see every failure at once run the steps individually.
 - `check:all`: `check` plus the process-spawning layers `rpc`, `policy`, and `srt` (`testing.md`); the pre-merge command for a pi or srt bump and the one an agent runs before proposing a change under `packages/ikeda-sandbox/` or `packages/ikeda-core/src/spawn/`.
 - `check:ts`, `check:lint`, `check:boundaries`: `typescript-and-build.md`, `lint-and-format.md`.
-- `check:pinned`: every dependency exact, every git dependency at a 40-hex commit, every `uses:` in `.github/workflows/` at a 40-hex SHA, no lifecycle scripts; `check:lifecycle` is the same script restricted to the lifecycle rule so the hook can run just that part (`dependencies-and-pinning.md`).
+- `check:pinned`: two scripts in sequence: `check-pinned-deps.mjs` (every dependency exact, every git dependency at a 40-hex commit, no lifecycle scripts; `dependencies-and-pinning.md`) and `check-actions-pinned.mjs` (every `uses:` in `.github/workflows/**` at a 40-hex SHA with a version comment; `security-scanning.md`); `check:lifecycle` is the first script restricted to the lifecycle rule so the hook can run just that part.
 - `check:docs`: prose rules, dead links, missing file references, index coverage (`lint-and-format.md`, `documentation.md`).
 - `check:pi-pin`: every `peerDependencies` entry for a pi package, the root devDependency used for tests, and the version stated in `dependencies-and-pinning.md` agree with `PI_VERSION` in `packages/ikeda-core/src/pi-version.ts`.
 - `check:vendor`: every file under `packages/*/vendor/` carries a header that matches `vendor.lock.json` (`dependencies-and-pinning.md`).
-- `check:changelog`, `check:doc-touch`, `check:commits`: the PR-context checks CI runs against `origin/<base>`; locally they compare against `main`, and a branch that is not off `main` passes `--base <ref>` after `--`.
+- `check:changelog`, `check:doc-touch`, `check:commits`: the PR-context checks CI runs against `origin/<base>`; locally they compare against `main`, and a branch that is not off `main` passes `--base <ref>` after `--`. `check:commits` uses `--format=%B%x1e` so each body ends in a record separator (U+001E) that `check-commit-message.mjs --stdin` splits on; plain `%B` runs the bodies together with nothing between them.
+- `check:plan`: `scripts/check-plan.mjs` runs the actionable-plans lint, validate, and parse commands over `docs/plan/ikeda-plan.md` when that CLI is on `PATH` and fails if the parsed contract differs from the committed `docs/plan/ikeda-plan.contract.json`; when the CLI is absent it prints one skip line and exits 0. It is not part of `check` until CI can install the tooling (`docs/plan/README.md`).
 - `test`, `test:<layer>`, `test:watch`, `coverage`: `testing.md`. `test:srt` and `test:model` skip themselves when their prerequisites are missing and say why.
 - `fix`: biome's formatter and safe fixes (`lint-and-format.md`).
 - `doctor`: below.
@@ -62,7 +64,7 @@ Every command a person or an agent runs in the repo is an npm script in the root
 
 ## The doctor
 
-One module, `packages/ikeda-core/src/doctor.ts`, exports `runDoctor(options): Promise<DoctorReport>` and, when run as a main module (`npm run doctor`), prints the report and exits; `ikeda doctor` (the CLI subcommand in `packages/ikeda-core/src/cli.ts`) calls the same function. Milestone 0 ships the module and the npm script; the CLI subcommand arrives with the CLI. Prerequisite detection is shared with the test harness's `hasPi()` and `hasSrt()` (`testing.md`).
+One module, `packages/ikeda-core/src/doctor.ts`, exports `runDoctor(options): Promise<DoctorReport>` and the report printer; `scripts/doctor.mjs` is the thin wrapper `npm run doctor` runs (it imports the module, prints the report, and exits with its code), and `ikeda doctor` (the CLI subcommand in `packages/ikeda-core/src/cli.ts`) calls the same function. Milestone 0 ships the module, the wrapper, and the npm script; the CLI subcommand arrives with the CLI. Prerequisite detection is shared with the test harness's `hasPi()` and `hasSrt()` (`testing.md`).
 
 Checks, in order:
 
@@ -76,7 +78,7 @@ Checks, in order:
 | socat (linux) | `socat -V` | present | `apt-get install socat` (`srt readme` lines 433-436) |
 | userns (linux) | read `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` if it exists | `0` or absent | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (`srt readme`, "Ubuntu 24.04+ note") |
 | sandbox-exec (macos) | `which sandbox-exec` | present | part of macos; failure means an unsupported host |
-| srt | `<srt-bin> --version` where `<srt-bin>` is `node_modules/.bin/srt` | equals the pinned `@anthropic-ai/sandbox-runtime` version in `packages/ikeda-sandbox/package.json` | `npm ci` |
+| srt | `IKEDA_SRT_BIN` if set, else `node_modules/.bin/srt`, must exist; the version is `version` from `node_modules/@anthropic-ai/sandbox-runtime/package.json` (never `srt --version`, which prints `process.env.npm_package_version || '1.0.0'`, `srt dist/cli.js:39` in 0.0.49) | equals the pinned `@anthropic-ai/sandbox-runtime` version in `packages/ikeda-sandbox/package.json` | `npm ci` |
 | pi binary | `IKEDA_PI_BIN` if set, else `node_modules/.bin/pi`; must exist and be executable | resolves | `npm ci`, or set `IKEDA_PI_BIN` to the pi you mean (decision 0001: an explicit binary, never `PATH`) |
 | pi version | `<pi-bin> --version` | equals `PI_VERSION` (`packages/ikeda-core/src/pi-version.ts`) | `npm ci` after a pin bump, or point `IKEDA_PI_BIN` at the right install |
 | pi config dir | `PI_CODING_AGENT_DIR` if set, else `~/.pi/agent` | readable; reported, not required | informational: the parent's config dir; children never use it (`../design/architecture.md`) |

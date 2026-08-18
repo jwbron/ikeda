@@ -128,15 +128,16 @@ The overrides can only see specifiers, so "types only" and "no relative import a
 
 ## Prose checks: scripts/check-docs.mjs
 
-Walks every `.md` in the repo except `node_modules/`, skips fenced code and frontmatter, and reports, one line each as `<file>:<line>: <kind>: <excerpt>`:
+Walks every `.md` in the repo except `node_modules/`, `.git/`, and `vendor/`, skips fenced code, frontmatter, and inline code (backticked spans) for the prose kinds, exempts the frozen `docs/research/` and `docs/design/reviews/` from the prose kinds and `missing-file-ref` (`documentation.md` owns the full kind list and the scope), and reports, one line each as `<file>:<line>: <kind>: <excerpt>`:
 
 - `em-dash`: any U+2014.
-- `bold`: text wrapped in a pair of double asterisks, outside `docs/plan/ikeda-plan.md`, where bold labels are grammar tokens of the actionable-plans parser (`../plan/README.md`); the plan file is the only allow-listed path.
+- `bold`: text wrapped in a pair of double asterisks outside inline code, outside `docs/plan/ikeda-plan.md`, where bold labels are grammar tokens of the actionable-plans parser (`../plan/README.md`); the plan file is the only allow-listed path.
 - `numbered-list`: a line starting with `<digits>. `.
 - `hard-wrap`: two consecutive prose lines (not list, heading, table, quote, or fence) where the first is under 100 characters, the heuristic for a wrapped paragraph; the rule is one paragraph per line.
 - `dead-link`: a markdown link to a local path that does not exist.
 - `missing-file-ref`: a backticked token that looks like a repo path (starts with `docs/`, `packages/`, `scripts/`, `.github/`, `examples/`, `../`, `./`, or is one of the root file names) and does not exist; tokens with spaces, `<`, `*`, or `{` are skipped as patterns.
 - `not-indexed`: a markdown file under `docs/` that `docs/README.md` does not link (`documentation.md`).
+- `undefined-shorthand` and `frontmatter`, as specified in `documentation.md` (the shorthand rule expands once per file and exempts headings and inline code).
 
 Exit 1 on any finding. Runs in `npm run check:docs`, in `npm run check`, and in the pre-commit hook on staged markdown. Its own tests live in `scripts/check-docs.test.mjs` with one fixture per kind.
 

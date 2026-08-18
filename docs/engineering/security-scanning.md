@@ -9,7 +9,7 @@ What CI (continuous integration) runs against the dependency tree, the git histo
 
 ## `npm audit --omit=dev`
 
-- Runs as its own step in the `check` job of `ci.yml` (`ci.md`), after `npm ci --ignore-scripts` and before `npm run check`: `npm audit --omit=dev --audit-level=high`.
+- Runs as its own step in the `check` job of `ci.yml` (`ci.md`), after `npm run check`, so an advisory is its own failure line and never masks a failing check: `npm audit --omit=dev --audit-level=high`.
 - Levels: `high` and `critical` fail the job; `moderate` and `low` are printed and do not fail. Reason: the runtime tree is what a consumer's pi installs (`dependencies-and-pinning.md`), so a high advisory there is a consumer problem; devDependencies are audited by renovate's weekly PRs instead, because a failing audit on a dev-only tool blocks every unrelated PR for a fix nobody can land that day. pi-mono runs the same command at `--audit-level=moderate` (`pi-mono .github/workflows/npm-audit.yml:25-31`); ikeda starts one level looser and tightens when the tree is stable.
 - `npm audit signatures` runs in the same step and fails on a package whose registry signature or provenance attestation does not verify.
 - An advisory with no fix is handled by an `overrides` entry pinning a patched transitive, or by an explicit allow with an expiry date in `.github/audit-allow.json` that the step reads; an expired allow fails.
@@ -34,7 +34,7 @@ The step, as it appears in `ci.yml`:
 
 ## gitleaks
 
-- `gitleaks/gitleaks-action` pinned by full SHA (secure hash algorithm, the commit id) with a version comment, on every PR and on push to `main`, scanning the full history on push and the PR range on PRs.
+- `gitleaks/gitleaks-action` pinned by full SHA (secure hash algorithm, the commit id) with a version comment, as its own `gitleaks` job in `ci.yml` on every PR and on push to `main`; the action scans the event's commit range (the PR's commits, or the pushed range), not the full history, so a secret that landed before the scan existed is found by a one-time `gitleaks detect` over the whole history at bootstrap, not by CI.
 - `.gitleaks.toml` extends the default rules with: provider key shapes (`sk-ant-`, `sk-`, `AIza`, `xai-`, `gsk_`, `csk-` prefixes, and generic 40-plus-character high-entropy `*_API_KEY=` assignments), github tokens (`ghp_`, `gho_`, `github_pat_`), and ikeda's own tokens: a 32-hex session token or coordination token in a `Authorization: Bearer` header, a `token=` query, or a `session_token` json field. Allowlist: `docs/**` fixtures that carry the literal string `not-a-real-key`, and the `sk-probe-not-used` value the `policy` test project passes to pi (`testing.md`).
 - A hit fails the job; the fix is to rotate the credential first and rewrite history second, and the PR body says both were done.
 
@@ -50,6 +50,8 @@ gitleaks:
     - uses: gitleaks/gitleaks-action@<40 hex> # v2.3.9
       env:
         GITLEAKS_CONFIG: .gitleaks.toml
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GITLEAKS_ENABLE_COMMENTS: "false"
 ```
 
 ```toml
@@ -73,11 +75,11 @@ regexes = ['''sk-probe-not-used''', '''not-a-real-key''']
 paths = ['''docs/design/examples/.*''']
 ```
 
-unverified: the exact `gitleaks-action` major and its input names at bootstrap time; milestone 0 pins whatever is current and records the sha with a version comment.
+gitleaks-action (v2) declares no `inputs` in its `action.yml`, so everything is passed through `env`: `GITLEAKS_CONFIG` names the rules file, `GITHUB_TOKEN` (the workflow's automatic token, not a repository secret) lets the action read the event's commit range, and `GITLEAKS_ENABLE_COMMENTS: "false"` turns off PR comments, which `permissions: read-all` would refuse anyway. Milestone 0 pins the current v2 release and records the sha with a version comment.
 
 ## Actions pinned by SHA
 
-Every `uses:` in `.github/workflows/**` names a full 40-hex commit with a trailing `# vX.Y.Z` comment; `scripts/check-actions-pinned.mjs` (part of `check:pinned`) fails on a tag or branch ref. Renovate's `helpers:pinGitHubActionDigests` preset keeps them current (`dependencies-and-pinning.md`). Reason: a tag can be moved to malicious content by a compromised action repo; a sha cannot.
+Every `uses:` in `.github/workflows/**` names a full 40-hex commit with a trailing `# vX.Y.Z` comment; `scripts/check-actions-pinned.mjs` (part of `check:pinned`) fails on a tag or branch ref. renovate's `helpers:pinGitHubActionDigests` preset keeps them current (`dependencies-and-pinning.md`). Reason: a tag can be moved to malicious content by a compromised action repo; a sha cannot.
 
 `scripts/check-actions-pinned.mjs`: walks `.github/workflows/*.yml` and `.github/actions/**/action.yml`, matches every `uses:` value that is not `./` local or `docker://`, and requires `<owner>/<repo>[/<path>]@<40 hex>` followed by whitespace and `# v<semver>`; prints each violation as `<file>:<line>: <uses value>` and exits 1. Reusable workflows called with `uses:` at the job level are held to the same rule.
 
@@ -90,8 +92,8 @@ The vetting step at a pin bump, `scripts/vet-install-tree.mjs`, run by hand and 
 ## Dependency graph and repository settings
 
 - github's dependency graph is enabled (available on private repos at no cost) so advisories reach the owner by mail and the graph shows what a consumer installs.
-- Branch protection on `main`: PR required, `check` and `srt-smoke` (when not skipped) required, linear history required, force pushes disallowed. Owner may bypass for the release commits only.
-- Secrets: exactly one repository secret (`IKEDA_MODEL_E2E_KEY`) used by the manual `model-e2e` job; it never runs on `pull_request` (`ci.md`).
+- Branch protection on `main`: PR required, `check`, `gitleaks`, and `srt-smoke` (when not skipped) required, linear history required, force pushes disallowed. Owner may bypass for the release commits only.
+- Secrets: exactly one repository secret (`IKEDA_MODEL_API_KEY`) used by the manual `model-e2e` job; it never runs on `pull_request` (`ci.md`). The `GITHUB_TOKEN` the gitleaks job reads is the automatic per-run token, not a stored secret.
 
 ## `SECURITY.md`
 

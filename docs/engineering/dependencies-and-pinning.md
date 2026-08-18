@@ -7,7 +7,7 @@ status: engineering spec, 2026-08-17; citation conventions in ../README.md
 
 Every dependency ikeda declares is exact-pinned, every third-party github action is pinned by commit SHA (secure hash algorithm, the 40-hex git commit id), and the two dependencies that define the runtime (pi and srt) carry one constant each that the doctor, the tests, and this doc agree on. This doc specifies the pins, the check scripts, the vendoring convention (decision 0011's default), the update policy, and the checklist for adding a dependency. The reasoning for each choice is on the merits; where a choice merely matches pi-mono, the doc says "tiebreaker".
 
-Current pi pin: `0.84.2`
+Current pi pin: `0.84.1`
 
 Current srt pin: `0.0.73`
 
@@ -18,18 +18,20 @@ Current srt pin: `0.0.73`
 ```ini
 save-exact=true
 engine-strict=true
+omit=peer
 fund=false
 audit=false
 ```
 
 - `save-exact=true` makes `npm install <pkg>` write `x.y.z`, never `^x.y.z`; the check below catches a hand-edited range.
 - `engine-strict=true` makes `npm ci` refuse a node outside `engines.node ">=24.0.0 <25"` (`../engineering/typescript-and-build.md`).
+- `omit=peer` because npm 11 installs a root package's own `peerDependencies` by default (verified in a scratch monorepo with npm 11.16.0, per the founding-docs review), and pi runs `npm install --omit=dev` with `cwd` set to the consumer's clone, where this `.npmrc` is read; without the line every consumer's clone would fetch a second full `@earendil-works/pi-coding-agent` that nothing loads, since jiti aliases the `@earendil-works/pi-*` names and `typebox` to the host's copies (`pi-mono packages/coding-agent/src/core/extensions/loader.ts:86-111`). The same line applies to a developer's `npm ci`, which is why the root `devDependencies` carry `@earendil-works/pi-coding-agent` (for the `plugin`, `rpc`, and `policy` projects) and `typebox` (ikeda-comms and the tests import it at runtime, and a peer is no longer installed).
 - `audit=false` because `npm audit` runs as its own CI (continuous integration) step with its own level (`security-scanning.md`), not as noise on every install.
 - Reason for exact pins on the merits: ikeda is installed from source by pi's own `npm install --omit=dev` inside every consumer's clone (`pi-mono packages/coding-agent/src/core/package-manager.ts:1750`), so a range in `dependencies` resolves differently on every machine and every day; an exact pin plus the committed `package-lock.json` makes a consumer's install reproducible. devDependencies get the same treatment because CI and the pre-commit hooks must run the same tool versions the author ran.
 
 ## `scripts/check-pinned-deps.mjs`
 
-Owned script, modeled on `pi-mono scripts/check-pinned-deps.mjs:1-62` (which checks `dependencies`, `devDependencies`, and `optionalDependencies` for exact semver, exempting internal `@earendil-works/pi-*` names and non-registry specifiers). ikeda's version differs in three places: `peerDependencies` are checked too, git specifiers must carry a 40-hex commit, and lifecycle scripts fail. Behavior, all of it a failure with the file and key named:
+Owned script, modeled on `pi-mono scripts/check-pinned-deps.mjs:1-62` (which checks `dependencies`, `devDependencies`, and `optionalDependencies` for exact semver, exempting internal `@earendil-works/pi-*` names and non-registry specifiers). ikeda's version differs in three places: `peerDependencies` are checked too, git specifiers must carry a 40-hex commit, and lifecycle scripts fail. It reads `package.json` files only; the `uses:` pins in workflows are checked by `scripts/check-actions-pinned.mjs` (`security-scanning.md`), and `check:pinned` runs both scripts. Behavior, all of it a failure with the file and key named:
 
 - Walks every `package.json` under the repo root, skipping `node_modules`, `.git`, and `vendor/`.
 - For each of `dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`: the specifier must match `^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$`. `*`, `^`, `~`, `>=`, `latest`, and `workspace:` all fail.
@@ -48,22 +50,22 @@ pi's package rules say the bundled core packages go in `peerDependencies` (`pi-m
 The constant module `packages/ikeda-core/src/pi-version.ts`:
 
 ```typescript
-export const PI_VERSION = "0.84.2";
+export const PI_VERSION = "0.84.1";
 export const TYPEBOX_VERSION = "1.3.7";
 ```
 
 `scripts/check-pi-pin.mjs` asserts, and fails naming the first mismatch:
 
 - Every `peerDependencies` entry on an `@earendil-works/pi-*` name in every `package.json` equals `PI_VERSION`; every `typebox` peer equals `TYPEBOX_VERSION`.
-- The root `devDependencies["@earendil-works/pi-coding-agent"]` (used by the `plugin`, `rpc`, and `policy` test projects) equals `PI_VERSION`.
+- The root `devDependencies["@earendil-works/pi-coding-agent"]` (used by the `plugin`, `rpc`, and `policy` test projects) equals `PI_VERSION`, and the root `devDependencies["typebox"]` (installed for development because `.npmrc` `omit=peer` skips the peer) equals `TYPEBOX_VERSION`.
 - The line `Current pi pin: \`X.Y.Z\`` in this doc, matched by `^Current pi pin: \`(\d+\.\d+\.\d+)\`$`, names `PI_VERSION`. Other version strings in this doc (citations against the 0.84.1 snapshot) are not matched.
 - The doctor's expected version comes from the same constant, so it is not checked separately.
 
-A pi bump is one human PR (pull request) that: changes `PI_VERSION` (and `TYPEBOX_VERSION` when pi's bundled typebox moved), updates every peer and the root devDependency, updates the `Current pi pin` line here, re-verifies every `pi-mono` citation that names a line the bump could have moved (listed in the PR body, `documentation.md`), adds a `Changed` entry to `CHANGELOG.md`, and runs `npm run check:all` (which includes the `rpc` and `policy` projects against the real binary). Renovate is configured to skip these packages so the bump is never a bot PR.
+A pi bump is one human PR (pull request) that: changes `PI_VERSION` (and `TYPEBOX_VERSION` when pi's bundled typebox moved), updates every peer and the root devDependency, updates the `Current pi pin` line here, re-verifies every `pi-mono` citation that names a line the bump could have moved (listed in the PR body, `documentation.md`), adds a `Changed` entry to `CHANGELOG.md`, and runs `npm run check:all` (which includes the `rpc` and `policy` projects against the real binary). renovate is configured to skip these packages so the bump is never a bot PR.
 
 ## The srt pin
 
-`@anthropic-ai/sandbox-runtime` is an exact `dependencies` entry of `packages/ikeda-sandbox/package.json` (for its settings type and to put the `srt` binary in `node_modules/.bin`). The launcher and the doctor resolve the CLI (command-line interface) as `IKEDA_SRT_BIN` when set, else `<repo>/node_modules/.bin/srt`; neither searches `PATH`, because a global srt at another version would silently change the sandbox semantics. The pinned version has one source, the `dependencies` entry itself (read from `packages/ikeda-sandbox/package.json` by the doctor and by `packages/ikeda-sandbox/src/srt-version.ts`, which exports it as `SRT_VERSION` for the launcher's `run.json` record); the doctor runs `srt --version` on the resolved binary and compares (`local-commands-and-doctor.md`); `check-pi-pin.mjs` also asserts the dependency entry and the `Current srt pin` line above agree. unverified: 0.0.73 is the version the design names from the research report; the locally installed srt is 0.0.49 and the milestone 0 bootstrap confirms the number against the npm registry.
+`@anthropic-ai/sandbox-runtime` is an exact `dependencies` entry of `packages/ikeda-sandbox/package.json` (for its settings type and to put the `srt` binary in `node_modules/.bin`). The launcher and the doctor resolve the CLI (command-line interface) as `IKEDA_SRT_BIN` when set, else `<repo>/node_modules/.bin/srt`; neither searches `PATH`, because a global srt at another version would silently change the sandbox semantics. The pinned version has one source, the `dependencies` entry itself (read from `packages/ikeda-sandbox/package.json` by the doctor and by `packages/ikeda-sandbox/src/srt-version.ts`, which exports it as `SRT_VERSION` for the launcher's `run.json` record); the doctor reads `version` from `node_modules/@anthropic-ai/sandbox-runtime/package.json` (the package the resolved binary belongs to) and compares it with the dependency entry (`local-commands-and-doctor.md`); it does not run `srt --version`, because srt's CLI prints `process.env.npm_package_version || '1.0.0'` (`srt dist/cli.js:39` in 0.0.49), a placeholder that never equals the pin. `check-pi-pin.mjs` also asserts the dependency entry and the `Current srt pin` line above agree. unverified: 0.0.73 is the version the design names from the research report; the locally installed srt is 0.0.49 and the milestone 0 bootstrap confirms the number against the npm registry.
 
 ## Vendoring (decision 0011 default)
 
@@ -112,12 +114,12 @@ If the human chooses "depend at pinned SHAs" instead: the `vendor/` directories 
     { "groupName": "dev tooling", "matchDepTypes": ["devDependencies"] },
     { "groupName": "runtime", "matchDepTypes": ["dependencies"] },
     { "groupName": "github actions", "matchManagers": ["github-actions"] },
-    { "matchPackagePatterns": ["^@earendil-works/pi-", "^typebox$", "^@anthropic-ai/sandbox-runtime$"], "enabled": false }
+    { "matchPackageNames": ["/^@earendil-works\\/pi-/", "typebox", "@anthropic-ai/sandbox-runtime"], "enabled": false }
   ]
 }
 ```
 
-Policy: weekly, grouped, pin, no automerge, and pi, typebox, and srt excluded because their bumps change runtime behavior and are human PRs that run `check:all`. Renovate over dependabot on the merits: grouping and `rangeStrategy: pin` are first-class, action digest pinning is a preset, and the config lives in the repo; dependabot's grouping is newer and its action pinning writes tags.
+Policy: weekly, grouped, pin, no automerge, and pi, typebox, and srt excluded because their bumps change runtime behavior and are human PRs that run `check:all` (`matchPackageNames` takes exact names and `/regex/` patterns; `matchPackagePatterns` is deprecated). The same file is shown in `ci.md`. renovate over dependabot on the merits: grouping and `rangeStrategy: pin` are first-class, action digest pinning is a preset, and the config lives in the repo; dependabot's grouping is newer and its action pinning writes tags.
 
 ## `npm audit`
 
@@ -134,4 +136,4 @@ CI runs `npm audit --omit=dev --audit-level=high` as a separate step after `npm 
 ## Discrepancies
 
 - `../design/goals-and-shape.md:69` lists pi-permission-system, pi-permission-auto-review, and rpiv-ask-user-question as pinned dependencies of the parent; this spec pins nothing beyond pi, typebox, and srt because those extensions load in the user's own pi, not from ikeda's `package.json` (`../design/architecture.md:16`).
-- pi's docs say peers use `"*"` (`pi-mono packages/coding-agent/docs/packages.md:171`); this spec pins them exact. For a git package pi runs `npm install --omit=dev` inside the clone (`pi-mono packages/coding-agent/src/core/package-manager.ts:1750`) with no peer flag; unverified: whether npm 11 installs the root package's own peers there. If it does, the consumer's clone carries an unused pi copy either way (`"*"` would fetch the latest, the pin fetches the tested one), and milestone 0 measures the install and decides whether `omit=peer` belongs in the committed `.npmrc`.
+- pi's docs say peers use `"*"` (`pi-mono packages/coding-agent/docs/packages.md:171`); this spec pins them exact. For a git package pi runs `npm install --omit=dev` inside the clone (`pi-mono packages/coding-agent/src/core/package-manager.ts:1750`) with no peer flag, and npm 11 does install the root package's own peers there (verified in a scratch monorepo with npm 11.16.0, per the founding-docs review), so the committed `.npmrc` carries `omit=peer` and `typebox` moves into the root `devDependencies` for development installs ("Exact pins everywhere" above).

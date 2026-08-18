@@ -14,7 +14,7 @@ Two tiers were proposed: a commit-time advisory lens through a `git` PATH shim i
 ## Options
 
 - Both tiers (default): the shim emits a post-commit event, the executor dispatches one cheap lens over the commit range and returns findings as a served message; push stays the hard gate.
-- Push-time only.
+- Push-time only (this record's addition; the founding doc's call carries only the two-tier proposal).
 
 ## Decision
 

@@ -13,12 +13,12 @@ Home, name, and language are settled (`0002-name-repo-typescript-monorepo.md`). 
 
 ## Options
 
-- Vendor (default): copy each pure module into `packages/*/vendor/<origin>/` with a provenance header (source repo, path, commit SHA, license line) and a `vendor.lock` file the pinned-deps check reads; port to typescript where the module is `.mjs` and ikeda needs types; keep the module's tests.
+- Vendor (default; this record's choice, not a lean the founding doc states, which leaves the call open at `../goals-and-shape.md:215`): copy each pure module into `packages/*/vendor/<origin>/` with a provenance header (source repo, path, commit SHA, license line) and a `vendor.lock` file the pinned-deps check reads; port to typescript where the module is `.mjs` and ikeda needs types; keep the module's tests.
 - Depend at pinned SHAs: `git:` dependencies on `Khan/agent-settings` and `Khan/actions` at commit pins; requires those repos to stay reachable from every machine and CI runner that builds ikeda, and a token in CI for private repos.
 
 ## Decision
 
-Open. The plan starts on the default (vendor).
+Open. The founding doc leaves this call without a lean; this record chose vendor as the default, and the plan starts on it.
 
 ## Consequences
 

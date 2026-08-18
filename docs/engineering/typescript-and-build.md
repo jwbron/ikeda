@@ -81,15 +81,15 @@ Not set, on purpose: `rewriteRelativeImportExtensions` (pi-mono sets it for its 
 
 ## The no-build model per runner
 
-- The CLI: `bin.ikeda` is `packages/ikeda-core/src/cli.ts` with a `#!/usr/bin/env node` line; npm links it into `node_modules/.bin/ikeda`, node strips types on load. Requires node 24 (`engine-strict=true` in `.npmrc` refuses older nodes at install time).
+- The CLI: `bin.ikeda` is `packages/ikeda-core/src/cli.ts` with a `#!/usr/bin/env node` line; node strips types on load. npm does not link a workspace root's own `bin` into `node_modules/.bin`, so inside the checkout the entry points are `npx ikeda` (which resolves the root package's `bin`) and `node packages/ikeda-core/src/cli.ts`; a consumer who installs ikeda as a pi package never runs the binary. Requires node 24 (`engine-strict=true` in `.npmrc` refuses older nodes at install time).
 - Extensions inside pi: pi's jiti loader transforms `packages/ikeda-pi/extensions/ikeda-pi.ts` and everything it imports (`moduleCache: false`, so each session gets fresh modules); the same file also runs under plain node when a test imports it directly. Both paths must work, which is why the constraints above are the intersection of node's stripping and jiti's transform.
 - Tests: vitest transforms `.ts` (esbuild) and applies the same import rules; the `rpc` and `policy` projects spawn a real `pi` whose loader is jiti (`testing.md`).
 - Docs examples: `examples/swarms/implement.ts` is typechecked (it is in `include`) so a doc that cites it cites code that compiles.
 
 ## Typecheck: the gate and the optional fast path
 
-- `npm run check:ts` is `tsc --noEmit -p tsconfig.json`; it runs in `npm run check` and in CI's `check` job. `typescript` is pinned exact (`5.9.3` at the time of writing, the version pi-mono pins at `pi-mono package.json:61`).
-- `tsgo` (`@typescript/native-preview`, pi-mono's checker at `pi-mono package.json:55`) may be run locally for speed with the same `tsconfig.json`; it is a preview build and is not the gate. Reason: boring and complete beats fast and preview for the gate; revisit when typescript 7 ships. It is not a devDependency until then (nothing in the repo depends on it existing).
+- `npm run check:ts` is `tsc --noEmit -p tsconfig.json`; it runs in `npm run check` and in CI's `check` job. `typescript` is pinned exact at `5.9.3` for milestone 0. typescript 7.0.2 (the native, go-based compiler) has been the registry's `latest` since 2026-07-08 (6.0.2 shipped 2026-03-23), so 5.9.3 is a deliberate choice, not a lag: the no-emit setup here (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `NodeNext`, `noEmit`) needs nothing that only 7.x provides, 5.9.x is the line pi-mono pins (`pi-mono package.json:61`; tiebreaker), and a compiler with a rewritten checker is a pin bump to make once there is code to typecheck against it. S-1 evaluates 7.x: run `tsc` from both on the scaffold, and if 7.x checks the same tree with the same options and no regressions, the pin moves in its own PR.
+- `tsgo` (`@typescript/native-preview`, pi-mono's checker at `pi-mono package.json:55`) may be run locally for speed with the same `tsconfig.json`; it is the preview channel of the same native compiler and is not the gate. Reason: boring and complete beats fast and preview for the gate; the S-1 evaluation of typescript 7.x decides whether the native compiler becomes the gate. It is not a devDependency until then (nothing in the repo depends on it existing).
 - Typecheck covers tests and examples, not only `src/`: a test that does not compile is a failing check even if vitest would have run it.
 
 ## exports maps to source
@@ -110,3 +110,4 @@ The trigger is an npm publish or a consumer that cannot run typescript source (d
 ## Discrepancies
 
 - pi-mono's `check` script runs `tsgo --noEmit` as its gate (`pi-mono package.json:18`). ikeda keeps `tsc` as the gate as decided; this line records the difference so a reader comparing the two repos does not read it as an oversight.
+- The first draft said "revisit when typescript 7 ships"; the founding-docs review notes that 7.0.2 has been `latest` since 2026-07-08, so the pin rationale above now states why 5.9.3 is kept for milestone 0 and names S-1 as the point where 7.x is evaluated.

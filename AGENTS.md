@@ -16,8 +16,10 @@ ikeda ("egg in pi") is a suite of pi packages that runs coordinated swarms of sa
 
 ## Commands
 
+These scripts exist from milestone 0 (`docs/plan/ikeda-plan.md` S-1); before that the repo is docs only and there is nothing to run.
+
 - `npm run setup`: `npm ci`, hooks path, doctor. `npm run doctor`: prerequisite check, one line per item.
-- `npm run check`: exactly what CI (continuous integration) runs (biome, tsc, boundaries, pinned deps, lifecycle, docs, pi pin, `unit` and `plugin` tests). Run it before claiming done and paste the tail.
+- `npm run check`: exactly what CI (continuous integration) runs (biome, tsc, boundaries, pinned deps, lifecycle, docs, pi pin, vendor lock, `unit` and `plugin` tests). Run it before claiming done and paste the tail.
 - `npm run check:all`: adds the `rpc`, `policy`, and `srt` projects; required when touching ikeda-sandbox, the coordination service, or an extension.
 - `npx vitest --project <unit|plugin|rpc|policy|srt|model>` runs one layer; `npm run fix` applies biome fixes.
 - `npm run release -- <patch|minor|major>` is human-only.
@@ -48,8 +50,10 @@ ikeda ("egg in pi") is a suite of pi packages that runs coordinated swarms of sa
 
 ## Where things live
 
+The code layout below is created in milestone 0 (`docs/engineering/repo-layout.md`); until then only `docs/`, `AGENTS.md`, and `README.md` exist.
+
 - `packages/<name>/src`, `test`, `extensions/` (entry points in ikeda-pi and ikeda-client only), `vendor/` (provenance headers, `vendor.lock.json` at the root).
-- `scripts/` owned check scripts; `.github/` workflows and templates; `.githooks/` the pre-commit and commit-msg hooks; `examples/` the role, lens, and swarm files the docs cite.
+- `scripts/` owned check scripts; `.github/` workflows and templates; `.githooks/` the pre-commit and commit-msg hooks; `docs/design/examples/` the illustrative role, lens, and swarm files the design docs cite today, and root `examples/` (created in milestone 0) their runnable copies.
 - `docs/design/` specs, `docs/design/decisions/` records, `docs/engineering/` how the repo works, `docs/plan/` the plan, `docs/research/` frozen reports.
 - Runs land under the run dir named in `docs/design/architecture.md`; a run dir is the ground truth for a bug report.
 

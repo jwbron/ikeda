@@ -5,7 +5,7 @@ status: engineering spec, 2026-08-17; citation conventions in ../README.md
 
 # CI
 
-github actions on a private repo: one workflow `ci.yml` whose `check` job runs `npm run check` (the same script a person runs) plus the PR-context checks, an `srt-smoke` job gated by a path filter, and a manual `model-e2e.yml` that is the only workflow with a secret. Every third-party action is pinned by full commit SHA with a version comment; renovate keeps the pins current. This doc is the workflows in full, the private-repo minute considerations, the macos gap, what a green PR means, and the required checks. Local equivalents are in `local-commands-and-doctor.md`; the security steps are specified in `security-scanning.md`.
+github actions on a private repo: one workflow `ci.yml` whose `check` job runs `npm run check` (the same script a person runs) plus the audit and the PR-context checks, a `gitleaks` job, an `srt-smoke` job gated by a path filter, and a manual `model-e2e.yml` that is the only workflow with a repository secret. Every third-party action is pinned by full commit SHA with a version comment; renovate keeps the pins current. This doc is the workflows in full, the private-repo minute considerations, the macos gap, what a green PR means, and the required checks. Local equivalents are in `local-commands-and-doctor.md`; the security steps are specified in `security-scanning.md`.
 
 ## .github/workflows/ci.yml
 
@@ -37,7 +37,11 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - run: npm audit --omit=dev --audit-level=high
+      - name: audit runtime dependencies
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm audit signatures --omit=dev
+          node scripts/check-audit-allow.mjs
       - name: pr-context checks
         if: github.event_name == 'pull_request'
         env:
@@ -45,10 +49,19 @@ jobs:
         run: |
           node scripts/check-changelog.mjs --base origin/${{ github.base_ref }} --event "$GITHUB_EVENT_PATH"
           node scripts/check-doc-touch.mjs --base origin/${{ github.base_ref }} --event "$GITHUB_EVENT_PATH" >> "$GITHUB_STEP_SUMMARY"
-          git log --format=%B origin/${{ github.base_ref }}..HEAD | node scripts/check-commit-message.mjs --stdin
-      - uses: gitleaks/gitleaks-action@0000000000000000000000000000000000000000 # vX.Y.Z
+          git log --format=%B%x1e origin/${{ github.base_ref }}..HEAD | node scripts/check-commit-message.mjs --stdin
+
+  gitleaks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000 # vX.Y.Z
         with:
-          config-path: .github/gitleaks.toml
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@0000000000000000000000000000000000000000 # vX.Y.Z
+        env:
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
 
   changes:
     runs-on: ubuntu-24.04
@@ -90,14 +103,14 @@ jobs:
 
 Notes:
 
-- The `0000...` SHAs and `# vX.Y.Z` comments are placeholders; milestone 0 fills each with the full 40-hex commit of the release it pins and the tag in the comment, the shape pi-mono uses (`pi-mono .github/workflows/ci.yml:18,21`). `scripts/check-pinned-deps.mjs` fails a `uses:` that is not a 40-hex SHA (`dependencies-and-pinning.md`).
+- The `0000...` SHAs and `# vX.Y.Z` comments are placeholders; milestone 0 fills each with the full 40-hex commit of the release it pins and the tag in the comment, the shape pi-mono uses (`pi-mono .github/workflows/ci.yml:18,21`). `scripts/check-actions-pinned.mjs` (run by `check:pinned`) fails a `uses:` that is not a 40-hex SHA with a version comment (`security-scanning.md`).
 - `check` runs on `ubuntu-24.04` (not `ubuntu-latest`) so the image is a known quantity, and the srt job's sysctl step is documented against that release.
 - `node-version-file: .node-version` keeps CI's node equal to the local one; `.npmrc` `engine-strict=true` makes a mismatch fail at `npm ci`.
 - `npm ci --ignore-scripts` (`security-scanning.md`); ikeda has no lifecycle scripts anyway (`repo-layout.md`).
 - The `docs` job is folded into `check`: `npm run check` already runs `check:docs`, so a separate job would only add a runner (`lint-and-format.md`).
-- The `pr-context checks` step exists because three checks need a base ref or the event payload: `check-changelog.mjs` (a PR that changes `packages/` must touch `CHANGELOG.md` or carry the `no-changelog` label, read from the event JSON; `versioning-and-release.md`), `check-doc-touch.mjs` (design docs mapped to the changed packages, or the `no-doc-change` label; it prints the touched docs into the job summary; `documentation.md`), and the commit-message check over the PR's commit range. Locally the same scripts run with `--base main`.
-- `npm audit --omit=dev --audit-level=high` is its own step, after `check`, so an advisory shows as its own failure line; `.npmrc` `audit=false` keeps it out of `npm ci` (`security-scanning.md`).
-- gitleaks runs in `check` on every PR and push (`security-scanning.md` owns the config and rules).
+- The `pr-context checks` step exists because three checks need a base ref or the event payload: `check-changelog.mjs` (a PR that changes `packages/` must touch `CHANGELOG.md` or carry the `no-changelog` label, read from the event JSON; `versioning-and-release.md`), `check-doc-touch.mjs` (design docs mapped to the changed packages, or the `no-doc-change` label; it prints the touched docs into the job summary; `documentation.md`), and the commit-message check over the PR's commit range: `git log --format=%B%x1e` puts a record separator (U+001E) after each body, and `check-commit-message.mjs --stdin` splits on it, because plain `--format=%B` concatenates the bodies with nothing between them. Locally the same scripts run with `--base main`.
+- The audit step runs after `check`, so an advisory shows as its own failure line: `npm audit --omit=dev --audit-level=high`, then `npm audit signatures --omit=dev`, then `node scripts/check-audit-allow.mjs` (expired allows fail); `.npmrc` `audit=false` keeps the audit out of `npm ci` (`security-scanning.md`).
+- gitleaks is its own job on every PR and push, reading `.gitleaks.toml` at the repo root through `env: GITLEAKS_CONFIG` (gitleaks-action has no `inputs`, so a `with:` block is ignored). `GITHUB_TOKEN` is the workflow's automatic token, not a repository secret; the action needs it to read the event's commit range, and `GITLEAKS_ENABLE_COMMENTS: "false"` because `permissions: read-all` gives it no write access to comment with. It scans the push's or PR's commit range, not the full history (`security-scanning.md` owns the config and rules).
 - `srt-smoke` installs `bubblewrap`, `socat`, and `ripgrep` with apt (srt's linux prerequisites, `srt readme` lines 429-440), then disables the apparmor userns restriction because ubuntu 24.04 strips capabilities from unprivileged user namespaces and both bubblewrap and srt's seccomp layer need them (`srt readme`, "Ubuntu 24.04+ note", the exact command `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`); `npm run doctor` then proves the prerequisites before the tests run, and `npm run test:srt` is the vitest `srt` project (`testing.md`).
 - The path filter is a plain `git diff` in a `changes` job rather than a third-party action, to keep the pinned-action list short; the `srt-smoke` job's `if:` on its output means a PR that touches nothing under `packages/ikeda-sandbox/`, `scripts/`, or `.github/` shows the job as skipped, which github counts as passing for a required check.
 - `concurrency` cancels a superseded run of the same ref; `permissions: read-all` at the top so no job can write to the repo or issues.
@@ -144,7 +157,9 @@ jobs:
 - One repository secret, `IKEDA_MODEL_API_KEY`, scoped to the `model-e2e` environment; the provider name is an input so the same secret slot serves whichever provider the current model plan uses (`../design/decisions/0008-model-plan.md`). unverified: whether an environment-scoped secret is available on the repo's github plan; if not, a plain repository secret with the same name.
 - The job runs the `model` project (`testing.md`): the two v0 acceptance tests, which need srt too, so the sandbox prerequisites are installed here as well.
 
-## .github/renovate.json
+## renovate.json
+
+`renovate.json` lives at the repo root (not under `.github/`); the file is specified in `dependencies-and-pinning.md` and repeated here so the CI doc names every file it depends on:
 
 ```json
 {
@@ -154,16 +169,16 @@ jobs:
   "schedule": ["before 6am on monday"],
   "automerge": false,
   "packageRules": [
-    { "matchManagers": ["npm"], "groupName": "npm dependencies" },
-    { "matchManagers": ["github-actions"], "groupName": "github actions" },
-    { "matchPackageNames": ["/^@earendil-works\\/pi-/"], "enabled": false }
+    { "groupName": "dev tooling", "matchDepTypes": ["devDependencies"] },
+    { "groupName": "runtime", "matchDepTypes": ["dependencies"] },
+    { "groupName": "github actions", "matchManagers": ["github-actions"] },
+    { "matchPackageNames": ["/^@earendil-works\\/pi-/", "typebox", "@anthropic-ai/sandbox-runtime"], "enabled": false }
   ]
 }
 ```
 
 - Weekly, grouped, exact pins, no automerge (`dependencies-and-pinning.md`). Actions are pinned by digest with the version comment maintained by renovate.
-- pi packages are excluded from renovate: a pi bump is a human PR that runs `npm run check:all`, updates `PI_VERSION`, the doctor's expected version, and the changelog (`dependencies-and-pinning.md`).
-- The `srt` dependency (`@anthropic-ai/sandbox-runtime`) is not excluded, but its PR must pass `srt-smoke`, which the path filter guarantees because `package-lock.json` changes alone do not trigger it; renovate's PR therefore also touches `scripts/` or the job is run manually. unverified: whether adding `package.json` and `package-lock.json` to the path filter is cheaper than that rule; decided in milestone 0.
+- pi packages, typebox, and srt (`@anthropic-ai/sandbox-runtime`) are excluded from renovate: a pi bump is a human PR that runs `npm run check:all`, updates `PI_VERSION`, the doctor's expected version, and the changelog; a srt bump is a human PR that changes `packages/ikeda-sandbox/package.json`, which is under the `srt-smoke` path filter, so the sandbox job runs on it without any extra rule (`dependencies-and-pinning.md`).
 
 ## Private-repo minutes
 
@@ -179,13 +194,14 @@ srt on macos uses `sandbox-exec` (`srt readme` line 5), so a child launched on a
 
 ## What a green PR means
 
-- `check` passed: format and lint clean at error level, `tsc --noEmit` clean, import boundaries hold and match the declared dependency graph, every dependency and action pinned, no lifecycle scripts, docs indexed and style-clean, the pi pin agrees everywhere, `unit` and `plugin` tests pass, no high or critical advisory in production dependencies, changelog touched or waived, mapped design docs touched or waived, commit messages clean, no secret shapes in the diff.
+- `check` passed: format and lint clean at error level, `tsc --noEmit` clean, import boundaries hold and match the declared dependency graph, every dependency and action pinned, no lifecycle scripts, docs indexed and style-clean, the pi pin agrees everywhere, `unit` and `plugin` tests pass, no high or critical advisory in production dependencies, registry signatures verify, no expired audit allow, changelog touched or waived, mapped design docs touched or waived, commit messages clean.
+- `gitleaks` passed: no secret shapes in the commit range.
 - `srt-smoke` passed or was skipped by the path filter: when it ran, the sandbox held on ubuntu 24.04 with the pinned srt.
 - Not implied by green: `rpc` and `policy` results (run locally, `check:all`), the model tests (manual), macos behavior.
 
 ## Required checks
 
-Branch protection on `main` requires: `check` and `srt-smoke` (a skipped job satisfies the requirement). `model` is never required. Reviews are by the owner (`CODEOWNERS`, `templates.md`); a PR from a swarm still needs the human merge (`../design/security-model.md`).
+Branch protection on `main` requires: `check`, `gitleaks`, and `srt-smoke` (a skipped job satisfies the requirement). `model` is never required. Reviews are by the owner (`CODEOWNERS`, `templates.md`); a PR from a swarm still needs the human merge (`../design/security-model.md`).
 
 ## CI equals npm run check
 
@@ -193,4 +209,4 @@ The `check` job runs `npm run check`, the same script a person runs, and nothing
 
 ## Discrepancies
 
-- The `check` job's core steps are checkout, setup-node, `npm ci --ignore-scripts`, `npm run check`; the security section adds `npm audit` as a separate step and gitleaks on every PR, and the documentation and versioning sections add checks that need the event payload. This doc places all of those in the `check` job as separate steps so there is still one job per PR; nothing runs in CI that is not either `npm run check` or a script a person can run with `--base main`.
+- The `check` job's core steps are checkout, setup-node, `npm ci --ignore-scripts`, `npm run check`; the security section adds `npm audit` as a separate step and gitleaks on every PR, and the documentation and versioning sections add checks that need the event payload. This doc places the audit and the PR-context checks in the `check` job as separate steps and gives gitleaks its own job (it needs a full-history checkout and its own action, and `security-scanning.md` specifies it as a job); nothing runs in CI that is not either `npm run check`, a script a person can run with `--base main`, or the secret scan.

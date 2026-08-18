@@ -46,7 +46,7 @@ ok socat: 1.8.0.3
 ok userns: apparmor_restrict_unprivileged_userns=0
 ok srt: 0.0.73 at node_modules/.bin/srt
 ok pi binary: node_modules/.bin/pi
-fail pi version: 0.84.1; expected 0.84.2; fix: npm ci after a pin bump, or point IKEDA_PI_BIN at the right install
+fail pi version: 0.84.0; expected 0.84.1; fix: npm ci after a pin bump, or point IKEDA_PI_BIN at the right install
 ok pi config dir: /home/you/.pi/agent
 ok hooks: .githooks
 doctor: 11 ok, 1 failed
@@ -122,7 +122,7 @@ A bug report attaches the run dir path and, if the repo is private to the report
 npx vitest --project unit
 npx vitest --project plugin -t "reseed"
 npx vitest --project srt          # linux, needs bwrap and srt; skips otherwise
-IKEDA_MODEL_E2E_KEY=... npx vitest --project model   # opt-in, spends money
+IKEDA_MODEL_TESTS=1 IKEDA_MODEL_API_KEY=... npx vitest --project model   # opt-in, spends money
 ```
 
 `npm run check` runs `unit` and `plugin`; `npm run check:all` adds `rpc`, `policy`, and `srt` (`testing.md`).

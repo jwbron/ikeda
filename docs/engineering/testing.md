@@ -22,6 +22,7 @@ const layer = (name: string, extra: Record<string, unknown> = {}) => ({
 		include: [`packages/*/test/${name}/**/*.test.ts`, ...(name === "unit" ? ["scripts/**/*.test.mjs"] : [])],
 		environment: "node",
 		env: { PI_OFFLINE: "1", TZ: "UTC" },
+		passWithNoTests: true,
 		...extra,
 	},
 });
@@ -45,6 +46,7 @@ export default defineConfig({
 - Projects are by layer, not by package; a package is selected with vitest's path filter (`npx vitest run packages/ikeda-review`) and a layer with `--project` (`npx vitest run --project unit --project plugin`).
 - `PI_OFFLINE: "1"` for every project, as pi's own vitest config sets it (`pi-mono packages/coding-agent/vitest.config.ts:13`), so no version check or telemetry leaves the machine; the `model` project overrides it per test.
 - The process-spawning layers run files serially (`fileParallelism: false`) because they bind alias ports and write config dirs.
+- `passWithNoTests: true` on every project: `vitest run --project <name>` exits 1 with "No test files found" on a project whose glob matches nothing, and the scaffold has empty projects by design (`plugin` until the first extension test, `srt` until the launcher slice), so without it `npm run check` and `npm run test:srt` are red before any code exists.
 
 ## The six projects
 
@@ -114,7 +116,7 @@ describe.skipIf(!hasPi())("spawn contract over rpc", () => {
 		const client = new RpcClient({
 			cliPath: piCliPath(),
 			env: { PI_OFFLINE: "1", PI_CODING_AGENT_DIR: tmpAgentDir() },
-			args: ["-ne", "-e", probePath("faux-provider.ts"), "--no-session", "--no-approve", "-a"],
+			args: ["-ne", "-e", probePath("faux-provider.ts"), "--no-session", "-a"],
 		});
 		await client.start();
 		const events: string[] = [];

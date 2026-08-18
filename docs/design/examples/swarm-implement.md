@@ -10,14 +10,14 @@ Two shapes for the same swarm, both against the `Executor` interface in `../role
 ## Predefined form: a typescript module
 
 ```typescript
-import { defineSwarm, type Executor, type SwarmContext } from "ikeda-core";
+import { defineSwarm, type Executor, type SwarmContext } from "@ikeda/ikeda-core";   // types only; ikeda-core exports all three (../packages.md)
 
 export default defineSwarm({
   name: "implement",
   roster: [
     { role: "producer", count: "perSlice", source: "roles/producer.md" },
     { role: "verifier", count: "perSlice", source: "roles/verifier.md" },
-    { role: "reviewer_contract", count: "perSlice", source: "roles/reviewer_contract.md" },
+    { role: "reviewer_contract", count: "perSlice" },                 // a phase reviewer is an ikeda-review lens file, referenced by name
     { role: "documenter", count: 0, source: "roles/documenter.md" }, // opt-in per slice
     { role: "correctness-reviewer", count: 1 },
     { role: "skill-auditor", count: 1 },
@@ -39,7 +39,8 @@ export default defineSwarm({
       reviewer_contract: { pin: "anthropic/claude-sonnet-5", fallback: [] },
     },
     validator: { pin: "anthropic/claude-sonnet-5", fallback: ["anthropic/claude-opus-5"] },
-    escalation: { onDisagreement: true, onUnsettled: true, onHighRisk: true, to: "anthropic/claude-opus-5" },
+    verifier: "execute",
+    escalation: { triggers: ["lens_disagreement", "validator_plausible", "high_risk_tier"], to: { pin: "anthropic/claude-opus-5", fallback: [] }, budgetUsd: 5 },
     reseedCap: { "deepseek/deepseek-v4-flash": 800_000, "anthropic/claude-sonnet-5": 800_000 },
   },
   budget: { usd: 25, wallClockMinutes: 180, maxChildren: 24, maxConcurrent: 6 },
@@ -62,8 +63,10 @@ export default defineSwarm({
         if (verdict.ack && verify.ack && contract.ack && gate.ok) break;
         proposal = await x.spawn("producer", { slice: slice.id, event: "nack", payload: { verdict, verify, contract, gate } });
       }
-      const close = await x.decide(`close-slice:${slice.id}`, `Slice ${slice.id} converged. Close it?`, ["approve", "request_changes"]);
-      if (close.action !== "approve") { await x.spawn("producer", { slice: slice.id, event: "directive", payload: close }); }
+      const close = await x.decide(`close-slice:${slice.id}`, `Slice ${slice.id} converged. Close it?`, [
+        { id: "approve", label: "Approve" }, { id: "request_changes", label: "Request changes" },
+      ]);
+      if (close.option !== "approve") { await x.spawn("producer", { slice: slice.id, event: "directive", payload: close }); }
     }
     return { status: "converged" };
   },
@@ -85,12 +88,14 @@ for (let cycle = 0; cycle < 3; cycle++) {
   const verify = await spawn("verifier", { slice, sha: proposal.sha });
   const done = await gate("completeness", { slice, check: "converge" });
   if (verdict.ack && verify.ack && done.ok) {
-    const close = await decision(`close-slice:${slice}`, `Slice ${slice} converged after ${cycle + 1} cycle(s). Close it?`, ["approve", "request_changes"]);
-    return { status: close.action === "approve" ? "converged" : "changes-requested", cycles: cycle + 1 };
+    const close = await decision(`close-slice:${slice}`, `Slice ${slice} converged after ${cycle + 1} cycle(s). Close it?`, [
+      { id: "approve", label: "Approve" }, { id: "request_changes", label: "Request changes" },
+    ]);
+    return { status: close.option === "approve" ? "converged" : "changes-requested", cycles: cycle + 1 };
   }
   proposal = await spawn("producer", { slice, event: "nack", payload: { verdict, verify, gate: done } });
 }
-await decision(`nonconvergence:${slice}`, `Slice ${slice} did not converge in 3 cycles.`, ["stop", "one-more-cycle"]);
+await decision(`nonconvergence:${slice}`, `Slice ${slice} did not converge in 3 cycles.`, [{ id: "stop", label: "Stop" }, { id: "one-more-cycle", label: "One more cycle" }]);
 return { status: "nonconvergence", cycles: 3 };
 ```
 
@@ -98,4 +103,6 @@ Notes:
 
 - The script cannot widen anything: the roles it names come from the resolved role files with their policies, the model plan comes from the run's configuration, and the ceiling is the run's; if the producer's role file needs a policy the human has not granted, the executor's validation refuses the spawn and opens a `permission` decision, not the script.
 - The `for` bound and the `nonconvergence` decision are the script's own convergence loop; the predefined module leaves that to `onStop` and the executor's `max_hitl_review_cycles`. Both are fine: the executor logs every spawn and decision either way, and the run replays from the log.
+- Decision options are objects `{ id, label, description? }` and a resolution is read through `option` (`../protocol.md`, the `Decision` schema); a bare string list is a validation error.
+- The model plan is the one `ModelPlan` schema from ikeda-comms (`../roles-and-swarms.md`): a role's own `model` in its file is the default, and a role missing from `roles` (the documenter here) runs on that default; `escalation.to` carries its own fallback list like the validator.
 - A script that referenced `require`, `process`, `fetch`, or `globalThis` would fail at compile time inside the worker before any spawn; a script that changed by one byte would need a new `permission:script:<sha256>` decision.

@@ -17,7 +17,7 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - child: a pi process launched by the executor to hold one role, inside srt, loading only ikeda-client. See `sandbox-and-brokers.md`.
 - executor: deterministic code in ikeda-core that spawns roles on protocol events, enforces gates, keeps run state, and resumes. Never a model. See `architecture.md`.
 - coordination service: the localhost service (in the parent extension process) through which children and the parent exchange protocol messages; per-child session-token auth; append-only audit. See `protocol.md`.
-- coordination alias: the `127.0.0.2` address on which the coordination service and the broker lanes listen, allowlisted per port in each child's srt policy. See `sandbox-and-brokers.md`.
+- coordination alias: the `127.0.0.2` address on which the coordination service and the broker lanes listen; each child's srt policy allowlists the bare address (srt rejects `:port` suffixes) and each lane's token check is the port boundary. See `protocol.md` for the service and `sandbox-and-brokers.md` for the lanes.
 - the four seams: pi's package mechanism, in-process cross-extension services, the coordination service, and files in the run dir; the only ways packages compose. See `architecture.md`.
 
 ## Units of work
@@ -30,7 +30,7 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - producer: the one role per slice that writes code, tests, and docs in a worktree and proposes. See `roles-and-swarms.md`.
 - verifier: the role that runs tests and probes with host-run evidence and can NACK with a failing test. See `roles-and-swarms.md`.
 - validator: the review-plane stage (execution first, a different-family model second) that attacks each finding's failure scenario. See `review-plane.md`.
-- evidence gatherer: the read-only role that builds the byte-identical evidence pack shared by sibling lenses. See `context-discipline.md`.
+- evidence gatherer: what builds the byte-identical evidence pack shared by sibling lenses; a host-side pure function in the executor in v0, a read-only role in v1. See `context-discipline.md` and `roles-and-swarms.md`.
 - slice: egg's unit of contract work; one branch and one worktree per slice; concurrency lives across slices. See `contracts.md`.
 - phase: refine, plan, implement; in ikeda each phase is a swarm. See `roles-and-swarms.md`.
 - predefined swarms: refine, plan, implement, shipped as ejectable files under ikeda-templates. See `roles-and-swarms.md`.
@@ -40,7 +40,7 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 
 - pi in pi: every role is a pi child (`--mode rpc`, or `--mode json` one-shot) launched whole inside srt by the executor. See `decisions/0004-pi-in-pi.md`.
 - launcher: the ikeda-sandbox component that renders policy to an srt settings file and a per-child pi config dir and starts the child. See `sandbox-and-brokers.md`.
-- per-child config dir: the run-owned `PI_CODING_AGENT_DIR` holding a `settings.json` with no packages, a `models.json` routing the provider through the model lane, and no `auth.json`. See `sandbox-and-brokers.md`.
+- per-child config dir: the run-owned `PI_CODING_AGENT_DIR` holding three files, a `settings.json` with no packages and compaction off, a `models.json` routing the provider through the model lane, and a `policy.json`, and no `auth.json`. See `sandbox-and-brokers.md`.
 - credential broker: the localhost service that holds credentials outside the sandbox and exposes lanes. See `sandbox-and-brokers.md`.
 - push window: the receive-pack window the git lane opens only for a propose that bundles the push; outside it a producer's push is refused. See `sandbox-and-brokers.md`.
 - host capabilities: what `hostCapabilities()` probes on the machine (bwrap, seccomp, seatbelt, alias binding) to decide which guarantee classes it can supply. See `sandbox-and-brokers.md`.
@@ -58,20 +58,20 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 
 - BRC: egg's Broadcast-Review-Converge protocol; producers propose, reviewers review, code converges. See `protocol.md`.
 - BRC-lite: v0.5's subset: propose, review edges through the plane, computed ACK and NACK, decisions; no confirm step. See `decisions/0007-one-producer-verifier-lenses.md`.
-- CONSENSUS_* messages: PROPOSE, ACK, NACK, WITHDRAW, CONFIRMED, RE_REVIEW; the tracker's input alphabet. See `protocol.md`.
-- tracker: the pure state machine over CONSENSUS_* messages per (slice, proposal). See `protocol.md`.
+- CONSENSUS_* messages: PROPOSE, ACK, NACK, WITHDRAW, CONFIRMED, RE_REVIEW; with NOTE and RESULT they form the message alphabet, and the six CONSENSUS_* kinds are the tracker's input. See `protocol.md`.
+- tracker: the pure state machine over CONSENSUS_* messages per (slice, producer), one edge per (reviewer, producer); contract-blind, its `isConverged` takes `gateOk` and the critical-edge map from the executor. See `protocol.md`.
 - guards and invariants: the pure predicates (INV-1 to INV-6) that accept or reject a message against the tracker state. See `protocol.md`.
 - note: the one bounded typed role-to-role message verb, appended to the log. See `protocol.md`.
 - attestation: a structured claim carried by a proposal (tests run, docs touched), checked by code where a check exists. See `protocol.md`.
 - run: one execution of a swarm; identified by a run id; owns a run dir. See `protocol.md`.
 - run dir: the on-disk state of a run: JSON state, the run log, per-role memory, per-role srt policy and config dirs, the children's session files. See `architecture.md`.
-- RESULT: the message kind that carries a `review` or `submit_result` payload so an ACK or NACK can reference it by `seq`. See `protocol.md`.
+- RESULT: the message kind that carries a `submit_result` payload (a findings payload whose `target.kind` is `proposal`, `diff`, or `artifact`, or another role's output) so an executor-computed ACK or NACK can reference it by `seq`; the producing model is stamped on it, never inside a finding. See `protocol.md`.
 - CONVERGED: the tracker's terminal state for a proposal, replacing egg's CONFIRMED in v0 and v0.5. See `protocol.md`.
 - run log: the append-only JSONL journal of spawn, exit, protocol, decision, and clock events with monotonic `seq` and `parentId`, referencing session files by path and leaf id. See `protocol.md`.
 - replay reducer: the pure function from the run log plus referenced sessions to run state; also the eval runner's raw material. See `protocol.md`.
 - session token: the per-child bearer credential minted by the executor; the coordination service and the lanes authorize by token, never by request body. See `protocol.md`.
 - detection-plane-lite: v1's pure predicates per tick over a run snapshot plus a closed corrective vocabulary the executor runs; infra errors go to a human. See `roles-and-swarms.md`.
-- hard tier: the write-glob blocks no exemption can carve back (for example `.github/` and the run state dir). See `roles-and-swarms.md`.
+- hard tier: the write-glob blocks (`.github/`, `.ikeda/`, `.pi/`, the run dir) that only `hardBlockExempt` can carve back, a list ikeda ships empty for every predefined role and lets no checkout file or decision fill. See `roles-and-swarms.md`.
 - keyed decision: a question with a stable key stored on disk with prompt, options, resolution, source, and timestamp; carried forward across re-runs; answered by a human or by policy. See `protocol.md`.
 - human gate: a phase gate or a keyed decision that pauses the run until a human answers; unattended means resolve-from-policy or stop. See `roles-and-swarms.md`.
 - converge-before-advance: no phase advances while any critical review edge is open; carry-forward keeps resolved decisions and directives across cycles. See `protocol.md`.
@@ -80,12 +80,12 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 ## Context
 
 - context discipline: the executor-owned mechanisms that give every spawn consistent, bounded context. See `context-discipline.md`.
-- spawn contract: `spawn(role, event)` as a pure function of (role spec, run state, event, memory) producing the root and the envelope. See `context-discipline.md`.
+- spawn contract: `spawn(roleSpec, runState, event, memory)`, a pure function producing the root, the envelope, and the spawn hash. See `context-discipline.md`.
 - protected root: the byte-stable system prompt in fixed section order (role contract, task anchor, derived anchors, environment pointers, directives). See `context-discipline.md`.
 - composer: the pure function that assembles the first user message (the envelope) per event. See `context-discipline.md`.
 - spawn hash: sha256 over the hashes of a spawn's inputs (role spec, run state, event, memory, evidence pack), recorded in the log so replay can prove identity. See `context-discipline.md`.
 - session-state record: `<run>/sessions/<role>/state.json` (session id, file, leaf id, seq, occupancy), written separately from the transcript and checked on resume. See `context-discipline.md`.
-- masking plan: the list of occupancy steps at which old tool results are replaced, computed once and recorded so replay is identical. See `context-discipline.md`.
+- masking plan: the steps, defined over the high-water mark of occupancy, at which old tool results are replaced; a pure function in ikeda-comms over the session's messages, applied by ikeda-client and recomputed by the executor, with fired steps recorded so replay is identical. See `context-discipline.md`.
 - shared reviewer preamble: the byte-stable system prompt lenses share ahead of the evidence pack, since a lens's own contract cannot sit in the shared prefix. See `context-discipline.md`.
 - envelope: the composed first user message, capped at 10240 bytes, with the full delta recipe and memory excerpt outside it. See `context-discipline.md`.
 - memory artifact: the per (run, role, slice, phase) file written by ack and nack handlers and excerpted at spawn (2000 chars). See `context-discipline.md`.
@@ -93,7 +93,7 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - real window: the model's context window from the catalog, never a `[1m]` alias. See `context-discipline.md`.
 - reseed: a fresh spawn from the root when occupancy reaches `min(cap, 0.80 × real window)`; the only compaction children get. See `context-discipline.md`.
 - observation masking: replacing old bulk tool results in 25K-token batches below the threshold, keeping the recent tail verbatim. See `context-discipline.md`.
-- verified resume: a resume that checks the leaf id, the sequence number, and a nonzero first-call cache read; a failed check counts as a reseed. See `context-discipline.md`.
+- verified resume: a resume that checks the leaf id and the sequence number, plus a nonzero first-call cache read when the gap since the last call is under the provider's cache TTL; a failed check reseeds in the same mode the child ran. See `context-discipline.md`.
 - evidence pack: the byte-identical facts-only bundle every sibling lens receives; evidence, never conclusions. See `context-discipline.md`.
 - evidence tail: the per-lens private evidence appended after the shared pack (callers for a security lens, lock sites for a concurrency lens). See `review-plane.md`.
 - Delphi ordering: a lens forms its findings before it sees the producer's self-assessment or any peer output. See `review-plane.md`.
@@ -110,17 +110,17 @@ Terms in the order a reader meets them: the system, the units of work, the execu
 - failure scenario: the concrete input or state that produces the wrong output or crash; required to block. See `review-plane.md`.
 - repro: a command, failing test, or diagnostic the plane runs in the sandbox; "did not reproduce" downgrades the finding to advisory. See `review-plane.md`.
 - provenance gate: a diff-anchored finding must anchor to a changed line in the provenance map before it may block; non-diff artifacts anchor at slice level. See `review-plane.md`.
-- defect identity: the dedup key (mechanism, location, effect), not the wording. See `review-plane.md`.
-- verdict: computed by code from validated findings: ACK, NACK, or conditional ACK carrying a human obligation. See `review-plane.md`.
+- defect identity: the dedup key: the explicit `mechanism` tag when present, else the line anchor's `(path, line_start, line_end)`, else the normalized summary; then the text-similarity tiers catch reworded copies. See `review-plane.md`.
+- verdict: computed by code from validated findings: ACK, NACK, CONDITIONAL_ACK carrying a human obligation, or HOLD when a core lens produced no usable output. See `review-plane.md`.
 - official run: a run with a pinned roster that has a replay corpus; the only kind allowed to post. See `review-plane.md`.
 - ad-hoc run: any lenses locally, findings labeled unevaluated and advisory by default. See `review-plane.md`.
 - eligibility set: the (lens, model) pairs the corpus has shown may block; findings from other pairs are advisory and labeled unevaluated. See `review-plane.md`.
 - useful ratio: the fraction of rendered findings the human accepted or fixed; the initial target is 80 percent. See `evals.md`.
 - disposition: the human's per-finding outcome captured in session (accepted, fixed, dismissed with a reason, wrong). See `evals.md`.
-- Feedback Contract: egg's rule that a producer answers every finding with fixed-in-PR, deferred-to, or disagree; silence is a violation. See `protocol.md`.
+- Feedback Contract: egg's rule that a producer answers every finding with fixed-in-PR, deferred-to, or disagree; silence is a violation. See `review-plane.md`.
 - shed ranking: the order in which optional lenses are dropped when a run's budget cannot fit the roster. See `review-plane.md`.
-- escalation cascade: calling the strong model only on lens disagreement, unsettleable findings, or a high-risk diff. See `roles-and-swarms.md`.
-- model plan: which model runs each role, its fallback list, and the escalation rule; a config, not code. See `roles-and-swarms.md`.
+- escalation cascade: calling the strong model only on a trigger: `lens_disagreement`, `validator_plausible`, or `high_risk_tier`; the rate is escalated spawns over lens plus validator spawns per run. See `roles-and-swarms.md`.
+- model plan: one schema in ikeda-comms naming the pin and fallback list per role, the validator, the escalation rule, and per-model reseed caps; a config, not code, and a role's own `model` is the default the plan overrides. See `roles-and-swarms.md`.
 
 ## Contracts
 

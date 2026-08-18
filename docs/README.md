@@ -39,7 +39,7 @@ Every claim that comes from a file is cited as `<repo> <path>:<line>` with the r
 - `design/observability-and-cost.md`: spans, cost from usage, ceilings, viewers.
 - `design/security-model.md`: threat model, rule of two, provenance labels, enforced versus advisory, injection cases.
 - `design/decisions/README.md`: the decision records index (founding decisions 0001 to 0010, open calls 0011 to 0021, the template).
-- `design/reviews/`: the four review rounds of the founding doc.
+- `design/reviews/00-goals-and-shape.draft2.review.md`, `design/reviews/00-goals-and-shape.draft3.review.md`, `design/reviews/00-goals-and-shape.draft4.review.md`, `design/reviews/00-goals-and-shape.thesis-review.md`: the four review rounds of the founding doc, frozen; `design/reviews/founding-docs.review.md`: the 2026-08-17 review of the whole doc set (design, engineering, plan, decisions, `AGENTS.md`), frozen, whose fixes are applied in the docs it names.
 - `design/examples/role-producer.md`, `design/examples/lens-correctness.md`, `design/examples/swarm-implement.md`: illustrative role, lens, and swarm spec files the docs cite.
 
 ## Engineering

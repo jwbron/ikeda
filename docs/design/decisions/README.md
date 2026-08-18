@@ -21,6 +21,7 @@ To add a record: copy `template.md` to `NNNN-short-title.md` with the next numbe
 - `0008-model-plan.md`: cheap capable model for producers and lenses, a different-family validator and escalation target, the verifier executes; mixed models; pricing from pi-ai's `calculateCost`; a provider-generic model lane.
 - `0009-metrics-and-eval.md`: the replay corpus, ground-truth sources, per-model conformance, human minutes, escalation rate, NACK cycles, a baseline arm, three model plans; the eval suite decides, config enables.
 - `0010-milestones.md`: v0 is "review a local diff with a swarm" with two acceptance tests; v0.5 adds writers; v1 is egg's shape; the rest is later.
+- `0022-plan-defined-milestone-checks.md`: the v1 acceptance run (S-46) and dogfooding (S-45) are plan-defined milestone checks; the thesis experiment's result will be recorded as 0023.
 
 ## Open calls
 

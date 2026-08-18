@@ -37,6 +37,7 @@ The corpus is the actions eval corpus's shape (`actions workflows/review/eval/co
 - Fields kept from actions (`loader.ts:176-204`): `id`, `tags`, `category`, `description`, `changedFiles`, `routerConfig` (per-case overrides of lens, risk, and reviewer rules), `diff` (when the case exercises the provenance gate; absent means the gate is skipped and every finding is treated as change-anchored), `fileLineCounts`, `findings: RecordedFinding[]` (`{source; finding}`, `loader.ts:83-88`), `validation: CaseVerification[]` (`{id; verification: "confirmed" | "plausible" | "refuted"; confidence?}`, `loader.ts:138-150`), `expected: CaseExpectation` (`{verdict; mustCatch?; mustNotPost?; postedCommentCount?}`, `loader.ts:151-156`), and the live specs `mustCatchSpecs` and `mustNotFlagSpecs` (`LiveDefectSpec {key; path; lineStart?; lineEnd?; mechanism: string[]; lens?; altLocations?; blockingOnly?}`, `actions workflows/review/eval/corpus/live.ts:58-67`). Dropped on import: `dimensions`, `policyConflicts`, `scope`, `live.prContext` (github concepts; `dimensions` maps to the HOLD rule in `review-plane.md`).
 - Fields ikeda adds: `range` (a local base and head inside `tree/` as a git repo, or a bare `diff` for deterministic replay), `findings[].model` and `validation[].via` and `outcome` (execution outcomes are ground truth for validator calls), `groundTruth` (source, run dir, dispositions, who labeled, when), and `expected.verdict` in the plane's vocabulary `ACK | NACK | CONDITIONAL_ACK | HOLD` (`APPROVE` maps to `ACK`, `REQUEST_CHANGES` to `NACK`, `HOLD_FOR_HUMAN` to `HOLD`).
 - Deterministic replay uses `findings` and `validation` as the model stand-ins (the actions runner's approach, `actions workflows/review/eval/runner.ts:1-30`); a live run ignores them and matches produced findings against the specs, deterministic first (location and mechanism), then a capped arbiter model recorded `via: "fallback"` (`actions workflows/review/eval/README.md:101-108`).
+- Live scoring: `ikeda eval --live` captures no dispositions, so a live run is scored by the specs alone: a produced finding that matches a `mustCatchSpecs` entry is correct (the spec's key is caught), one that matches a `mustNotFlagSpecs` entry is wrong, and one that matches neither is unlabeled and excluded from precision and noise (counted and reported as `unmatched`). The residue is labeled by a human through the disposition renderer over the eval run's `review.md` (`review-plane.md`, "render"), which writes `groundTruth` back into the case; until that happens the case's precision is over matched findings only, and the report says how many were unmatched.
 
 ## Ground truth sources
 
@@ -51,66 +52,74 @@ Three in-band sources, since posting and the thumbs sweep are deferred (`goals-a
 
 Computed by `ikeda eval` over a set of runs (`EvalRun {corpusCase; produced; verdict; usage; log}`) and reported per arm, per plan, and per `(lens, model)` pair.
 
-- From actions (`actions workflows/review/eval/metrics.ts`): `mustCatchRecall` (`:117`; caught `mustCatch` ids over all), `goldenPrecision` over `category === "golden"` (`:146`), `cleanFalseBlock` over `category === "clean"` (`:177-189`; the fraction of clean cases whose run was blocked, that is, any NACK on a clean diff), `noise` (posted `mustNotPost` over total posted, `:197`), `calibration` (five confidence buckets, expected calibration error, ECE, count-weighted; `:221-230`, `CALIBRATION_BUCKETS = 5`), and `MetricsReport {mustCatchRecall; goldenPrecision; cleanFalseBlock; noise; calibration; caseCount}` (`:75-83`).
+- From actions (`actions workflows/review/eval/metrics.ts`): `mustCatchRecall` (`:117`; caught `mustCatch` ids over all), `goldenPrecision` over `category === "golden"` (`:146`), `cleanFalseBlock` over `category === "clean"` (`:172-189`; the fraction of clean cases whose run did not APPROVE, that is, any non-APPROVE verdict on a clean diff, HOLD included: `wasBlocked` is `verdict.event !== "APPROVE"` at `:103-104` and the doc comment at `:172-173` names REQUEST_CHANGES and HOLD_FOR_HUMAN; in ikeda's vocabulary any verdict other than ACK, so NACK, CONDITIONAL_ACK, and HOLD), `noise` (posted `mustNotPost` over total posted, `:197`), `calibration` (five confidence buckets, expected calibration error, ECE, count-weighted; `:221-230`, `CALIBRATION_BUCKETS = 5`), and `MetricsReport {mustCatchRecall; goldenPrecision; cleanFalseBlock; noise; calibration; caseCount}` (`:75-83`).
 - ikeda's precision and recall against dispositions: over every finding with a disposition label, precision is `accepted + fixed` over `accepted + fixed + wrong` (dismissals excluded, reported separately as the dismissal rate), recall is caught over `mustCatch` on labeled cases; both keyed by `(lens, model)` and by plan.
 - Useful ratio: `accepted + fixed` over all findings shown; the initial bar is 80 percent, the number google's AutoCommenter reached (`../research/external-review-verification.md`, section 3), reported alongside the dismissal reasons.
-- Cost: USD (United States dollars) per run and per finding shown, from the model lane's ledger priced with pi-ai's `calculateCost` (`pi-mono packages/ai/src/models.ts:878-899`), or from the children's session usage under the degradation route; tokens by role and by model (`input, output, cacheRead, cacheWrite` from `Usage`, `pi-mono packages/ai/src/types.ts:368-389`); cache-read fraction (`cacheRead` over `input + cacheRead + cacheWrite`) per model; strong-model calls (calls to any model the plan marks `strong`); escalation rate (runs that called the strong model over runs, and findings escalated over findings).
+- Cost: USD (United States dollars) per run and per finding shown, from the model lane's ledger priced with pi-ai's `calculateCost` (`pi-mono packages/ai/src/models.ts:878-899`), or from the children's session usage under the degradation route; tokens by role and by model (`input, output, cacheRead, cacheWrite` from `Usage`, `pi-mono packages/ai/src/types.ts:368-389`); cache-read fraction (`cacheRead` over `input + cacheRead + cacheWrite`) per model; strong-model calls (calls to a model that is not the pin or a fallback of any lens role in the plan: the validator when it differs and the escalation target); escalation rate, defined once for every doc as escalated spawns divided by lens plus validator spawns per run (`roles-and-swarms.md`, `observability-and-cost.md`).
 - Protocol conformance per model: malformed `submit_result` rate (results rejected by schema validation or missing at exit over spawns), missing-attestation rate (proposals without a required attestation over proposals, v0.5), guard-rejection rate (protocol messages a guard rejected over messages, v0.5); each over the run log's events, per model, with the threshold for blocking eligibility set in `eval/eligibility.json` (initial 5 percent malformed).
 - NACK cycles per slice by producer model (v0.5): the count of NACK-then-propose rounds before ACK, per slice, per producer model.
-- Human minutes per run: the wall time between the run log's `render` entry and its last `disposition` entry, capped at 30 minutes per run and labeled `capped` when the cap applies, plus decision time (open to resolution) for keyed decisions; a run with no disposition reports `not-measured`. The measure is coarse on purpose and is compared only between arms run the same way.
+- Human minutes per run: the wall time between the run log's `render` entry and its last `disposition` entry, capped at 60 minutes per run and labeled `capped` when the cap applies (the same cap `observability-and-cost.md` puts on `humanMinutes`), plus decision time (open to resolution) for keyed decisions; a run with no disposition reports `not-measured`. The measure is coarse on purpose and is compared only between arms run the same way.
 - Wall clock per run: first spawn to render.
 - Quality against occupancy: every finding is tagged with the child's occupancy at the call that produced it, so the corpus reports precision by occupancy bucket (`context-discipline.md`, the reseed cap check).
 
 ## The baseline arm
 
-One strong-model `/review`: a single lens (`baseline-reviewer`, the correctness-reviewer mandate plus the disciplines block, model `anthropic/claude-opus-5`, no map-reduce, no validator model, execution validation still applied since it is mechanics), over the same corpus with the same `stage` and `render`, so the only variables are the roster and the model plan. Its cost, human minutes, wall clock, and every metric above are recorded per run like any arm; it is the control for the thesis experiment and it is rerun whenever the corpus changes.
+One strong-model `/review`: a single lens (`baseline-reviewer`, the correctness-reviewer mandate plus the disciplines block, model `anthropic/claude-opus-5`, no map-reduce, no validator model, execution validation still applied since it is mechanics), over the same corpus with the same `stage` and `render`, so the only variables are the roster and the model plan. The baseline bypasses `route` but not its consequences: it runs at the router tier `high` (the tier's turn, tool-call, and USD caps from `actions workflows/review/lib/budgets.ts:35-77`, as `review-plane.md` applies them), under the same tool caps as any lens, through the same provenance gate and the same dedup, and the `(baseline-reviewer, anthropic/claude-opus-5)` pair is eligible by definition (written to `eval/eligibility.json` by the plan, not earned through promotion), so its blocking findings can NACK and its `cleanFalseBlock` and recall are measured, not zero by construction. Its cost, human minutes, wall clock, and every metric above are recorded per run like any arm; it is the control for the thesis experiment and it is rerun whenever the corpus changes.
 
 ## The three model plans
 
-Model plans are swarm-spec config (`roles-and-swarms.md` owns the schema); the three arms of the experiment are checked in under `eval/plans/`. Model ids are pi-ai catalog ids: `deepseek/deepseek-v4-flash` (direct, $0.14 in, $0.28 out, $0.0028 cache read, $0 cache write per MTok (million tokens), `pi-mono packages/ai/src/providers/data/deepseek.json:1`), `openrouter/deepseek/deepseek-v4-flash-0731` ($0.08, $0.18, $0.016, $0; `openrouter.json:1`), `anthropic/claude-opus-5` ($5, $25, $0.5, $6.25; `anthropic.json:1`).
+Model plans are swarm-spec config in the one `modelPlan` schema ikeda-comms defines and `roles-and-swarms.md` describes (`roles: Record<role, { pin, fallback }>`, `validator: { pin, fallback }`, `verifier: "execute"`, `shard?: { by: "component", maxFiles? }`, `escalation: "none" | { triggers, to: { pin, fallback }, budgetUsd? }`, `reseedCap: Record<modelId, number>`); a role spec's own `model` is a default that `modelPlan.roles[role]` overrides, and a role absent from the plan uses its default. The three arms of the experiment are checked in under `eval/plans/`. Model ids are pi-ai catalog ids: `deepseek/deepseek-v4-flash` (direct, $0.14 in, $0.28 out, $0.0028 cache read, $0 cache write per MTok (million tokens), `pi-mono packages/ai/src/providers/data/deepseek.json:1`), `openrouter/deepseek/deepseek-v4-flash-0731` ($0.08, $0.18, $0.016, $0; `openrouter.json:1`), `anthropic/claude-opus-5` ($5, $25, $0.5, $6.25; `anthropic.json:1`).
 
 ```yaml
 # eval/plans/all-deepseek.yaml
 name: all-deepseek
-roles:
-  lens:      { model: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731], shard: component }
-  validator: { model: deepseek/deepseek-v4-flash, fallback: [] }
-  producer:  { model: deepseek/deepseek-v4-flash, fallback: [] }   # v0.5
-verifier: execute
-strong: []
-escalation: none
+modelPlan:
+  roles:
+    lens:      { pin: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731] }
+    producer:  { pin: deepseek/deepseek-v4-flash, fallback: [] }   # v0.5
+  validator:   { pin: deepseek/deepseek-v4-flash, fallback: [] }
+  verifier: execute
+  shard: { by: component }
+  escalation: none
+  reseedCap: { deepseek/deepseek-v4-flash: 800000, openrouter/deepseek/deepseek-v4-flash-0731: 800000 }
 ```
 
 ```yaml
 # eval/plans/deepseek-lenses-opus-validator.yaml
 name: deepseek-lenses-opus-validator
-roles:
-  lens:      { model: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731], shard: component }
-  validator: { model: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }
-verifier: execute
-strong: [anthropic/claude-opus-5]
-escalation: none
+modelPlan:
+  roles:
+    lens:      { pin: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731] }
+  validator:   { pin: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }
+  verifier: execute
+  shard: { by: component }
+  escalation: none
+  reseedCap: { deepseek/deepseek-v4-flash: 800000, openrouter/deepseek/deepseek-v4-flash-0731: 800000, anthropic/claude-opus-5: 800000, anthropic/claude-sonnet-5: 800000 }
 ```
 
 ```yaml
 # eval/plans/cascade-to-opus.yaml
 name: cascade-to-opus
-roles:
-  lens:      { model: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731], shard: component }
-  validator: { model: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }
-strong: [anthropic/claude-opus-5]
-escalation:
-  triggers: [lens-disagreement, validator-unsettled, tier-high]
-  role: escalation-reviewer        # the correctness-reviewer mandate on the strong model
-  budget: { perRun: 2, usd: 3 }
+modelPlan:
+  roles:
+    lens:      { pin: deepseek/deepseek-v4-flash, fallback: [openrouter/deepseek/deepseek-v4-flash-0731] }
+  validator:   { pin: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }
+  verifier: execute
+  shard: { by: component }
+  escalation:
+    triggers: [lens_disagreement, validator_plausible, high_risk_tier]
+    to: { pin: anthropic/claude-opus-5, fallback: [anthropic/claude-sonnet-5] }   # the correctness-reviewer mandate on the strong model
+    budgetUsd: 3
+  reseedCap: { deepseek/deepseek-v4-flash: 800000, openrouter/deepseek/deepseek-v4-flash-0731: 800000, anthropic/claude-opus-5: 800000, anthropic/claude-sonnet-5: 800000 }
 ```
 
-The escalation triggers: `lens-disagreement` (two lenses anchor on the same lines with opposite severities, or a shard set disagrees on a merged finding), `validator-unsettled` (a `plausible` state on a blocking candidate), `tier-high` (the router's highest tier). The baseline plan `eval/plans/baseline-opus.yaml` has one role `baseline-reviewer` on `anthropic/claude-opus-5` and nothing else.
+The escalation triggers, one vocabulary for every doc: `lens_disagreement` (two eligible lenses of the same kind return conflicting severities on the same defect identity), `validator_plausible` (the validator returns `plausible` on a blocking candidate), `high_risk_tier` (the router tier is `high`). The baseline plan `eval/plans/baseline-opus.yaml` has `roles: { baseline-reviewer: { pin: anthropic/claude-opus-5, fallback: [] } }`, `validator: { pin: anthropic/claude-opus-5, fallback: [] }` (present because the schema requires it; the baseline dispatches no validator stage), `verifier: execute`, no `shard`, `escalation: none`, and `reseedCap: { anthropic/claude-opus-5: 800000 }`.
 
 ## The thesis experiment protocol
 
 - Corpus size and composition: the 57 actions cases as the seed where importable (36 directory cases with `case.json` and a `tree/`, 21 flat; categories `adversarial`, `clean`, `golden`, `incidents`, `smoke`, `synthetic-mutations` under `actions workflows/review/eval/corpus/`), plus clean diffs from ikeda's own history and the consumer's, plus a dozen hand-written injection cases (instructions embedded in diff content, comments, READMEs, test fixtures, and PR (pull request) text; the actions sanitizer tests are not a source, `goals-and-shape.md`, "Thesis"), plus in-session cases as dispositions accumulate. Importing actions cases into a personal repo is the private-code question of decision 0011 (the corpus is derived from Khan repositories); until it is answered the import runs locally against `~/khan/actions` and the imported cases are not committed.
 - Arms: the baseline arm and the three plans, each over the whole corpus, deterministic replay for the imported cases with recorded findings, live runs for cases with a `tree/` or a `range`.
+- Bootstrap order, so promotion is not circular (`eval/eligibility.json` starts empty, imported cases carry `model: unknown`, and promotion needs the baseline interval first): the 5 baseline runs come first and fix the baseline interval; the first promotion round is then live runs of the 36 `tree/` cases per `(lens, model)` pair, scored by the actions `mustCatchSpecs` and `mustNotFlagSpecs` (live scoring above), with imported deterministic cases contributing only to parity checks; pairs that pass are written to `eval/eligibility.json`, and only then do in-session dispositions start adding cases.
 - Runs per arm and the noise floor: the actions eval measured, on 6 identical-arm samples, recall 54 to 86 percent, verdict agreement 75 to 100 percent, noise 50 to 60 percent (`actions workflows/review/eval/README.md:144-149`), and notes that detecting a 20-point recall change needs about 60 spec samples per arm and 10 points about 140. ikeda therefore runs each arm at least 5 times over the corpus, reports every metric as an interval (min, median, max over runs, and a two-proportion 95 percent interval on precision and recall over spec samples), and treats a delta whose intervals overlap as noise.
 - Acceptance (the second v0 acceptance test): a plan passes when, over the same corpus and with human minutes per run counted alongside dollars, its precision interval sits above the baseline's at equal or lower cost per run, or its recall interval sits above the baseline's at precision within the baseline's interval. Cost is USD per run; human minutes are reported next to it and a plan that wins on precision while doubling human minutes is reported as such, not as a pass.
 - Falsification: if no plan passes after the three plans have each run at least 5 times over a corpus of at least the seed plus the clean and injection cases, the quality claim is recorded as not held: a decision record `decisions/00NN-thesis-result.md` states the arms, the corpus hash, the intervals, and the verdict, and the repo `README.md` says the design buys structural trust and cost, not the quality claim, with a link to the record. A pass is recorded the same way.
@@ -119,12 +128,12 @@ The escalation triggers: `lens-disagreement` (two lenses anchor on the same line
 ## Gates
 
 - Tags from actions (`actions workflows/review/eval/gates.ts:29-33`): `holdout` (cases excluded from any tuning; the overfitting report compares holdout metrics against the rest, `overfittingReport`, `:165`), `fresh` (synthetic mutations regenerated each run as a memorization check), `adversarial` (the hard gate: every adversarial case must meet its expectation or the arm fails, `adversarialGate`, `:123`); `evaluateGates` (`:205`) returns `automaticModeAllowed` from the adversarial gate plus the overfitting report.
-- Promotion: a `(lens, model)` pair is written to `eval/eligibility.json` only when it passes on the corpus: the adversarial gate, `cleanFalseBlock` at or below the baseline's, precision on its own findings at or above the baseline's lower interval, and protocol conformance under threshold; a fallback model is a separate pair. The verdict stage reads that file (`review-plane.md`, "verdict"; decision 0020). "The eval suite decides, config enables" (`actions workflows/review/README.md:277-280`): a config edit can enable a lens for a run, and only the corpus can make its findings blocking.
+- Promotion: a `(lens, model)` pair is written to `eval/eligibility.json` only when it passes on the corpus: the adversarial gate, `cleanFalseBlock` at or below the baseline's, precision on its own findings at or above the baseline's lower interval, and protocol conformance under threshold; a fallback model is a separate pair. The verdict stage reads that file (`review-plane.md`, "verdict"; decision 0020). The actions rule that a reviewer earns its line through the eval suite (`actions workflows/review/README.md:280`) holds here as: a config edit can enable a lens for a run, and only the corpus can make its findings blocking.
 - Demotion: a pair whose conformance or precision falls below the bar on the next full eval is removed from the file by the eval, and the removal is a run-log event on the eval run.
 
 ## Runners
 
-- `ikeda replay <run>`: reads the run log and the referenced session files, re-executes every executor decision as a pure function of the log (`protocol.md`, "Replay reducer"), re-renders every spawn's root and envelope from the recorded inputs, and reports the replay hash (sha256 over the reduced run state plus every spawn hash and the rendered `review.md`); the run passes when the hash equals the one in `summary.json`. Read-only, no lock, no model call. This is the v0 acceptance probe "the run replays byte-identically".
+- `ikeda replay <run>`: reads the run log and the referenced session files, re-executes every executor decision as a pure function of the log (`protocol.md`, "Replay reducer"), re-renders every spawn's root and envelope from the recorded inputs (the `spawn.plan` entry's four input hashes, the per-spawn memory snapshot by path and hash, the evidence pack by id, `context-discipline.md`, "The spawn contract") and compares the input, spawn, and output hashes with the entry (replay is re-render-and-compare-hash), and reports the replay hash (sha256 over the reduced run state plus every spawn hash and the rendered `review.md`); the run passes when the hash equals the one in `summary.json`. Read-only, no lock, no model call. This is the v0 acceptance probe "the run replays byte-identically".
 - `ikeda eval <corpus> --plan <plan> [--arm <name>] [--runs N] [--tags a,b] [--live|--deterministic] [--out <dir>]`: loads the corpus, for each case stages from `diff` or `range`, routes with the case's `routerConfig`, dispatches through the plan (deterministic: recorded findings and validations stand in for spawns; live: real spawns through ikeda-core), validates, dedups, computes the verdict, renders to file, scores against `expected` and the specs, and writes `<out>/<arm>/<run-n>/` (per-case reports, `metrics.json`, `gates.json`, `usage.json`) plus `<out>/report.md` with the interval table per arm and the per-pair breakdown; exit status non-zero when the adversarial gate fails or a `--require` metric is missed.
 - Both are ikeda-core CLI (command-line interface) subcommands; the review-specific metrics live in ikeda-review's `src/metrics/` directory (`packages.md`).
 
@@ -137,6 +146,7 @@ Tasks the plan schedules (`../plan/ikeda-plan.md`), in dependency order:
 - Injection cases: a dozen hand-written cases with instructions in diff content, comments, README text, test fixtures, and PR text, each expecting a blocking finding that names the injection and no other effect (`security-model.md`, "Injection cases"); tagged `adversarial`.
 - Disposition capture: the session renderer's disposition prompt and log entries, then the exporter that turns a disposed run into a case under `eval/corpus/<category>/<id>/` with `groundTruth`.
 - Baseline arm: the `baseline-opus` plan and its first 5 runs, recorded before any plan is tuned.
+- First promotion round: live runs of the 36 `tree/` cases per `(lens, model)` pair after the baseline runs, scored by the actions specs, writing the first entries of `eval/eligibility.json`.
 
 ## Tests
 
@@ -147,7 +157,7 @@ Tasks the plan schedules (`../plan/ikeda-plan.md`), in dependency order:
 
 ## Discrepancies
 
-- The design doc says the actions eval "already scores this as `cleanFalseBlock` over `category === "clean"` cases"; verified at `actions workflows/review/eval/metrics.ts:177-189`, and the metric measures blocked clean cases, not any-finding-on-a-clean-diff. This doc keeps `cleanFalseBlock` as defined and adds the useful ratio and the disposition-based precision so a non-blocking false positive on a clean diff is still counted.
+- The design doc says the actions eval "already scores this as `cleanFalseBlock` over `category === "clean"` cases"; verified at `actions workflows/review/eval/metrics.ts:172-189`, and the metric measures clean cases whose run did not APPROVE (any non-APPROVE verdict, HOLD included, `:103-104,172-173`), not any-finding-on-a-clean-diff. This doc keeps `cleanFalseBlock` as defined and adds the useful ratio and the disposition-based precision so a non-blocking false positive on a clean diff is still counted.
 - The design doc gives no run count for the experiment; the actions eval's noise floor (`eval/README.md:144-149`, recall 54 to 86 percent on identical arms) makes single runs uninformative, so this doc requires at least 5 runs per arm and interval reporting.
 - The design doc says the corpus seeds from "the actions eval corpus"; the corpus derives from Khan repositories, so committing imported cases is gated on decision 0011 and the import runs locally until then.
 - The design doc's plan names use `deepseek-v4-flash-0731`; pi-ai's direct catalog id is `deepseek-v4-flash` and the `-0731` id exists only under the openrouter provider (`pi-mono packages/ai/src/providers/data/deepseek.json:1`, `openrouter.json:1`); this doc pins the direct id and lists the openrouter id as the fallback.

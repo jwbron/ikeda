@@ -19,7 +19,7 @@ Sources read: Khan/agent-settings (the 12 open pi PRs #41 #42 #44 #45 #50 #51 #5
 - Execution plane: pi in pi. Every role is a pi child process (`--mode rpc`, or `--mode json` for one-shot) launched inside srt (sandbox-runtime) as a whole process, so its file tools and its bash are mount-constrained alike, with policy supplied by the executor, never read from the checkout, and with github and model credentials held outside the sandbox by the broker. The actions review engine (#305) becomes an optional external member for parity checks, not a dependency.
 - Context discipline is carried over from egg whole: byte-stable protected root, queryable environment, per-role memory artifact, threshold reseed against the real window, verified resume, operator eviction, and a per-event prompt composer. Spawn and shutdown are a contract, so any role, predefined or on the fly, gets the same context.
 - v0 is named: the spawner with the context discipline, plus `/review` on the review plane over a local diff, with an acceptance test; the coordination service and BRC-lite are v0.5; the phases, contracts, and authoring are v1; the rest is later (see "v0, and what comes after").
-- Eleven calls are needed before the repo exists (see "Calls needed"). The eight from draft 1 remain, with the spawner spike widened; the new ones are pi in pi versus the actions engine, dropping BRC confirm in v0, and where the child's model credential lives.
+- Eleven calls are needed before the repo exists (see "Open calls, each with a lean"). The eight from draft 1 remain, with the spawner spike widened; the new ones are pi in pi versus the actions engine, dropping BRC confirm in v0, and where the child's model credential lives.
 
 ## The goal, restated
 

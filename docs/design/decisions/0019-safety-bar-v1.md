@@ -15,7 +15,7 @@ The laptop posture with declared degradations: srt around the whole child, fail 
 
 - Laptop posture as stated, app tokens later (default).
 - Laptop posture plus app tokens in v1 (needs a github app on the account).
-- A stronger tier (VM member type) in v1.
+- A stronger tier (VM member type) in v1 (this record's addition; the founding doc's call names only the laptop posture and the app-token question).
 
 ## Decision
 
