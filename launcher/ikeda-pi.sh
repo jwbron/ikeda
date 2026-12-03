@@ -5,7 +5,8 @@
 # It refuses to start unless HOME resolves to the password-database home (srt takes its read denies from HOME,
 # docs/evidence/G-0.13.md), checks that the pinned pi exists at <state>/pi/<pin>/bin/pi and reports the pin, removes
 # secret variables (except the policy's piEnv names) and the HTTP proxy variables from pi's environment, gives pi a
-# private TMPDIR under <state>/tmp, puts a random value in IKEDA_LAUNCH_NONCE, and execs pi. A watchdog kills pi's
+# private TMPDIR under a short per-user root (/var/tmp/ikeda-<uid>, so srt's unix sockets in it fit the platform's path
+# limit whatever HOME is), puts a random value in IKEDA_LAUNCH_NONCE, and execs pi. A watchdog kills pi's
 # process group unless <state>/ready/<pid> holds that value within 10 s, which catches ikeda failing to load.
 #
 # Sourcing this file with IKEDA_LAUNCHER_LIB=1 defines the functions and runs nothing. Only the test wrapper does that
@@ -13,7 +14,7 @@
 # HOME check.
 #
 # The names to remove come from launcher/strip-env.ts, which reads src/startup/secret-names.ts, the same list ikeda's
-# startup check uses. The state directory must match src/paths/state.ts.
+# startup check uses. The state directory and the temp root must match src/paths/state.ts.
 
 ikeda_die() {
 	printf 'ikeda-pi: %s\n' "$*" >&2
@@ -51,6 +52,29 @@ ikeda_state_dir() {
 	esac
 }
 
+# The per-user root of pi's private TMPDIRs, src/paths/state.ts piTmpRoot. On macos /var is a link to /private/var.
+ikeda_tmp_root() {
+	case "$(uname -s)" in
+	Darwin) printf '/private/var/tmp/ikeda-%s' "$(id -u)" ;;
+	*) printf '/var/tmp/ikeda-%s' "$(id -u)" ;;
+	esac
+}
+
+# Makes the temp root ($1) when absent, then checks it is a real directory (not a symlink) owned by this user with mode
+# 0700. /var/tmp is shared, so another user could have made the name first: such a root is refused, never used.
+ikeda_prepare_tmp_root() {
+	mkdir -m 700 -- "$1" 2>/dev/null
+	if [ -L "$1" ] || [ ! -d "$1" ]; then ikeda_die "the temp root $1 is not a directory of its own, so pi was not started"; fi
+	# ls -ldn: mode, links, owner uid, ... The mode may carry a trailing ACL or security-context mark.
+	ikeda_root_ls=$(ls -ldn -- "$1") || ikeda_die "cannot inspect the temp root $1"
+	set -- "$1" $ikeda_root_ls
+	[ "$4" = "$(id -u)" ] || ikeda_die "the temp root $1 belongs to uid $4, not to you, so pi was not started"
+	case "$2" in
+	drwx------*) ;;
+	*) ikeda_die "the temp root $1 is not mode 0700 ($2), so pi was not started" ;;
+	esac
+}
+
 # The pi pin from pins.json ($1).
 ikeda_pinned_version() {
 	sed -n 's/.*"@earendil-works\/pi-coding-agent"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" | head -n 1
@@ -85,14 +109,15 @@ ikeda_watchdog() {
 	return 0
 }
 
-# ikeda_launch <pi> <pinned version> <state dir> <timeout seconds> [pi arguments...]
+# ikeda_launch <pi> <pinned version> <state dir> <temp root> <timeout seconds> [pi arguments...]
 # Needs IKEDA_LAUNCHER_DIR, the directory holding strip-env.ts.
 ikeda_launch() {
 	ikeda_pi=$1
 	ikeda_version=$2
 	ikeda_state=$3
-	ikeda_timeout=$4
-	shift 4
+	ikeda_tmp_root=$4
+	ikeda_timeout=$5
+	shift 5
 
 	[ -x "$ikeda_pi" ] ||
 		ikeda_die "the pinned pi $ikeda_version is missing at $ikeda_pi. Install it with: npm install --global --prefix '$ikeda_state/pi/$ikeda_version' @earendil-works/pi-coding-agent@$ikeda_version"
@@ -107,9 +132,9 @@ ikeda_launch() {
 	[ "${#ikeda_nonce}" -eq 32 ] || ikeda_die "could not generate a launch nonce"
 
 	ikeda_ready_dir="$ikeda_state/ready"
-	ikeda_tmp_root="$ikeda_state/tmp"
-	mkdir -p -- "$ikeda_ready_dir" "$ikeda_tmp_root" || ikeda_die "cannot create $ikeda_ready_dir or $ikeda_tmp_root"
-	chmod 700 -- "$ikeda_ready_dir" "$ikeda_tmp_root" || ikeda_die "cannot restrict $ikeda_ready_dir or $ikeda_tmp_root"
+	mkdir -p -- "$ikeda_ready_dir" || ikeda_die "cannot create $ikeda_ready_dir"
+	chmod 700 -- "$ikeda_ready_dir" || ikeda_die "cannot restrict $ikeda_ready_dir"
+	ikeda_prepare_tmp_root "$ikeda_tmp_root"
 	ikeda_tmp=$(mktemp -d "$ikeda_tmp_root/pi.XXXXXXXX") || ikeda_die "cannot create a TMPDIR under $ikeda_tmp_root"
 	chmod 700 -- "$ikeda_tmp" || ikeda_die "cannot restrict $ikeda_tmp"
 	ikeda_ready_file="$ikeda_ready_dir/$$"
@@ -155,7 +180,7 @@ ikeda_main() {
 	[ -n "$ikeda_pin" ] || ikeda_die "no pi pin in $IKEDA_LAUNCHER_DIR/../pins.json"
 	ikeda_state=$(ikeda_state_dir)
 	printf 'ikeda-pi: pi %s (pinned)\n' "$ikeda_pin" >&2
-	ikeda_launch "$ikeda_state/pi/$ikeda_pin/bin/pi" "$ikeda_pin" "$ikeda_state" 10 "$@"
+	ikeda_launch "$ikeda_state/pi/$ikeda_pin/bin/pi" "$ikeda_pin" "$ikeda_state" "$(ikeda_tmp_root)" 10 "$@"
 }
 
 [ "${IKEDA_LAUNCHER_LIB:-}" = 1 ] || ikeda_main "$@"

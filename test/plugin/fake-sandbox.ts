@@ -77,6 +77,7 @@ export function fakeSandbox(): { backend: FakeBackend; sandbox: NonNullable<Harn
 				stateDir: where.stateDir,
 				piAgentDir: join(where.home, ".pi/agent"),
 				piTmpDir: join(where.home, "pi-tmp"),
+				piTmpRoot: join(where.home, "pi-tmp-root"),
 				pid: process.pid,
 				nodePath: process.execPath,
 				env: where.env,

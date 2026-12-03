@@ -287,6 +287,8 @@ export interface ListContext {
 	env: Readonly<Record<string, string | undefined>>;
 	/** pi's temp directory, where srt writes its TLS CA key (srt dist/sandbox/mitm-ca.js:421). */
 	piTmpDir: string;
+	/** The launcher's per-user root of every pi's temp directory (`paths/state.ts` `piTmpRoot`). */
+	piTmpRoot: string;
 	uid: number;
 }
 
@@ -318,6 +320,7 @@ export function readList(ctx: ListContext): string[] {
 		...SHARED_TMP,
 		...darwinUserDirs(ctx),
 		...runtime,
+		posix.normalize(ctx.piTmpRoot),
 		posix.normalize(ctx.piTmpDir),
 	]);
 }
@@ -359,7 +362,7 @@ export function homeWriteLane(ctx: ListContext): string[] {
 	return unique([...HOME_WRITE_LANE.map((path) => inHome(ctx, path)), ...pathDirectories(ctx.env)]);
 }
 
-/** The write list with no lane: `.ssh`, `.rustup` (a `rust-toolchain.toml` would install there), pi's agent directory, every `{ file }` credential, ikeda's state and config. */
+/** The write list with no lane: `.ssh`, `.rustup` (a `rust-toolchain.toml` would install there), pi's agent directory, every `{ file }` credential, ikeda's state, config, and the launcher's temp root. */
 export function homeWriteNoLane(ctx: ListContext, credentialFiles: readonly string[]): string[] {
 	return unique([
 		...HOME_WRITE_NO_LANE.map((path) => inHome(ctx, path)),
@@ -367,6 +370,7 @@ export function homeWriteNoLane(ctx: ListContext, credentialFiles: readonly stri
 		...credentialFiles,
 		ctx.stateDir,
 		ikedaConfigDir(ctx.home),
+		posix.normalize(ctx.piTmpRoot),
 	]);
 }
 

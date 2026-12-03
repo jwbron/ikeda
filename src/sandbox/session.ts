@@ -43,6 +43,7 @@ import {
 	type Settled,
 	type SettleFs,
 	settleAnchor,
+	socketPathProblems,
 	srtTmpEnvironment,
 	staleAnchors,
 } from "./prewrap.ts";
@@ -59,8 +60,8 @@ import {
 	widenPaths,
 	writableRoots,
 } from "./profiles.ts";
+import { ownPiTmpDir, stalePiTmpDirs, staleSessionDirs } from "./residue.ts";
 import { type SandboxBackend, srtSetNames, wrapProblems } from "./srt.ts";
-import { removeStaleCaDirs, type StaleCaFs } from "./stale-ca.ts";
 
 export interface SandboxPolicy {
 	projectRoot: string;
@@ -85,8 +86,10 @@ export interface SandboxSessionDeps {
 	uid: number;
 	stateDir: string;
 	piAgentDir: string;
-	/** pi's temp directory, where srt writes its CA key. */
+	/** pi's temp directory, where srt writes its CA key and its unix sockets. */
 	piTmpDir: string;
+	/** The launcher's per-user root of every pi's temp directory (`paths/state.ts` `piTmpRoot`). */
+	piTmpRoot: string;
 	pid: number;
 	nodePath: string;
 	/** pi's environment as ikeda sees it, for the passed names and the lists. */
@@ -108,7 +111,9 @@ export interface SandboxSessionDeps {
 	/** Changes pi's process into the anchor (`process.chdir`), and reads where it is (`process.cwd`). */
 	chdir?: (dir: string) => void;
 	cwd?: () => string;
-	staleCaFs?: StaleCaFs;
+	/** What `residue.ts` reads and removes. Default: node's file system. */
+	residueFs?: ResidueFs;
+	now?: () => number;
 	/** The TMPDIR of every live process, or undefined when unknown. Default: /proc on linux, unknown elsewhere. */
 	liveTmpDirs?: () => ReadonlySet<string> | undefined;
 	exists?: (path: string) => boolean;
@@ -152,7 +157,16 @@ export const nodeSettleFs: SettleFs = {
 	rmdir: (dir) => rmdirSync(dir),
 };
 
-export const nodeStaleCaFs: StaleCaFs = {
+export interface ResidueFs {
+	/** Names in a directory, or an empty list when it cannot be listed. */
+	list(dir: string): string[];
+	/** A directory's modification time in ms, not following a symlink, or undefined when it is gone. */
+	mtime(path: string): number | undefined;
+	/** Removes a tree. A symlink is removed, never followed. */
+	remove(path: string): void;
+}
+
+export const nodeResidueFs: ResidueFs = {
 	list: (dir) => {
 		try {
 			return statSync(dir).isDirectory() ? readdirSync(dir) : [];
@@ -160,6 +174,7 @@ export const nodeStaleCaFs: StaleCaFs = {
 			return [];
 		}
 	},
+	mtime: (path) => lstatOrUndefined(path)?.mtimeMs,
 	remove: (path) => rmSync(path, { recursive: true, force: true }),
 };
 
@@ -226,6 +241,8 @@ export class SandboxSession {
 	private readonly gitDirs: string[];
 	private readonly cwd: () => string;
 	private anchored = false;
+	/** Whether this session made its session directory, which its stop removes. */
+	private madeSessionDir = false;
 
 	constructor(deps: SandboxSessionDeps) {
 		this.deps = deps;
@@ -257,6 +274,7 @@ export class SandboxSession {
 			piAgentDir: deps.piAgentDir,
 			env: deps.env,
 			piTmpDir: deps.piTmpDir,
+			piTmpRoot: deps.piTmpRoot,
 			uid: deps.uid,
 		};
 		this.index = new SecretIndex({
@@ -349,18 +367,16 @@ export class SandboxSession {
 	/** Starts srt, the index, the flag probe, and the canary. Returns every problem found. */
 	async start(): Promise<string[]> {
 		const { deps } = this;
-		const early = [...pathProblems(deps.env), ...prepareAnchor(this.paths.anchor, deps.anchorFs ?? nodeAnchorFs)];
+		const pathEarly = [...pathProblems(deps.env), ...socketPathProblems(deps.piTmpDir, deps.platform)];
+		if (pathEarly.length > 0) return pathEarly;
+		const early = prepareAnchor(this.paths.anchor, deps.anchorFs ?? nodeAnchorFs);
 		if (early.length > 0) return early;
 		(deps.chdir ?? ((dir: string) => process.chdir(dir)))(this.paths.anchor);
 		this.anchored = true;
 		this.removeStaleAnchors();
-		const live = deps.liveTmpDirs ?? (() => (deps.platform === "linux" ? linuxLiveTmpDirs() : undefined));
-		const removed = removeStaleCaDirs(
-			{ stateDir: deps.stateDir, piTmpDir: deps.piTmpDir, liveTmpDirs: live() },
-			deps.staleCaFs ?? nodeStaleCaFs,
-		);
-		if (removed.length > 0) deps.audit("stale_ca_removed", { paths: removed });
+		this.removeResidue();
 		const runtimeDir = sessionRuntimeDir(this.paths.sessionTmp);
+		this.madeSessionDir = true;
 		for (const dir of [this.paths.sessionTmp, runtimeDir, this.paths.userCache, this.paths.userState])
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 		// The write-denied cache configuration exists, empty when the human has none. srt's placeholder for an absent
@@ -439,12 +455,20 @@ export class SandboxSession {
 	}
 
 	/**
-	 * Stops the index and srt, then leaves the anchor: back to the launch directory, with every file pi wrote to the
-	 * anchor moved there. Returns what moved, for the human. Idempotent.
+	 * Stops the index and srt, removes this session's directory (and on `quit`, pi's launcher-made TMPDIR, which no
+	 * later session of this pi uses), then leaves the anchor: back to the launch directory, with every file pi wrote to
+	 * the anchor moved there. Returns what moved, for the human. Idempotent.
 	 */
-	async stop(): Promise<Settled | undefined> {
+	async stop(options: { quit?: boolean } = {}): Promise<Settled | undefined> {
 		this.index.stop();
 		await this.deps.backend.stop();
+		const fs = this.deps.residueFs ?? nodeResidueFs;
+		if (this.madeSessionDir) {
+			this.madeSessionDir = false;
+			fs.remove(this.paths.sessionDir);
+		}
+		const ownTmp = options.quit ? ownPiTmpDir(this.deps.piTmpRoot, this.deps.piTmpDir) : undefined;
+		if (ownTmp) fs.remove(ownTmp);
 		if (!this.anchored) return undefined;
 		this.anchored = false;
 		(this.deps.chdir ?? ((dir: string) => process.chdir(dir)))(this.deps.launchDir);
@@ -455,6 +479,44 @@ export class SandboxSession {
 				left: settled.left,
 			});
 		return settled;
+	}
+
+	/** Removes dead runs' pi temp directories and dead sessions' directories (`residue.ts`), never a live one. */
+	private removeResidue(): void {
+		const { deps } = this;
+		const fs = deps.residueFs ?? nodeResidueFs;
+		const linux = deps.platform === "linux";
+		const liveTmpDirs = deps.liveTmpDirs ?? (() => (linux ? linuxLiveTmpDirs() : undefined));
+		const liveCwds = deps.liveCwds ?? (() => (linux ? linuxLiveCwds() : undefined));
+		const stale = [
+			...stalePiTmpDirs({
+				root: deps.piTmpRoot,
+				own: deps.piTmpDir,
+				live: liveTmpDirs,
+				now: (deps.now ?? Date.now)(),
+				mtime: (path) => fs.mtime(path),
+				list: (dir) => fs.list(dir),
+			}),
+			...staleSessionDirs({
+				sessions: this.paths.sessions,
+				anchors: this.paths.anchors,
+				own: this.paths.sessionDir,
+				list: (dir) => fs.list(dir),
+				liveCwds,
+				liveTmpDirs,
+			}),
+		];
+		const removed: string[] = [];
+		const kept: string[] = [];
+		for (const path of stale) {
+			try {
+				fs.remove(path);
+				removed.push(path);
+			} catch {
+				kept.push(path);
+			}
+		}
+		if (stale.length > 0) deps.audit("stale_residue", { removed, kept });
 	}
 
 	/** Removes the empty anchors of dead sessions. One holding files is kept and audited, never deleted. */

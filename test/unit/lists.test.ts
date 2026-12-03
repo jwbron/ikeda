@@ -31,7 +31,8 @@ const ctx = (over: Partial<ListContext> = {}): ListContext => ({
 	stateDir: `${home}/.local/state/ikeda`,
 	piAgentDir: `${home}/.pi/agent`,
 	env: { PATH: "/usr/bin:/home/u/bin:relative/bin", XDG_RUNTIME_DIR: "/run/user/1000" },
-	piTmpDir: `${home}/.local/state/ikeda/tmp/pi.x`,
+	piTmpDir: "/var/tmp/ikeda-1000/pi.x",
+	piTmpRoot: "/var/tmp/ikeda-1000",
 	uid: 1000,
 	...over,
 });
@@ -60,7 +61,10 @@ describe("the read list", () => {
 		expect(readList(ctx({ env: {}, uid: 42 }))).toContain("/run/user/42");
 	});
 	it("denies pi's temp directory, where srt writes its CA key", () => {
-		expect(list).toContain(`${home}/.local/state/ikeda/tmp/pi.x`);
+		expect(list).toContain("/var/tmp/ikeda-1000/pi.x");
+	});
+	it("denies the launcher's per-user temp root, which holds every pi's temp directory", () => {
+		expect(list).toContain("/var/tmp/ikeda-1000");
 	});
 	it("denies the macos per-user temp and cache directories", () => {
 		const mac = readList(ctx({ platform: "darwin", env: { TMPDIR: "/var/folders/ab/cd/T/" } }));
@@ -121,6 +125,8 @@ describe("the home write lists", () => {
 			]),
 		);
 	});
+	it("puts the launcher's per-user temp root in the no-lane list, so no widening reaches it", () =>
+		expect(noLane).toContain("/var/tmp/ikeda-1000"));
 });
 
 describe("the at-any-depth names", () => {

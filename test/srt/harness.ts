@@ -94,11 +94,21 @@ export async function runPi(options: HarnessOptions): Promise<HarnessRun> {
 		PI_SKIP_VERSION_CHECK: "1",
 		...options.env,
 	};
+	// pi leads its own process group, so a timeout or an early exit can stop everything it started (srt's socat
+	// bridges and bwrap included), which would otherwise outlive it as orphans.
 	const child = spawn(process.execPath, args, {
 		cwd: options.cwd ?? home.project,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
+		detached: true,
 	});
+	const killGroup = () => {
+		try {
+			if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+		} catch {
+			// The group is gone already.
+		}
+	};
 	let stdout = "";
 	let stderr = "";
 	child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -108,12 +118,13 @@ export async function runPi(options: HarnessOptions): Promise<HarnessRun> {
 		stderr += chunk;
 	});
 	const timeoutMs = options.timeoutMs ?? 30_000;
-	const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+	const timer = setTimeout(killGroup, timeoutMs);
 	const [exitCode, signal] = await new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
 		child.once("error", reject);
 		child.once("close", (code, sig) => resolve([code, sig]));
 	});
 	clearTimeout(timer);
+	killGroup();
 
 	// pi's JSON stream is split on LF only (docs/json.md: readline also splits on U+2028 and U+2029).
 	const events = stdout

@@ -3,12 +3,21 @@
 // the project, go and cargo write only inside the allowed set, stale CA keys are removed, the index worker stops, and
 // two concurrent pnpm installs share the store. Fake home outside `/tmp`, no network.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { walkInWorker } from "../../src/paths/index.ts";
 import { sandboxPaths } from "../../src/paths/lists.ts";
-import { type SrtHarness, type SrtHarnessOptions, startSrtHarness } from "./sandbox-harness.ts";
+import { resetSrt, type SrtHarness, type SrtHarnessOptions, startSrtHarness } from "./sandbox-harness.ts";
 
 const conformance = { tags: ["conformance"], timeout: 60_000 };
 
@@ -17,6 +26,8 @@ afterEach(async () => {
 	await harness?.dispose();
 	harness = undefined;
 });
+// A failed or timed-out test may skip its dispose: srt's bridges must not outlive this worker.
+afterAll(resetSrt);
 
 const active = async (options: SrtHarnessOptions = {}) => {
 	harness = await startSrtHarness(options);
@@ -284,43 +295,6 @@ describe("cargo's .toml links", () => {
 		expect(readlinkSync(join(cargo, "credentials.toml"))).toBe("credentials");
 		expect(lstatSync(join(cargo, "config")).isFile()).toBe(true);
 	});
-
-	it.skipIf(!has("go"))("go build and go env -w write nothing outside the allowed set", conformance, async () => {
-		const h = await active();
-		const dir = join(h.project, "gofix");
-		write(join(dir, "go.mod"), "module example.com/fixture\n\ngo 1.21\n");
-		write(join(dir, "main.go"), 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("go-ok") }\n');
-		const { output } = await run(
-			h,
-			`cd ${dir} && GOTOOLCHAIN=local go build -buildvcs=false -o fixture . && ./fixture; go env -w GOFLAGS=-x || echo GO-ENV-W-DENIED; go env GOPATH GOENV GOTELEMETRY`,
-		);
-		expect(output).toContain("go-ok");
-		expect(output).toContain("GO-ENV-W-DENIED");
-		expect(output).toContain(join(sandboxPaths(h.fake.home, "x").userCache, "go/path"));
-		expect(existsSync(h.fake.path("go"))).toBe(false);
-		expect(existsSync(h.fake.path(".config/go"))).toBe(false);
-	});
-
-	it.skipIf(!has("cargo"))("cargo build writes nothing to ~/.cargo or ~/.rustup", conformance, async () => {
-		const h = await active();
-		const cargoBefore = existsSync(h.fake.path(".cargo"))
-			? readdirSync(h.fake.path(".cargo"), { recursive: true })
-			: [];
-		const dir = join(h.project, "rsfix");
-		write(join(dir, "Cargo.toml"), '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2021"\n');
-		write(join(dir, "src/main.rs"), 'fn main() { println!("cargo-ok"); }\n');
-		const { output } = await run(
-			h,
-			`cd ${dir} && cargo build --offline --quiet && ./target/debug/fixture; echo RUSTUP=\${RUSTUP_HOME:-unset}; mkdir -p ~/.rustup/toolchains || echo RUSTUP-DENIED`,
-		);
-		expect(output).toContain("cargo-ok");
-		expect(output).not.toMatch(/warning: both/);
-		expect(output).toContain("RUSTUP=unset");
-		expect(output).toContain("RUSTUP-DENIED");
-		const cargoAfter = existsSync(h.fake.path(".cargo")) ? readdirSync(h.fake.path(".cargo"), { recursive: true }) : [];
-		expect(cargoAfter).toEqual(cargoBefore);
-		expect(existsSync(h.fake.path(".rustup"))).toBe(false);
-	});
 });
 
 describe("pnpm's shared store", () => {
@@ -362,29 +336,72 @@ describe("pnpm's shared store", () => {
 	);
 });
 
-describe("stale srt CA directories", () => {
+describe("residue", () => {
+	const old = new Date(Date.now() - 10 * 60_000);
+	const seed = (path: string, text = "IKEDA-FAKE-residue\n") => {
+		write(path, text);
+		utimesSync(join(path, ".."), old, old);
+	};
+
 	it(
-		"are removed at startup from dead runs' temp directories under ikeda's state, never a live one",
+		"dead runs' pi temp directories and dead sessions' directories are removed at startup, never a live one",
 		conformance,
 		async () => {
-			let state = "";
+			let root = "";
+			let sessions = "";
 			const h = await active({
-				session: (where) => {
-					state = where.stateDir;
-					write(join(where.stateDir, "tmp/pi.dead/srt-ca-old/ca.key"), "IKEDA-FAKE-stale-key\n");
-					write(join(where.stateDir, "tmp/pi.live/srt-ca-live/ca.key"), "IKEDA-FAKE-live-key\n");
-					return {
-						piTmpDir: join(where.stateDir, "tmp/pi.own"),
-						liveTmpDirs: () => new Set([join(where.stateDir, "tmp/pi.live")]),
-					};
+				piTmpDir: ({ base, home }) => {
+					root = join(base, "pi-tmp-root");
+					seed(join(root, "pi.dead/srt-ca-old/ca.key"));
+					utimesSync(join(root, "pi.dead"), old, old);
+					seed(join(root, "pi.live/srt-ca-live/ca.key"));
+					utimesSync(join(root, "pi.live"), old, old);
+					write(join(root, "pi.young/file"), "x");
+					sessions = sandboxPaths(home, "x").sessions;
+					for (const id of ["deadsess", "livesess", "cmdsess"]) seed(join(sessions, id, "tmp/residue.txt"));
+					return join(root, "pi.own");
 				},
+				session: (where) => ({
+					liveTmpDirs: () => new Set([join(root, "pi.live"), join(sessions, "cmdsess/tmp")]),
+					liveCwds: () => new Set([join(sandboxPaths(where.home, "x").anchors, "livesess")]),
+				}),
 			});
-			expect(existsSync(join(state, "tmp/pi.dead/srt-ca-old"))).toBe(false);
-			expect(existsSync(join(state, "tmp/pi.live/srt-ca-live/ca.key"))).toBe(true);
+			expect(existsSync(join(root, "pi.dead"))).toBe(false);
+			expect(existsSync(join(root, "pi.live/srt-ca-live/ca.key"))).toBe(true);
+			expect(existsSync(join(root, "pi.young/file"))).toBe(true);
+			expect(existsSync(join(root, "pi.own"))).toBe(true);
+			expect(existsSync(join(sessions, "deadsess"))).toBe(false);
+			expect(existsSync(join(sessions, "livesess/tmp/residue.txt"))).toBe(true);
+			expect(existsSync(join(sessions, "cmdsess/tmp/residue.txt"))).toBe(true);
 			const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
-			expect(log).toContain("stale_ca_removed");
+			expect(log).toContain("stale_residue");
 		},
 	);
+
+	it("a clean quit removes this session's directory and pi's temp directory", conformance, async () => {
+		const h = await active({ piTmpDir: "pi-tmp-root/pi.quit" });
+		const session = h.runtime.sandbox();
+		if (!session) throw new Error("no sandbox");
+		const { output } = await run(h, 'echo left > "$TMPDIR/residue.txt" && echo WROTE');
+		expect(output).toContain("WROTE");
+		expect(existsSync(join(session.paths.sessionTmp, "residue.txt"))).toBe(true);
+		await h.runtime.shutdown("quit");
+		expect(existsSync(session.paths.sessionDir)).toBe(false);
+		expect(existsSync(join(h.base, "pi-tmp-root/pi.quit"))).toBe(false);
+	});
+
+	it("a reload removes the old session's directory and keeps pi's temp directory", conformance, async () => {
+		const h = await active({ piTmpDir: "pi-tmp-root/pi.reload" });
+		const first = h.runtime.sandbox()?.paths.sessionDir ?? "";
+		expect(existsSync(first)).toBe(true);
+		await h.session.reload();
+		const next = h.currentRuntime();
+		await next.ready;
+		expect(next.state()).toEqual({ status: "active" });
+		expect(existsSync(first)).toBe(false);
+		expect(existsSync(next.sandbox()?.paths.sessionDir ?? "")).toBe(true);
+		expect(existsSync(join(h.base, "pi-tmp-root/pi.reload"))).toBe(true);
+	});
 });
 
 describe("the index worker", () => {

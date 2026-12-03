@@ -29,8 +29,11 @@ export interface Runtime {
 	/** Closes the session for good, aborting every running sandboxed command. */
 	close(reason: string): void;
 	audit(kind: string, data: Record<string, Json>): void;
-	/** Aborts every running command and stops the sandbox, whatever the state. */
-	shutdown(): Promise<void>;
+	/**
+	 * Aborts every running command and stops the sandbox, whatever the state. On `quit` pi's own temp directory goes
+	 * too, since pi exits (a reload, new, resume, or fork keeps the process and its TMPDIR).
+	 */
+	shutdown(reason?: string): Promise<void>;
 }
 
 export const blockReason = (state: SessionState): string =>
@@ -130,10 +133,10 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		sandbox: () => (state.status === "closed" ? undefined : sandbox),
 		close,
 		audit,
-		shutdown: async () => {
+		shutdown: async (reason) => {
 			await ready;
 			sandbox?.runner.close();
-			const settled = await sandbox?.stop();
+			const settled = await sandbox?.stop({ quit: reason === "quit" });
 			const lines = [
 				...(settled?.moved ?? []).map(
 					({ to }) => `ikeda: moved ${to} out of its anchor directory into the launch directory`,
@@ -170,8 +173,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		return undefined;
 	});
 
-	pi.on("session_shutdown", async () => {
-		await runtime.shutdown();
+	pi.on("session_shutdown", async (event) => {
+		await runtime.shutdown(event.reason);
 	});
 
 	pi.on("tool_call", async (event, ctx) => {

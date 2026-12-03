@@ -6,13 +6,19 @@ import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { localExec } from "../../src/pi/sandbox.ts";
 import { allowedNames } from "../../src/sandbox/bash.ts";
 import type { Profile } from "../../src/sandbox/profiles.ts";
 import { forceLoseSandboxManager, SrtBackend } from "../../src/sandbox/srt.ts";
 import { toolResults } from "../plugin/harness.ts";
-import { type SrtHarness, type SrtHarnessOptions, startSrtHarness } from "./sandbox-harness.ts";
+import {
+	childrenNamed,
+	resetSrt,
+	type SrtHarness,
+	type SrtHarnessOptions,
+	startSrtHarness,
+} from "./sandbox-harness.ts";
 
 const conformance = { tags: ["conformance"], timeout: 60_000 };
 
@@ -21,6 +27,8 @@ afterEach(async () => {
 	await harness?.dispose();
 	harness = undefined;
 });
+// A failed or timed-out test may skip its dispose: srt's bridges must not outlive this worker.
+afterAll(resetSrt);
 
 const start = async (options: SrtHarnessOptions = {}) => {
 	harness = await startSrtHarness(options);
@@ -351,12 +359,55 @@ describe("cleanup", () => {
 		expect("reason" in state ? state.reason : "").toMatch(/survived three kill attempts/);
 	});
 
+	it.skipIf(process.platform !== "linux")(
+		"leaves none of this process's socat bridges behind when the session ends",
+		conformance,
+		async () => {
+			const before = childrenNamed("socat").length;
+			const h = await active();
+			expect(childrenNamed("socat").length).toBeGreaterThan(before);
+			await h.dispose();
+			harness = undefined;
+			for (let i = 0; i < 40 && childrenNamed("socat").length > before; i++)
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(childrenNamed("socat").length).toBe(before);
+		},
+	);
+
 	it("closes the session when the SandboxManager is lost", conformance, async () => {
 		const h = await active();
 		await forceLoseSandboxManager();
 		const [result] = await modelBash(h, "echo never");
 		expect(result?.isError).toBe(true);
 		expect(h.runtime.state()).toEqual({ status: "closed", reason: "the srt SandboxManager was lost" });
+	});
+});
+
+describe("a long HOME", () => {
+	// srt makes its bridge sockets in pi's TMPDIR, and a unix socket path holds at most 107 bytes on linux. The launcher
+	// used to put that TMPDIR under HOME, so any HOME over about 38 characters closed every session with srt's
+	// "Failed to create bridge sockets after 5 attempts".
+	const longParent = "a-long-parent-directory-".repeat(3);
+
+	it("stays active with the launcher's short TMPDIR, and commands run", conformance, async () => {
+		const h = await active({ homeParent: longParent, piTmpDir: "pi-tmp-root/pi.longhome" });
+		expect(h.fake.home.length).toBeGreaterThan(100);
+		const { exitCode, output } = await run(h, "echo long-home-ok");
+		expect(output).toContain("long-home-ok");
+		expect(exitCode).toBe(0);
+	});
+
+	it("closes naming the socket path length when pi's TMPDIR is under it", conformance, async () => {
+		const h = await start({
+			homeParent: longParent,
+			piTmpDir: ({ home }) => join(home, ".local/state/ikeda/tmp/pi.abcdefgh"),
+		});
+		const state = h.runtime.state();
+		expect(state.status).toBe("closed");
+		const reason = "reason" in state ? state.reason : "";
+		expect(reason).toContain("too long for srt's unix sockets");
+		expect(reason).toContain("claude-socks-");
+		expect(reason).not.toContain("Failed to create bridge sockets");
 	});
 });
 

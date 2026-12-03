@@ -1,10 +1,22 @@
 // The real launcher script against test/fixtures/fake-pi.sh (docs/plan.md P1 tests). The launch step runs through
 // test/srt/launch.sh, which skips only the HOME check, and the HOME check runs through launcher/ikeda-pi.sh itself.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { piTmpRoot } from "../../src/paths/state.ts";
 import { fixture, repoRoot } from "../unit/cli.ts";
 
 const PIN = JSON.parse(readFileSync(join(repoRoot, "pins.json"), "utf8"))["@earendil-works/pi-coding-agent"] as string;
@@ -14,10 +26,12 @@ const fakePi = fixture("fake-pi.sh");
 let root: string;
 let home: string;
 let state: string;
+let tmpRoot: string;
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "ikeda-launcher-"));
 	home = join(root, "home");
 	state = join(root, "state");
+	tmpRoot = join(root, "pi-tmp-root");
 	mkdirSync(join(home, ".config/ikeda"), { recursive: true });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -26,6 +40,7 @@ const baseEnv = (env: Record<string, string>) => ({
 	PATH: process.env.PATH ?? "/usr/bin:/bin",
 	HOME: home,
 	IKEDA_TEST_STATE: state,
+	IKEDA_TEST_TMP_ROOT: tmpRoot,
 	IKEDA_TEST_PI: fakePi,
 	IKEDA_TEST_TIMEOUT: "1",
 	FAKE_PI_VERSION: PIN,
@@ -138,13 +153,43 @@ describe("launcher", () => {
 		expect(existsSync(join(state, "ready"))).toBe(true);
 	});
 
-	it("gives pi a private TMPDIR under the state directory", () => {
+	it("gives pi a private TMPDIR under its per-user temp root, whatever HOME is", () => {
 		const out = join(root, "env.txt");
 		expect(launch({ FAKE_PI_ENV_OUT: out, TMPDIR: "/tmp" }).status).toBe(0);
 		const tmp = parseEnv(readFileSync(out, "utf8")).get("TMPDIR") ?? "";
-		expect(tmp.startsWith(join(state, "tmp/pi."))).toBe(true);
+		expect(dirname(tmp)).toBe(tmpRoot);
+		expect(basename(tmp)).toMatch(/^pi\.[A-Za-z0-9]{8}$/);
 		expect(statSync(tmp).mode & 0o777).toBe(0o700);
-		expect(statSync(join(state, "tmp")).mode & 0o777).toBe(0o700);
+		expect(statSync(tmpRoot).mode & 0o777).toBe(0o700);
+	});
+
+	it("computes the same temp root as ikeda, short and outside HOME", () => {
+		const result = spawnSync(
+			"sh",
+			["-c", `IKEDA_LAUNCHER_LIB=1; . "${join(repoRoot, "launcher/ikeda-pi.sh")}"; ikeda_tmp_root`],
+			{ encoding: "utf8", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } },
+		);
+		const uid = userInfo().uid;
+		expect(result.stdout.trim()).toBe(piTmpRoot(process.platform, uid));
+	});
+
+	it("refuses a temp root that is a symlink, and starts nothing", () => {
+		const elsewhere = join(root, "elsewhere");
+		mkdirSync(elsewhere, { mode: 0o700 });
+		symlinkSync(elsewhere, tmpRoot);
+		const result = launch({});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(`${tmpRoot} is not a directory of its own`);
+		expect(readdirSync(elsewhere)).toEqual([]);
+	});
+
+	it("refuses a temp root that others can open, and starts nothing", () => {
+		mkdirSync(tmpRoot, { mode: 0o755 });
+		chmodSync(tmpRoot, 0o755);
+		const result = launch({});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(`${tmpRoot} is not mode 0700`);
+		expect(readdirSync(tmpRoot)).toEqual([]);
 	});
 
 	it("keeps no secret names when the policy does not parse, and still starts pi", () => {

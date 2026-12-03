@@ -10,3 +10,11 @@ export function stateDir(home: string, platform: string): string {
 
 /** The pinned pi executable, which no package manager updates and the sandbox cannot write. */
 export const pinnedPiPath = (state: string, version: string): string => posix.join(state, "pi", version, "bin/pi");
+
+/**
+ * The per-user root of the launcher's private TMPDIRs (`<root>/pi.XXXXXXXX`). It is short whatever HOME is, so the unix
+ * sockets srt makes in pi's TMPDIR fit the platform's path limit (`sandbox/prewrap.ts` `socketPathProblems`). The
+ * launcher creates it with mode 0700 and refuses one it does not own. launcher/ikeda-pi.sh computes the same path.
+ */
+export const piTmpRoot = (platform: string, uid: number): string =>
+	platform === "darwin" ? `/private/var/tmp/ikeda-${uid}` : `/var/tmp/ikeda-${uid}`;

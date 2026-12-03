@@ -18,7 +18,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AuditFs, Json } from "../audit/log.ts";
-import { stateDir } from "../paths/state.ts";
+import { piTmpRoot, stateDir } from "../paths/state.ts";
 import { credentialFileDenies, type Exists, type LoadedPolicy, type ReadText } from "../policy/load.ts";
 import { SandboxSession, type SandboxSessionDeps } from "../sandbox/session.ts";
 import { SrtBackend } from "../sandbox/srt.ts";
@@ -163,6 +163,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 				stateDir: stateDir(home, process.platform),
 				piAgentDir: getAgentDir(),
 				piTmpDir: tmpdir(),
+				piTmpRoot: piTmpRoot(process.platform, userInfo().uid),
 				pid: process.pid,
 				nodePath: process.execPath,
 				env: process.env,

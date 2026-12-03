@@ -110,3 +110,30 @@ export const srtTmpEnvironment = (sessionTmp: string): Record<string, string> =>
 	CLAUDE_CODE_TMPDIR: sessionTmp,
 	CLAUDE_TMPDIR: sessionTmp,
 });
+
+/**
+ * The longest unix socket name srt makes in pi's TMPDIR: the linux network bridge's
+ * `join(tmpdir(), \`claude-socks-${socketId}.sock\`)` with 16 hex digits (srt dist/sandbox/linux-sandbox-utils.js:1202,
+ * the http socket at :1199 is one byte shorter). The violation monitor's `srt-obs-XXXXXX/s<8 hex>.sock`
+ * (linux-violation-monitor.js:34) and the mux proxy's `srt-mux-<pid>-<n>.sock` (mux-proxy.js:24) are shorter.
+ */
+export const SRT_LONGEST_SOCKET = "claude-socks-0123456789abcdef.sock";
+
+/** Usable bytes of `sun_path`, its terminating NUL left out: 108 on linux, 104 on macos. */
+const SOCKET_PATH_LIMIT: Readonly<Record<string, number>> = { linux: 107, darwin: 103 };
+
+/**
+ * A pi TMPDIR too long for srt's sockets. Over the limit srt fails every start with "Failed to create bridge sockets
+ * after 5 attempts" (socat truncates the path), so the session closes before srt starts, naming the real cause.
+ */
+export function socketPathProblems(piTmpDir: string, platform: string): string[] {
+	const limit = SOCKET_PATH_LIMIT[platform] ?? SOCKET_PATH_LIMIT.darwin ?? 103;
+	const path = posix.join(piTmpDir, SRT_LONGEST_SOCKET);
+	const bytes = Buffer.byteLength(path);
+	if (bytes <= limit) return [];
+	return [
+		`pi's TMPDIR ${piTmpDir} is too long for srt's unix sockets: ${path} is ${bytes} bytes, over the ${limit} bytes ` +
+			`a unix socket path may hold on ${platform}. Start pi through ikeda's launcher, which gives it a short TMPDIR, or ` +
+			"set TMPDIR to a shorter directory of your own.",
+	];
+}

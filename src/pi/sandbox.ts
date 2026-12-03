@@ -64,14 +64,12 @@ export function registerSandboxTools(pi: ExtensionAPI, runtime: SandboxRuntime, 
 	const template = createBashToolDefinition(launchCwd);
 	/** Bash calls whose execute ran but refused before any wrap, so they have no record on purpose. */
 	const refusedBeforeWrap = new Set<string>();
-	const executed = new Set<string>();
 
 	pi.registerTool({
 		...template,
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			// Decide on a copy: another extension may hold the input object and change it later (F-0.1).
 			const args = structuredClone(params);
-			executed.add(toolCallId);
 			await runtime.ready;
 			const state = runtime.state();
 			const session = runtime.sandbox();
@@ -107,16 +105,19 @@ export function registerSandboxTools(pi: ExtensionAPI, runtime: SandboxRuntime, 
 		},
 	});
 
-	// A bash result that no wrap produced closes the session (design "Shell commands inside srt").
+	// A bash result that no wrap produced closes the session (design "Shell commands inside srt"), error or not. pi
+	// emits tool_result only after a tool's execute ran: a call blocked in tool_call, one that failed validation, and
+	// one aborted before it started get their error result with no tool_result event (pi-agent-core
+	// dist/agent-loop.js, prepareToolCall and finalizeExecutedToolCall). So a bash result with neither a wrap record nor
+	// ikeda's own refusal record came from an execute that is not ikeda's (another extension's tool named bash), which
+	// may have run on the host whatever its result says.
 	pi.on("tool_result", async (event) => {
 		if (event.toolName !== "bash") return undefined;
 		const session = runtime.sandbox();
 		const id = event.toolCallId;
 		const wrapped = session?.runner.records.has(id) ?? false;
 		const refused = refusedBeforeWrap.has(id);
-		// An error result for a call whose execute never ran was blocked before it: nothing ran, nothing to record.
-		const blocked = event.isError && !executed.has(id);
-		if (!wrapped && !refused && !blocked && runtime.state().status !== "closed") {
+		if (!wrapped && !refused && runtime.state().status !== "closed") {
 			runtime.close(`a bash result for ${id} has no wrap record`);
 			return {
 				content: [{ type: "text", text: refusedText(runtime.state()) }],

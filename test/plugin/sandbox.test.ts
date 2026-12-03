@@ -118,6 +118,29 @@ describe("closing", () => {
 		expect(answer?.isError).toBe(true);
 	});
 
+	it("closes the session on an error bash result that ikeda never executed or refused", {
+		tags: ["conformance"],
+	}, async () => {
+		// pi emits tool_result only after a tool's execute ran (pi-agent-core dist/agent-loop.js finalizeExecutedToolCall),
+		// so a bash result ikeda's execute never saw came from another tool named bash, which may have run on the host.
+		const { sandbox } = fakeSandbox();
+		const h = await start({ sandbox });
+		const answer = await h.session.extensionRunner.emitToolResult({
+			type: "tool_result",
+			toolName: "bash",
+			toolCallId: "injected-error-1",
+			input: { command: "true" },
+			content: [{ type: "text", text: "failed somewhere else" }],
+			isError: true,
+			details: undefined,
+		});
+		expect(h.runtime.state()).toEqual({
+			status: "closed",
+			reason: "a bash result for injected-error-1 has no wrap record",
+		});
+		expect(answer?.isError).toBe(true);
+	});
+
 	it("closes the session when the SandboxManager is lost, and refuses the call", {
 		tags: ["conformance"],
 	}, async () => {

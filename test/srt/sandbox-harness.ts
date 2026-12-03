@@ -2,10 +2,13 @@
 // (the read list hides the shared `/tmp`), with this process's HOME and working directory pointed at the fake home and
 // project for the duration, as when pi is launched there. srt expands `~` from HOME, and the session moves the
 // process into its anchor at start (`sandbox/prewrap.ts`), so dispose restores the working directory. Nothing here
-// reads or writes the real home.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+// reads or writes the real home. srt keeps one SandboxManager per process and its host socat bridges are children of
+// this process, which a dying test worker would orphan: dispose always stops srt, and every srt test file also calls
+// `resetSrt` after all its tests, so a failed or timed-out test leaves no bridge behind.
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { sandboxPolicy } from "../../src/pi/deps.ts";
 import { localExec } from "../../src/pi/sandbox.ts";
 import { SandboxSession, type SandboxSessionDeps } from "../../src/sandbox/session.ts";
@@ -39,14 +42,59 @@ export interface SrtHarnessOptions extends HarnessOptions {
 	atHome?: boolean;
 	/** Builds the backend, to wrap the real one (for timings, for instance). */
 	makeBackend?: (options: SrtBackendOptions) => SandboxBackend;
+	/** A path under the test base to make the fake home in, for a long HOME. */
+	homeParent?: string;
+	/**
+	 * pi's TMPDIR, made under the test base unless absolute: set in this process's environment for the harness's
+	 * life, since srt reads `os.tmpdir()` for its sockets and CA. Default: this process's own.
+	 */
+	piTmpDir?: string | ((where: { base: string; home: string }) => string);
 }
 
-const saved = { home: process.env.HOME, cwd: process.cwd(), tmp: process.env.CLAUDE_CODE_TMPDIR };
+/** Stops srt's SandboxManager in this process, its socat bridges included. For each srt test file's afterAll. */
+export async function resetSrt(): Promise<void> {
+	await SandboxManager.reset();
+}
+
+/** The pids of this process's children running `name` (linux, from /proc). */
+export function childrenNamed(name: string, parent = process.pid): number[] {
+	const found: number[] = [];
+	for (const entry of readdirSync("/proc")) {
+		if (!/^\d+$/.test(entry)) continue;
+		try {
+			const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+			// pid (comm) state ppid ...: comm may hold spaces, so split after its closing parenthesis.
+			const comm = stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")"));
+			const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+			if (comm === name && ppid === parent) found.push(Number(entry));
+		} catch {
+			// Gone meanwhile.
+		}
+	}
+	return found;
+}
+
+const saved = {
+	home: process.env.HOME,
+	cwd: process.cwd(),
+	tmp: process.env.CLAUDE_CODE_TMPDIR,
+	tmpdir: process.env.TMPDIR,
+};
 
 /** Starts pi in memory with ikeda and a real srt sandbox, under a fresh fake home. */
 export async function startSrtHarness(options: SrtHarnessOptions = {}): Promise<SrtHarness> {
 	const base = sandboxTestBase();
-	const fake = createFakeHome({ base });
+	const homeBase = options.homeParent ? join(base, options.homeParent) : base;
+	mkdirSync(homeBase, { recursive: true });
+	const fake = createFakeHome({ base: homeBase });
+	const piTmpRoot = join(base, "pi-tmp-root");
+	let piTmpDir = tmpdir();
+	if (options.piTmpDir !== undefined) {
+		const dir = typeof options.piTmpDir === "string" ? options.piTmpDir : options.piTmpDir({ base, home: fake.home });
+		piTmpDir = dir.startsWith("/") ? dir : join(base, dir);
+		mkdirSync(piTmpDir, { recursive: true, mode: 0o700 });
+		process.env.TMPDIR = piTmpDir;
+	}
 	const project = options.atHome ? fake.home : fake.project;
 	mkdirSync(join(project, ".git"), { recursive: true });
 	if (options.policy !== undefined)
@@ -73,7 +121,8 @@ export async function startSrtHarness(options: SrtHarnessOptions = {}): Promise<
 			uid: userInfo().uid,
 			stateDir: where.stateDir,
 			piAgentDir: join(where.home, ".pi/agent"),
-			piTmpDir: tmpdir(),
+			piTmpDir,
+			piTmpRoot,
 			pid: process.pid,
 			nodePath: process.execPath,
 			env: where.env,
@@ -97,8 +146,14 @@ export async function startSrtHarness(options: SrtHarnessOptions = {}): Promise<
 		base,
 		project,
 		async dispose() {
-			await harness.dispose();
+			try {
+				await harness.dispose();
+			} finally {
+				await resetSrt();
+			}
 			process.chdir(saved.cwd);
+			if (saved.tmpdir === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = saved.tmpdir;
 			if (saved.home === undefined) delete process.env.HOME;
 			else process.env.HOME = saved.home;
 			if (saved.tmp === undefined) {

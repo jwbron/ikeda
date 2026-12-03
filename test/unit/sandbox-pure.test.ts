@@ -8,7 +8,14 @@ import { sandboxPaths } from "../../src/paths/lists.ts";
 import { allowedNames, PARTIAL_EFFECTS_HINT, refusalHint, sandboxEnv } from "../../src/sandbox/bash.ts";
 import { createCleanupLedger, KILL_ATTEMPTS, killCommandTree, type ProcessTable } from "../../src/sandbox/cleanup.ts";
 import { askHost, canonicalHost, fetchOnly } from "../../src/sandbox/network.ts";
-import { prepareAnchor, type SettleFs, settleAnchor, staleAnchors } from "../../src/sandbox/prewrap.ts";
+import {
+	prepareAnchor,
+	type SettleFs,
+	SRT_LONGEST_SOCKET,
+	settleAnchor,
+	socketPathProblems,
+	staleAnchors,
+} from "../../src/sandbox/prewrap.ts";
 import {
 	backgroundProfile,
 	narrowProfile,
@@ -17,8 +24,8 @@ import {
 	widenedProfile,
 	writableRoots,
 } from "../../src/sandbox/profiles.ts";
+import { ownPiTmpDir, stalePiTmpDirs, staleSessionDirs } from "../../src/sandbox/residue.ts";
 import { dependencyProblems, srtSetNames, wrapProblems } from "../../src/sandbox/srt.ts";
-import { staleCaDirs } from "../../src/sandbox/stale-ca.ts";
 
 const home = "/home/u";
 const lists: ListContext = {
@@ -28,6 +35,7 @@ const lists: ListContext = {
 	piAgentDir: `${home}/.pi/agent`,
 	env: { PATH: "/usr/bin" },
 	piTmpDir: "/tmp",
+	piTmpRoot: "/var/tmp/ikeda-1000",
 	uid: 1000,
 };
 const index: WalkResult = {
@@ -443,24 +451,108 @@ describe("killCommandTree", () => {
 	});
 });
 
-describe("stale srt CA directories", () => {
-	const state = `${home}/.local/state/ikeda`;
-	const tree: Record<string, string[]> = {
-		[`${state}/tmp`]: ["pi.own", "pi.live", "pi.dead"],
-		[`${state}/tmp/pi.own`]: ["srt-ca-own"],
-		[`${state}/tmp/pi.live`]: ["srt-ca-live"],
-		[`${state}/tmp/pi.dead`]: ["srt-ca-old", "other-file"],
+describe("residue of dead runs", () => {
+	const root = "/var/tmp/ikeda-1000";
+	const now = 1_000_000_000;
+	const old = now - 10 * 60_000;
+	const mtimes: Record<string, number> = {
+		[`${root}/pi.own`]: old,
+		[`${root}/pi.live`]: old,
+		[`${root}/pi.dead`]: old,
+		[`${root}/pi.young`]: now - 1000,
+		[`${root}/other`]: old,
 	};
-	const fs = { list: (dir: string) => tree[dir] ?? [], remove: () => undefined };
-
-	it("finds the CA directories of dead runs only, under ikeda's own temp root", { tags: ["conformance"] }, () => {
-		const input = { stateDir: state, piTmpDir: `${state}/tmp/pi.own/`, liveTmpDirs: new Set([`${state}/tmp/pi.live`]) };
-		expect(staleCaDirs(input, fs)).toEqual([`${state}/tmp/pi.dead/srt-ca-old`]);
+	const input = (live: () => ReadonlySet<string> | undefined, order: string[] = []) => ({
+		root,
+		own: `${root}/pi.own/`,
+		live,
+		now,
+		mtime: (path: string) => mtimes[path],
+		list: (dir: string) => {
+			order.push("list");
+			return dir === root ? Object.keys(mtimes).map((path) => path.slice(root.length + 1)) : [];
+		},
 	});
 
-	it("removes nothing when pi's TMPDIR is not ikeda's, or live processes cannot be known", () => {
-		expect(staleCaDirs({ stateDir: state, piTmpDir: "/tmp", liveTmpDirs: new Set() }, fs)).toEqual([]);
-		expect(staleCaDirs({ stateDir: state, piTmpDir: `${state}/tmp/pi.own`, liveTmpDirs: undefined }, fs)).toEqual([]);
+	it("names dead runs' pi temp directories only, never this one, a live one, or a just-made one", {
+		tags: ["conformance"],
+	}, () => {
+		expect(stalePiTmpDirs(input(() => new Set([`${root}/pi.live/`])))).toEqual([`${root}/pi.dead`]);
+	});
+
+	it("lists the pi temp directories before reading the live processes", { tags: ["conformance"] }, () => {
+		const order: string[] = [];
+		stalePiTmpDirs(
+			input(() => {
+				order.push("live");
+				return new Set();
+			}, order),
+		);
+		expect(order).toEqual(["list", "live"]);
+	});
+
+	it("names nothing when live processes cannot be known, or pi's TMPDIR is not the launcher's", () => {
+		expect(stalePiTmpDirs(input(() => undefined))).toEqual([]);
+		expect(stalePiTmpDirs({ ...input(() => new Set()), own: "/tmp" })).toEqual([]);
+	});
+
+	it("takes pi's TMPDIR for the launcher's only when it is a pi directory right under the root", () => {
+		expect(ownPiTmpDir(root, `${root}/pi.ab12CD34/`)).toBe(`${root}/pi.ab12CD34`);
+		expect(ownPiTmpDir(root, root)).toBeUndefined();
+		expect(ownPiTmpDir(root, `${root}/pi.x/sub`)).toBeUndefined();
+		expect(ownPiTmpDir(root, "/tmp")).toBeUndefined();
+		expect(ownPiTmpDir(root, `${root}/other`)).toBeUndefined();
+	});
+
+	const sessions = "/h/.ikeda-sandbox/sessions";
+	const anchors = "/h/.ikeda-sandbox/anchor";
+	it("names dead sessions' directories only: live by pi's anchor or by a command's TMPDIR inside", {
+		tags: ["conformance"],
+	}, () => {
+		const order: string[] = [];
+		const stale = staleSessionDirs({
+			sessions,
+			anchors,
+			own: `${sessions}/s1`,
+			list: () => {
+				order.push("list");
+				return ["s1", "s2", "s3", "s4"];
+			},
+			liveCwds: () => {
+				order.push("cwds");
+				return new Set([`${anchors}/s2`]);
+			},
+			liveTmpDirs: () => {
+				order.push("tmps");
+				return new Set([`${sessions}/s3/tmp`]);
+			},
+		});
+		expect(order).toEqual(["list", "cwds", "tmps"]);
+		expect(stale).toEqual([`${sessions}/s4`]);
+	});
+
+	it("names no session directory when live processes cannot be known", () => {
+		const base = { sessions, anchors, own: `${sessions}/s1`, list: () => ["s4"] };
+		expect(staleSessionDirs({ ...base, liveCwds: () => undefined, liveTmpDirs: () => new Set() })).toEqual([]);
+		expect(staleSessionDirs({ ...base, liveCwds: () => new Set(), liveTmpDirs: () => undefined })).toEqual([]);
+	});
+});
+
+describe("srt's unix socket paths", () => {
+	it("are within the limit for the launcher's temp directory under any HOME", { tags: ["conformance"] }, () => {
+		expect(socketPathProblems("/var/tmp/ikeda-4294967294/pi.abcdefgh", "linux")).toEqual([]);
+		expect(socketPathProblems("/private/var/tmp/ikeda-4294967294/pi.abcdefgh", "darwin")).toEqual([]);
+	});
+
+	it("close the session, naming the cause, when pi's TMPDIR is too long for them", { tags: ["conformance"] }, () => {
+		// The old layout under a 44-character HOME: the socket path came to 113 bytes.
+		const tmp = "/var/tmp/ikeda-realpi/ikeda-fake-home-uPvn1I/.local/state/ikeda/tmp/pi.abcdefgh";
+		const [problem] = socketPathProblems(tmp, "linux");
+		expect(problem).toContain(`${tmp}/${SRT_LONGEST_SOCKET}`);
+		expect(problem).toContain("114 bytes");
+		expect(problem).toContain("107");
+		expect(socketPathProblems("/x".repeat(35), "linux")).toEqual([]);
+		expect(socketPathProblems("/x".repeat(35), "darwin")).toHaveLength(1);
 	});
 });
 

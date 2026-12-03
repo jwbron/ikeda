@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { pinnedPiPath, stateDir } from "../../src/paths/state.ts";
+import { pinnedPiPath, piTmpRoot, stateDir } from "../../src/paths/state.ts";
 import { environmentProblems, isSecretName, isSecretVariable } from "../../src/startup/env.ts";
 import { NONCE_NAME, type ReadyFs, takeNonce, writeReady } from "../../src/startup/ready.ts";
 import { BROKER_OWNED_NAMES, namesToStrip } from "../../src/startup/secret-names.ts";
@@ -97,5 +97,10 @@ describe("state paths", () => {
 		expect(stateDir("/home/u", "linux")).toBe("/home/u/.local/state/ikeda");
 		expect(stateDir("/Users/u", "darwin")).toBe("/Users/u/Library/Application Support/ikeda");
 		expect(pinnedPiPath("/s", "1.7.0")).toBe("/s/pi/1.7.0/bin/pi");
+	});
+
+	it("puts the launcher's temp root in a short per-user directory that does not depend on HOME", () => {
+		expect(piTmpRoot("linux", 1000)).toBe("/var/tmp/ikeda-1000");
+		expect(piTmpRoot("darwin", 501)).toBe("/private/var/tmp/ikeda-501");
 	});
 });

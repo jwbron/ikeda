@@ -4,8 +4,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFakeHome, FAKE_MARK, type FakeHome } from "../fixtures/fake-home.ts";
+
+// A failed test may skip the reset below: srt's bridges must not outlive this worker.
+afterAll(() => SandboxManager.reset());
 
 describe("fake-home", () => {
 	let home: FakeHome | undefined;
