@@ -1,0 +1,11 @@
+variant=no-dwp runs=1 batch=1 deps={"errors":[],"warnings":[]}
+wrapped has: die-with-parent=false unshare-pid=true new-session=true apply-seccomp=true unshare-net=true
+DEBUG return0 at return: 854089 bwrap --new-session --unshare-net --bind /tmp/claude-http-73a69a9e9242c64b.sock /tmp/claude-http-73a69a9e9242c64b.sock --setenv SANDBOX_RUNTIME 1 --seten
+path=return: clean 0/1, all 7 escapees started in 1/1, survivors at return 1, markers by kind {}, exits 0, return ms median 124 max 124
+    PID    PPID STAT ELAPSED COMMAND
+ 854089    1662 Ss         3 bwrap
+
+pid 854089 pidns pid:[4026534547] children: 854093 socat ns=pid:[4026534547] kids=
+854094 socat ns=pid:[4026534547] kids=
+leftover processes killed at end: 1
+base removed: true

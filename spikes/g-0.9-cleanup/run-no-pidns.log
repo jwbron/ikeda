@@ -1,0 +1,6 @@
+variant=no-pidns runs=20 batch=10 deps={"errors":[],"warnings":[]}
+wrapped has: die-with-parent=true unshare-pid=false new-session=true apply-seccomp=true unshare-net=true
+path=return: clean 20/20, all 7 escapees started in 20/20, survivors at return 0, markers by kind {}, exits 0, return ms median 162 max 263
+path=abort: clean 0/20, all 7 escapees started in 20/20, survivors at return 220, markers by kind {"disown":20,"double":20,"envi":20,"holdout":20,"nohup":20,"setsid":20,"setsidf":20}, exits aborted, return ms median 600 max 717
+leftover processes killed at end: 80
+base removed: true

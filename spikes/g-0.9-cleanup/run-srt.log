@@ -1,0 +1,7 @@
+variant=srt runs=100 batch=10 deps={"errors":[],"warnings":[]}
+wrapped has: die-with-parent=true unshare-pid=true new-session=true apply-seccomp=true unshare-net=true
+control (unwrapped): survivors at return 7, files after 3 s: disown,disown.start,double,double.start,envi,envi.start,holdout,holdout.start,nohup,nohup.start,setsid,setsid.start,setsidf,setsidf.start
+path=return: clean 100/100, all 7 escapees started in 100/100, survivors at return 0, markers by kind {}, exits 0, return ms median 118 max 189
+path=abort: clean 100/100, all 7 escapees started in 100/100, survivors at return 0, markers by kind {}, exits aborted, return ms median 481 max 614
+leftover processes killed at end: 0
+base removed: true

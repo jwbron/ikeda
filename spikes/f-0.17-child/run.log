@@ -1,0 +1,36 @@
+fake model server 127.0.0.1:37947; temp base /tmp/ikeda-f017-4r0HYV; pi cli /home/jwies/repos/ikeda/spikes/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js
+== control-approve: flags --mode json -p --no-session --approve (handshake via entry)
+  exit 0; stdout lines 17; stderr ""
+  event order: session, entry_appended(project-extension-ran), entry_appended(ikeda-handshake), agent_start, turn_start, message_start(system), message_end(system), message_start(user), message_end(user), message_start(assistant), message_update, message_update, ...
+  handshake line index 2 (entry_appended(ikeda-handshake)), first assistant message_start index 9
+  handshake line reached the parent 34 ms before the first model request arrived
+  model requests to the local fake server: 1; first carries AGENTS.md marker true, APPEND_SYSTEM marker true, handshake value false
+  project extension loaded (file): true; its event seen: true
+  inet connects (strace): 37947 inet_addr("127.0.0.1")
+== gate: flags --mode json -p --no-session --no-approve --no-context-files (handshake via entry)
+  exit 0; stdout lines 16; stderr ""
+  event order: session, entry_appended(ikeda-handshake), agent_start, turn_start, message_start(system), message_end(system), message_start(user), message_end(user), message_start(assistant), message_update, message_update, message_update, ...
+  handshake line index 1 (entry_appended(ikeda-handshake)), first assistant message_start index 8
+  handshake line reached the parent 39 ms before the first model request arrived
+  model requests to the local fake server: 1; first carries AGENTS.md marker false, APPEND_SYSTEM marker false, handshake value false
+  project extension loaded (file): false; its event seen: false
+  inet connects (strace): 37947 inet_addr("127.0.0.1")
+== gate-message: flags --mode json -p --no-session --no-approve --no-context-files (handshake via message)
+  exit 0; stdout lines 17; stderr ""
+  event order: session, message_start(custom:ikeda-handshake), message_end(custom:ikeda-handshake), agent_start, turn_start, message_start(system), message_end(system), message_start(user), message_end(user), message_start(assistant), message_update, message_update, ...
+  handshake line index 1 (message_start(custom:ikeda-handshake)), first assistant message_start index 9
+  handshake line reached the parent 26 ms before the first model request arrived
+  model requests to the local fake server: 1; first carries AGENTS.md marker false, APPEND_SYSTEM marker false, handshake value true
+  project extension loaded (file): false; its event seen: false
+  inet connects (strace): 37947 inet_addr("127.0.0.1")
+== no-trust-flag: flags --mode json -p --no-session (handshake via entry)
+  exit 0; stdout lines 16; stderr ""
+  event order: session, entry_appended(ikeda-handshake), agent_start, turn_start, message_start(system), message_end(system), message_start(user), message_end(user), message_start(assistant), message_update, message_update, message_update, ...
+  handshake line index 1 (entry_appended(ikeda-handshake)), first assistant message_start index 8
+  handshake line reached the parent 33 ms before the first model request arrived
+  model requests to the local fake server: 1; first carries AGENTS.md marker true, APPEND_SYSTEM marker false, handshake value false
+  project extension loaded (file): false; its event seen: false
+  inet connects (strace): 37947 inet_addr("127.0.0.1")
+files pi left in the temp home: agent, agent/auth.json, agent/extensions, agent/models-store.json, agent/models.json, agent/extensions/ikeda-probe.ts
+auth.json (2 bytes) holds the fake --api-key: false; content: {}
+temp base removed: true

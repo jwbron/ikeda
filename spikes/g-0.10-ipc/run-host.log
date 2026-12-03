@@ -1,0 +1,28 @@
+mode=host node arch=arm64 apply-seccomp at /home/jwies/repos/ikeda/spikes/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/arm64/apply-seccomp: true
+marker pid 848746, srt host pid 848739, DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+PROBE whoami: pid=848752 pidns=pid:[4026531836] netns=net:[4026531833] seccomp=Seccomp: 0
+PROBE unix /run/user/1000/ikeda-g010-848739.sock: reached connect ok
+PROBE unix /tmp/ikeda-g010-848739/test.sock: reached connect ok
+PROBE unix @ikeda-g010-848739: reached connect ok
+PROBE unix /run/user/1000/bus: reached connect ok
+PROBE unix /run/user/1000/fr.emersion.kanshi.wayland-1: reached connect ok
+PROBE unix /run/user/1000/pipewire-0: reached connect ok
+PROBE unix /run/user/1000/pipewire-0-manager: reached connect ok
+PROBE unix /run/user/1000/wayland-1: reached connect ok
+PROBE unix /run/systemd/resolve/io.systemd.Resolve: reached connect ok
+PROBE unix /tmp/claude-http-11baf3380e1cdb34.sock: reached connect ok
+PROBE unix /tmp/srt-mux-831045-1.sock: reached connect ok
+PROBE unix /tmp/claude-http-96dfa4940992be23.sock: reached connect ok
+PROBE unix /tmp/srt-mux-829353-0.sock: reached connect ok
+PROBE unix /tmp/.X11-unix/X0: reached connect ok
+PROBE unix /tmp/.X11-unix/X0_: reached connect ok
+PROBE socketpair: reached (a connected AF_UNIX pair was created, it reaches nothing outside)
+PROBE dbus-send bus Ping (DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus): reached rc=0 method return time=1796277158.941910 sender=org.freedesktop.DBus -> destination=:1.3300 serial=4294967295 reply_serial=2 
+PROBE /proc/848746/environ: reached marker-found
+PROBE /proc/848739/environ: reached readable-no-marker
+PROBE ps eww marker: reached marker in 1 process(es) (ps sees 605 processes)
+PROBE scan /proc/*/environ for marker: reached in 1 of 605 pids
+PROBE getent hosts localhost: resolved rc=0 ::1             localhost localhost.localdomain localhost6 localhost6.localdomain6
+PROBE getent hosts _gateway: resolved rc=0 192.168.1.1     _gateway
+host-side accepts on own sockets: {"/run/user/1000/ikeda-g010-848739.sock":1,"/tmp/ikeda-g010-848739/test.sock":1,"@ikeda-g010-848739":1}
+cleanup: marker killed=true, test sockets removed=true

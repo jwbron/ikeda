@@ -1,0 +1,20 @@
+stub path /tmp/ikeda-g09c-12sD7I/work/absent-stub
+S1 normal: wrap, run, cleanup
+  after run, before cleanup: stub present(size=0)
+  after cleanup: stub absent
+S2 abandoned wrap: wrap B never run and never cleaned, then wrap C, run, cleanup
+  after C's cleanup: stub present(size=0) (count still held by B)
+  after a later normal command D: stub present(size=0)
+  after one extra cleanupAfterCommand for B: stub absent
+S3 wrap with an already-aborted signal
+  wrap threw: This operation was aborted
+  after next normal command: stub absent
+S4 abort mid-run through pi's exec (signal aborted at 300 ms), cleanup in finally
+  exec result {"exitCode":"aborted"}, stub absent
+S5 a long command F runs while a short command G wraps, runs, and cleans up
+  after G's cleanup, F still running: stub present(size=0)
+  F's write to the denied path: DENIED, after F's cleanup: stub absent
+S6 as S5, but G's cleanup is called twice (an unconditional extra cleanup)
+  after G's two cleanups, F still running: stub absent
+  F's write to the denied path: WROTE, host stub content: "x\n"
+base removed: true

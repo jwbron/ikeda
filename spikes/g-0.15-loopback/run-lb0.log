@@ -1,0 +1,17 @@
+allowLocalBinding=false
+A, one wrap binds and connects to itself:
+  self 127.0.0.1: bound port 41047, connected, got "pong"
+  self ::1: bound port 36367, connected, got "pong"
+  python self: b'hi'
+B, a server in wrap 1 (kept running) and a client in a later wrap 2:
+  wrap 2: netns net:[4026543434] | connect 52431: failed ECONNREFUSED
+  host:   failed ECONNREFUSED
+  wrap 1 output: netns net:[4026543359] | serve: listening on 127.0.0.1:52431 | serve: exiting
+C, a host listener on 127.0.0.1 is unreachable from a wrap:
+  host control: reached, got "pong"
+  wrap: connect 52432: failed ECONNREFUSED
+D, fallback: server and client in one wrap:
+  serve: listening on 127.0.0.1:52431
+  connect 52431: reached, got "pong"
+  connect 52431: reached, got "pong"
+  serve: exiting

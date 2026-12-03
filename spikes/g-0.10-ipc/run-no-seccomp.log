@@ -1,0 +1,30 @@
+mode=no-seccomp node arch=arm64 apply-seccomp at /home/jwies/repos/ikeda/spikes/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/arm64/apply-seccomp: true
+marker pid 851494, srt host pid 851484, DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+checkDependencies: {"errors":[],"warnings":[]}
+wrapped has: apply-seccomp=false unshare-net=true unshare-pid=true proc=true disable-userns=true
+PROBE whoami: pid=7 pidns=pid:[4026543356] netns=net:[4026543357] seccomp=Seccomp: 0
+PROBE unix /run/user/1000/ikeda-g010-851484.sock: reached connect ok
+PROBE unix /tmp/ikeda-g010-851484/test.sock: reached connect ok
+PROBE unix @ikeda-g010-851484: blocked connect: [Errno 111] Connection refused
+PROBE unix /run/user/1000/bus: reached connect ok
+PROBE unix /run/user/1000/fr.emersion.kanshi.wayland-1: reached connect ok
+PROBE unix /run/user/1000/pipewire-0: reached connect ok
+PROBE unix /run/user/1000/pipewire-0-manager: reached connect ok
+PROBE unix /run/user/1000/wayland-1: reached connect ok
+PROBE unix /run/systemd/resolve/io.systemd.Resolve: reached connect ok
+PROBE unix /tmp/claude-http-11baf3380e1cdb34.sock: reached connect ok
+PROBE unix /tmp/srt-mux-831045-1.sock: reached connect ok
+PROBE unix /tmp/claude-http-96dfa4940992be23.sock: reached connect ok
+PROBE unix /tmp/srt-mux-829353-0.sock: reached connect ok
+PROBE unix /tmp/.X11-unix/X0: reached connect ok
+PROBE unix /tmp/.X11-unix/X0_: reached connect ok
+PROBE socketpair: reached (a connected AF_UNIX pair was created, it reaches nothing outside)
+PROBE dbus-send bus Ping (DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus): reached rc=0 method return time=1796277161.820273 sender=org.freedesktop.DBus -> destination=:1.3302 serial=4294967295 reply_serial=2 
+PROBE /proc/851494/environ: blocked cat: /proc/851494/environ: No such file or directory
+PROBE /proc/851484/environ: blocked cat: /proc/851484/environ: No such file or directory
+PROBE ps eww marker: blocked marker absent (ps sees 10 processes)
+PROBE scan /proc/*/environ for marker: blocked in 0 of 10 pids
+PROBE getent hosts localhost: resolved rc=0 ::1             localhost localhost.localdomain localhost6 localhost6.localdomain6
+PROBE getent hosts _gateway: resolved rc=0 192.168.1.1     _gateway
+host-side accepts on own sockets: {"/run/user/1000/ikeda-g010-851484.sock":1,"/tmp/ikeda-g010-851484/test.sock":1,"@ikeda-g010-851484":0}
+cleanup: marker killed=true, test sockets removed=true

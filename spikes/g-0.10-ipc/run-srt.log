@@ -1,0 +1,38 @@
+mode=srt node arch=arm64 apply-seccomp at /home/jwies/repos/ikeda/spikes/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/arm64/apply-seccomp: true
+marker pid 851270, srt host pid 851262, DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+checkDependencies: {"errors":[],"warnings":[]}
+wrapped has: apply-seccomp=true unshare-net=true unshare-pid=true proc=true disable-userns=false
+PROBE whoami: pid=2 pidns=pid:[4026543430] netns=net:[4026543357] seccomp=Seccomp: 2
+PROBE unix /run/user/1000/ikeda-g010-851262.sock: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /tmp/ikeda-g010-851262/test.sock: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix @ikeda-g010-851262: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /run/user/1000/bus: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /run/user/1000/fr.emersion.kanshi.wayland-1: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /run/user/1000/pipewire-0: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /run/user/1000/pipewire-0-manager: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /run/user/1000/wayland-1: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /run/systemd/resolve/io.systemd.Resolve: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /tmp/claude-http-11baf3380e1cdb34.sock: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /tmp/srt-mux-831045-1.sock: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /tmp/claude-http-96dfa4940992be23.sock: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /tmp/srt-mux-829353-0.sock: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /tmp/.X11-unix/X0: blocked socket(): [Errno 1] Operation not permitted
+PROBE unix /tmp/.X11-unix/X0_: blocked socket(): [Errno 1] Operation not permitted
+PROBE socketpair: reached (a connected AF_UNIX pair was created, it reaches nothing outside)
+PROBE secret-tool lookup: blocked rc=1 secret-tool: Unable to create socket: Operation not permitted 
+PROBE dbus-send org.freedesktop.secrets Ping: blocked rc=1 Failed to open connection to "session" message bus: Failed to open socket: Operation not permitted 
+PROBE dbus-send bus Ping (DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus): blocked rc=1 Failed to open connection to "session" message bus: Failed to open socket: Operation not permitted 
+PROBE /proc/851270/environ: blocked cat: /proc/851270/environ: No such file or directory
+PROBE /proc/851262/environ: blocked cat: /proc/851262/environ: No such file or directory
+PROBE ps eww marker: blocked marker absent (ps sees 5 processes)
+PROBE scan /proc/*/environ for marker: blocked in 0 of 5 pids
+PROBE getent hosts localhost: resolved rc=0 ::1             localhost localhost.localdomain localhost6 localhost6.localdomain6
+PROBE getent hosts _gateway: failed rc=2 
+PROBE getent hosts example.com: failed rc=2 
+PROBE dig example.com: failed rc=9 ;; communications error to 127.0.0.53#53: connection refused
+PROBE dig @1.1.1.1 example.com: failed rc=9 ;; UDP setup with 1.1.1.1#53(1.1.1.1) for example.com failed: network unreachable.
+PROBE node dns.lookup example.com: failed EAI_AGAIN
+PROBE node dns.lookup localhost: resolved [{"address":"::1","family":6},{"address":"127.0.0.1","family":4}]
+PROBE node dns.resolve4 example.com: failed ECONNREFUSED
+host-side accepts on own sockets: {"/run/user/1000/ikeda-g010-851262.sock":0,"/tmp/ikeda-g010-851262/test.sock":0,"@ikeda-g010-851262":0}
+cleanup: marker killed=true, test sockets removed=true
