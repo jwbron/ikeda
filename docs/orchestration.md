@@ -21,6 +21,8 @@ Keep the repository presentable: the README and the GitHub About (description an
 
 Agents can stall on a permission prompt while the human is away. Check a running agent's transcript modification time when it has been quiet for 30 minutes, stop a stalled one, and relaunch it once with instructions to avoid prompts. If it stalls again, do the step directly and record that it was not independently reviewed.
 
+Keep `docs/ledger.md` current: every deviation from the plan or design and everything built that the plan does not cover gets an entry when it happens (id, phase, kind, security effect, source, decider, status), and loosenings are called out plainly. Builders, reviewers, and plan verifiers report deviations and extras, the orchestrator records them, and the docs keeper folds them into the docs and marks them folded.
+
 Keep this file current, including these instructions.
 
 ## Process per unit of work

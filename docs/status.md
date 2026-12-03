@@ -1,19 +1,19 @@
 ---
 title: "ikeda: status"
-status: updated 2026-12-03, after P0 on linux, P1, and P2a on linux
+status: updated 2026-12-03, after P0 on linux, P1, P2a on linux, and P2b on linux
 ---
 
 # ikeda: status
 
-This page says where the plan stands, in plain words. The detail lives in [problem.md](problem.md) (what ikeda must do), [design.md](design.md) (how), [plan.md](plan.md) (the phases and their tests, called gates), and the evidence files under [evidence/](evidence/F-0.1.md).
+This page says where the plan stands, in plain words. The detail lives in [problem.md](problem.md) (what ikeda must do), [design.md](design.md) (how), [plan.md](plan.md) (the phases and their tests, called gates), and the evidence files under [evidence/](evidence/F-0.1.md). Every place the build departs from the plan or design, everything built that the plan does not call for, and everything deferred is listed in [ledger.md](ledger.md), with its effect on security and who decided it.
 
 A gate is a test with a pass condition, and a gate passes only when its evidence file is committed. A finding (F-) records a fact and cannot fail. A fallback is the named plan B a gate takes when it fails.
 
 ## Where the plan is
 
-P0, the throwaway experiments (spikes) that check pi and srt (the sandbox) behave as the design assumes, is complete on linux. P1, the project skeleton and test tooling, is complete. P2a, every shell command inside srt, passed its gate on linux.
+P0, the throwaway experiments (spikes) that check pi and srt (the sandbox) behave as the design assumes, is complete on linux. P1, the project skeleton and test tooling, is complete. P2a, every shell command inside srt, passed its gate on linux. P2b, the file tools (read, write, edit, grep, find, ls) inside a worker in srt, passed its gate on linux, so no tool ikeda owns runs outside the sandbox now.
 
-Next is P2b: the file tools (read, write, edit, grep, find, ls) move into a worker inside srt. Until then those six tools still run in pi's own process, outside the sandbox.
+Next is P2c: the check that ikeda owns every built-in tool name, the modes, the channel brokers will use, and the service that holds state for a tree of sessions.
 
 Linux goes first. macos does not hold up linux (the human's call): the macos gates run whenever the human runs `spikes/macos-p0a` on the work Mac, and macos must pass them by P9, before ikeda replaces the old setup on that machine.
 
@@ -41,6 +41,8 @@ P1, skeleton: the launcher, policy files, session states, audit log, extension s
 
 G-2a.1, bash in the sandbox: passed on linux. Every `bash` call and `!` command runs inside srt, writes outside the project fail, credential files are unreadable, the environment holds only allowed names, npm, go, and cargo builds work, and a broken sandbox closes the session. A real pi run through the launcher confirmed it. Independent reviews found 22 problems, all fixed, most of them tightenings now in the design. [Evidence](evidence/G-2a.1.md), [real pi test](evidence/P2a-real-pi.md).
 
+G-2b.1, file tools in the sandbox: passed on linux with deviations. The six file tools run in a worker inside srt with pi's own results, every one of 66,800 scripted symlink swaps was refused, a 10,000-run random soak found no escape, a `.env` created mid-session is refused by every tool, and a crashed or hung worker restarts once and then closes the session. A correctness review found six problems, all fixed. [Evidence](evidence/G-2b.1.md).
+
 ## Fallbacks taken
 
 G-0.15 on linux: each sandboxed command gets its own private network, so a later command cannot reach a server an earlier one started. The background tool runs a server and its client in one command instead. [Evidence](evidence/G-0.15.md).
@@ -59,13 +61,21 @@ Until P5, the sandbox reaches only the package registries and git hosts in the p
 
 pi itself no longer runs in the project folder: each session runs from its own empty folder under `~/.ikeda-sandbox/anchor`, so srt leaves no placeholder files in the project. `/export` with no path writes there, and the file moves into the project when pi exits.
 
-A `HOME` path longer than 38 characters currently stops every session (srt's socket path gets too long). The human's own home is not affected, and a fix is in progress.
+Until P3a, a policy `denyWrite` entry on a path that does not exist yet does not stop bash. The file tools refuse it, but a shell command can create the path, because srt would otherwise leave an empty placeholder file in the project for the whole session. P3a's scan reverts such a file after the command. A deny on a path that already exists holds for bash too. This is a loosening against P2a ([ledger](ledger.md) L-061).
+
+grep and find need `rg` and `fd` (or `fdfind`) on pi's `PATH`. pi cannot download them inside the sandbox, so without them grep and find fail with pi's "not available" message.
+
+An edit no longer shows its diff preview while the call is pending, because pi would read the file outside the sandbox to draw it. The diff still shows in the result.
+
+The long-`HOME` failure found by the P2a real pi test is fixed: pi's private temp folder now lives under `/var/tmp/ikeda-<uid>`, and leftover temp folders from earlier runs are removed at startup.
 
 ## Waiting on the human
 
 G-0.1 to G-0.5a, the macos gates (keychain, process info, process cleanup, TLS, DNS, local IPC): run `spikes/macos-p0a` on the work Mac. Not blocking linux.
 
 The macos halves of G-0.7, G-0.12, G-0.13, and G-0.15: run on the work Mac with the same spike. Not blocking linux.
+
+Independent agent security reviews of two commits are owed: the P2a follow-up (45cb47a) and P2b (11e3209). Reviewer agents stalled on permission prompts while the machine was unattended, so the orchestrator reviewed both directly ([ledger](ledger.md) L-058 and L-075).
 
 About 240 orphaned srt socat processes from killed spike runs on 2026-12-02 are still running (sockets /tmp/claude-http-*.sock, reparented to the systemd user manager). They were left alone for the human to remove.
 
@@ -92,6 +102,7 @@ By the orchestrator, 2026-12-02 and 2026-12-03, each resting on evidence:
 - Python code that passes `certifi.where()` directly as its certificate file is unsupported inside the sandbox ([G-0.11](evidence/G-0.11.md)).
 - Each session gets its own runtime folder, pnpm's store is set by `pnpm_config_store_dir`, and tool data that would go to `~/.local/share` goes under ikeda's sandbox folder ([G-0.11](evidence/G-0.11.md), [G-0.12](evidence/G-0.12.md)).
 - From the P2a reviews ([G-2a.1](evidence/G-2a.1.md)): a relative `PATH` entry stops startup, each session runs from its own anchor folder, pi's whole agent folder is hidden from the sandbox, toolchain caches stay shared between sessions with their settings files locked, widening never opens a protected path, `.git/config` is read-only until P3a, and a process that cannot be killed closes the session and keeps srt's count held.
+- From P2b ([G-2b.1](evidence/G-2b.1.md)): tool calls run in a separate thread so a long edit never looks like a hung worker, the worker holds srt's count for the whole session, so absent write denies reach srt only inside git folders (the loosening above, until P3a), the worker's own deny list is refreshed whenever the secret-file index is rebuilt, grep and find are rewritten from pi's code with denied files skipped and a notice, and the macos worker waits for P3b.
 
 ## Open questions for the human
 

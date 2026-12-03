@@ -59,7 +59,9 @@ The threat model covers a well-meaning agent that cuts corners and prompt inject
 
 In development, linux first. P0, the spikes that check pi and srt behave as the design assumes, is complete on linux: every gate passed or took its named fallback, with evidence under [docs/evidence/](docs/evidence/). For example, the file worker inside srt served a 10 KB read in a median of 0.95 ms, and srt's own home-wide secret-file search took 17 s per command, so ikeda builds its own index instead (about 1.4 s for 1.97 million entries at session start). P1, the skeleton and test tooling, is complete.
 
-P2a passed on linux: every `bash` call and `!` command now runs inside srt, verified in a real pi session started through the launcher. Until P5 the sandbox reaches only the configured package registries and git hosts, and only to read. Until P2b the file tools (read, write, edit, grep, find, ls) still run in pi's own process, so ikeda is not yet safe to use. P2b, the file worker, is next.
+P2a passed on linux: every `bash` call and `!` command now runs inside srt, verified in a real pi session started through the launcher. P2b passed on linux: the file tools (read, write, edit, grep, find, ls) run in a worker inside srt, and every one of 66,800 scripted symlink swaps was refused. Until P5 the sandbox reaches only the configured package registries and git hosts, and only to read. Until P3a's post-command scan, a shell command can create a protected file or a path the policy denies when that path does not exist yet, so ikeda is not yet ready for daily use. P2c (tool ownership, modes, and the broker channel) is next.
+
+Every place the build departs from the plan or the design, everything built beyond the plan, and everything deferred is recorded in [docs/ledger.md](docs/ledger.md), with its effect on security. Loosenings are listed first.
 
 macos follows. Its gates run on a managed Mac when the human chooses, they do not block the linux build, and macos must pass them before ikeda replaces the old setup there. Two macos questions are open (keychain access through srt's profile, and loopback isolation).
 
@@ -67,7 +69,7 @@ The current gate-by-gate picture, and what waits on the human, is in [docs/statu
 
 ## Built on
 
-pi 1.7.0, pinned exactly, and planned to be installed at a fixed path the sandbox cannot write. srt (sandbox-runtime) 0.0.83, pinned exactly. typebox 1.3.27. node 22.19 or later, with no build step. On linux, bubblewrap (`bwrap`) and srt's seccomp helper, whose absence is designed to stop startup. On macos, Seatbelt through srt, and setup there must need no admin rights beyond what Homebrew needs.
+pi 1.7.0, pinned exactly, and planned to be installed at a fixed path the sandbox cannot write. srt (sandbox-runtime) 0.0.83, pinned exactly. typebox 1.3.27. node 22.19 or later, with no build step. On linux, bubblewrap (`bwrap`) and srt's seccomp helper, whose absence is designed to stop startup. grep and find need ripgrep (`rg`) and fd (`fd` or `fdfind`) on the host `PATH`. On macos, Seatbelt through srt, and setup there must need no admin rights beyond what Homebrew needs.
 
 Only the human bumps pins. A pi upgrade is meant to be one pin bump and one conformance run per platform.
 
@@ -83,6 +85,7 @@ The docs form a chain, and each link traces to the one before it: the problem st
 - [docs/design.md](docs/design.md): the approach, the two planes, the security model with its residual risks, decisions, and open questions.
 - [docs/plan.md](docs/plan.md): phases P0 to P10, their gates, and fallbacks.
 - [docs/status.md](docs/status.md): where the plan stands, in one page.
+- [docs/ledger.md](docs/ledger.md): every deviation from the plan or design, every extra, and everything deferred, with its security effect and status.
 - [docs/evidence/](docs/evidence/): one file per gate or finding, with the commands and measurements behind it.
 - [docs/reference/pi-and-srt-notes.md](docs/reference/pi-and-srt-notes.md): pi and srt facts, each marked verified, refuted, or unverified.
 - [docs/future/swarms.md](docs/future/swarms.md): ideas for later, not planned.
