@@ -14,7 +14,7 @@
 	"scripts": {
 		"setup": "npm ci --ignore-scripts && git config core.hooksPath .githooks",
 		"check": "biome ci . && tsc -p tsconfig.json && node scripts/check-boundaries.mjs && node scripts/check-pins.mjs && node scripts/check-prose.mjs && vitest run --project unit --project plugin",
-		"check:all": "npm run check && vitest run --project rpc --project srt && npm audit && node scripts/check-secrets.mjs",
+		"check:all": "npm run check && vitest run --project rpc --project srt && node scripts/check-audit.mjs && node scripts/check-secrets.mjs",
 		"check:pi": "vitest run --project unit --project plugin --project rpc --project srt --tags-filter conformance",
 		"fix": "biome check --write ."
 	},

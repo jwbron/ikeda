@@ -82,3 +82,11 @@ macos loopback: on macos, letting a command open local ports (`allowLocalBinding
 F-0.16, pasted text: pi merges a paste into the typed message, so a paste the heuristics miss counts as the human's own words. The orchestrator chose to accept that (above). The alternative is requiring an explicit `/ikeda grant` before anything leaves the machine.
 
 Not yet decided by anyone: srt's ask callback is not told which command opened a connection, so when commands run in parallel the first request to a new host cannot be pinned to one tool call ([F-0.1](evidence/F-0.1.md)). P5 must pick an answer.
+
+## For the human after the build
+
+These wait until the build is done, as the human asked on 2026-12-03.
+
+Dev servers in the browser: on linux each command has its own network namespace, so the human cannot open a server the agent started. Proposed: a host-side port forward the human asks for by port, after cutover. Alternative: accept it as a v0 limit.
+
+Typed text and pastes (F-0.16): the orchestrator chose pi's `input` event as the source of typed text, with pastes detected only by heuristics (fenced blocks, quoted lines, blocks over 40 lines move to the untrusted section). The human may prefer to stop for a decision instead.

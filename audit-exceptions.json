@@ -1,0 +1,40 @@
+{
+	"exceptions": [
+		{
+			"package": "cross-spawn",
+			"advisory": "GHSA-ghv9-86vm-4v8m",
+			"reason": "The flaw affects only Windows batch files, and ikeda runs only on linux and macos.",
+			"expires": { "@earendil-works/pi-coding-agent": "1.7.0" }
+		},
+		{
+			"package": "minimatch",
+			"advisory": "GHSA-cf2h-pxjq-68xw",
+			"reason": "The worst case is a crafted glob slowing pi, and ikeda never uses minimatch for a deny decision.",
+			"expires": { "@earendil-works/pi-coding-agent": "1.7.0" }
+		},
+		{
+			"package": "minimatch",
+			"advisory": "GHSA-c859-jr93-m5j4",
+			"reason": "The worst case is a crafted glob slowing pi, and ikeda never uses minimatch for a deny decision.",
+			"expires": { "@earendil-works/pi-coding-agent": "1.7.0" }
+		},
+		{
+			"package": "minimatch",
+			"advisory": "GHSA-hqmv-qgp3-jx75",
+			"reason": "The worst case is a crafted glob slowing pi, and ikeda never uses minimatch for a deny decision.",
+			"expires": { "@earendil-works/pi-coding-agent": "1.7.0" }
+		},
+		{
+			"package": "zod",
+			"advisory": "GHSA-mrhx-c7xc-m3w5",
+			"reason": "srt validates only ikeda's own config and the SDKs (software development kits) validate only API responses, and the fix needs zod 4, which srt does not support.",
+			"expires": { "@earendil-works/pi-coding-agent": "1.7.0", "@anthropic-ai/sandbox-runtime": "0.0.83" }
+		},
+		{
+			"package": "@stablelib/ed25519",
+			"advisory": "GHSA-x3ff-w252-2g7j",
+			"reason": "It is reached only through webhook signature verification in the anthropic SDK, which neither pi nor ikeda uses.",
+			"expires": { "@earendil-works/pi-coding-agent": "1.7.0" }
+		}
+	]
+}

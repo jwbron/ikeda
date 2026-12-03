@@ -8,7 +8,7 @@ ikeda is one pi package that runs pi on the host in auto mode with every shell c
 
 ## Read order
 
-`docs/problem.md` (requirements R-1 to R-12), then `docs/design.md` (approach, guarantees, decisions, open questions with defaults), then `docs/plan.md` (phases, gates, deliverables). `docs/status.md` is the one-page summary of where the plan stands. `docs/reference/pi-and-srt-notes.md` holds pi and srt facts the plan relies on, each marked verified, refuted, or unverified. Each doc traces to the one before it. A change that would alter a requirement or a design decision updates that doc first, in the same commit or an earlier one.
+If you are resuming interrupted work, read "Picking up the work" below first. `docs/problem.md` (requirements R-1 to R-12), then `docs/design.md` (approach, guarantees, decisions, open questions with defaults), then `docs/plan.md` (phases, gates, deliverables). `docs/status.md` is the one-page summary of where the plan stands. `docs/reference/pi-and-srt-notes.md` holds pi and srt facts the plan relies on, each marked verified, refuted, or unverified. Each doc traces to the one before it. A change that would alter a requirement or a design decision updates that doc first, in the same commit or an earlier one.
 
 ## Status
 
@@ -23,6 +23,16 @@ There is no CI, ever. Every check runs on a developer machine, and the pasted ta
 ## Working on the plan
 
 Work happens on `main`, one logical change per commit, each passing `npm run check`. Name the phase you are on in your first message, read the design sections the phase implements, and write the failing test first. A gate passes only when its evidence is committed under `docs/evidence/<gate>.md`. A failed gate takes its named fallback with the design doc updated, or stops for the human.
+
+## Picking up the work
+
+The build is run by an orchestrating agent that delegates to builder, reviewer, verifier, and docs agents. If you are taking over (after a crash, a context reset, or a new session), do this before anything else.
+
+Read `docs/orchestration.md` first. It holds the human's standing instructions for the orchestrator, the per-unit process, what is committed, what is uncommitted and whose it is, what was running, the next steps, and decisions not yet folded into the docs. Then read `docs/status.md` for the human-facing view, including the questions parked for after the build.
+
+Reconcile that file with reality: `git log --oneline -15`, `git status --short`, and `npm run check`. Uncommitted files belong to the unit named in `docs/orchestration.md`. Agents that were running are gone, so treat their files as unreviewed work in progress: rerun their tests, send them through an independent review, and only then commit. Never discard uncommitted work without the human's say.
+
+Follow the standing instructions in `docs/orchestration.md`, update it at every step, and commit with explicit paths only (the pre-commit hook runs `npm run check` over the whole tree, so a commit waits until in-progress work passes).
 
 ## Conventions
 
