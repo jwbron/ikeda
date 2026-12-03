@@ -57,7 +57,9 @@ The threat model covers a well-meaning agent that cuts corners and prompt inject
 
 ## Status
 
-In development, linux first. Phase P0, the spikes that check pi and srt behave as the design assumes, is nearly done on linux: the gates recorded so far passed or took their named fallbacks, with evidence under [docs/evidence/](docs/evidence/), and the TLS client and cache redirection results are being written up (their cargo and go parts are not run yet). For example, the file worker inside srt served a 10 KB read in a median of 0.95 ms, and srt's own home-wide secret-file search took 17 s per command, so ikeda builds its own index instead (about 1.4 s for 1.97 million entries at session start). P1, the skeleton and test tooling, is largely committed, and work on P2a, bash in the sandbox, has begun.
+In development, linux first. P0, the spikes that check pi and srt behave as the design assumes, is complete on linux: every gate passed or took its named fallback, with evidence under [docs/evidence/](docs/evidence/). For example, the file worker inside srt served a 10 KB read in a median of 0.95 ms, and srt's own home-wide secret-file search took 17 s per command, so ikeda builds its own index instead (about 1.4 s for 1.97 million entries at session start). P1, the skeleton and test tooling, is complete.
+
+P2a passed on linux: every `bash` call and `!` command now runs inside srt, verified in a real pi session started through the launcher. Until P5 the sandbox reaches only the configured package registries and git hosts, and only to read. Until P2b the file tools (read, write, edit, grep, find, ls) still run in pi's own process, so ikeda is not yet safe to use. P2b, the file worker, is next.
 
 macos follows. Its gates run on a managed Mac when the human chooses, they do not block the linux build, and macos must pass them before ikeda replaces the old setup there. Two macos questions are open (keychain access through srt's profile, and loopback isolation).
 

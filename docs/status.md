@@ -1,6 +1,6 @@
 ---
 title: "ikeda: status"
-status: updated 2026-12-03, after the linux results of G-0.9, G-0.10, G-0.13, G-0.14, G-0.15, and F-0.17, and the P1 tooling
+status: updated 2026-12-03, after P0 on linux, P1, and P2a on linux
 ---
 
 # ikeda: status
@@ -11,13 +11,11 @@ A gate is a test with a pass condition, and a gate passes only when its evidence
 
 ## Where the plan is
 
-Phase P0, the throwaway experiments (spikes) that check pi and srt (the sandbox) behave as the design assumes, before any real code is written.
+P0, the throwaway experiments (spikes) that check pi and srt (the sandbox) behave as the design assumes, is complete on linux. P1, the project skeleton and test tooling, is complete. P2a, every shell command inside srt, passed its gate on linux.
 
-Linux goes first. macos no longer holds up linux (the human's call): the macos gates run whenever the human runs `spikes/macos-p0a` on the work Mac, and macos must pass them by P9, before ikeda replaces the old setup on that machine.
+Next is P2b: the file tools (read, write, edit, grep, find, ls) move into a worker inside srt. Until then those six tools still run in pi's own process, outside the sandbox.
 
-Linux P0b: G-0.9 and G-0.10 passed, G-0.13, G-0.14, and G-0.15 took their fallbacks, and F-0.17 is recorded. G-0.8 (file worker), G-0.11 (TLS clients), and G-0.12 (cache redirection) are still being written up.
-
-P1, the project skeleton, has started: the tooling, check scripts, hooks, and test layout are committed.
+Linux goes first. macos does not hold up linux (the human's call): the macos gates run whenever the human runs `spikes/macos-p0a` on the work Mac, and macos must pass them by P9, before ikeda replaces the old setup on that machine.
 
 ## Done
 
@@ -27,11 +25,21 @@ G-0.6, sandboxing each shell command: passed on linux. Parallel tool calls each 
 
 G-0.7, the network proxy, linux half: passed with two changes. ikeda refuses raw IP addresses and `localhost` names itself, and broker hostnames go through srt's `network.resolve` hook. [Evidence](evidence/G-0.7.md).
 
+G-0.8, the file worker: passed on linux. Results match pi's own tools, no symlink swap got out in tens of thousands of tries, and a 10 KB read takes about 1 ms. The worker now opens files relative to a checked parent folder, because the plan's original order let a new file land outside the project. [Evidence](evidence/G-0.8.md).
+
 G-0.9, process cleanup on linux: passed. No process a command starts survives, whether the command ends or is aborted. [Evidence](evidence/G-0.9.md).
 
 G-0.10, IPC, other processes, and DNS on linux: passed. All of it depends on srt's seccomp helper, so its absence stops startup. [Evidence](evidence/G-0.10.md).
 
+G-0.11, TLS clients on linux: passed for curl, git, node, npm, pnpm, python, pip, and uv. Python code that hands `certifi.where()` straight to the TLS library cannot reach the network inside the sandbox, and is unsupported. [Evidence](evidence/G-0.11.md).
+
+G-0.12, cache redirection on linux: passed once pnpm got two more settings (its store location and a per-session runtime folder). go and cargo were checked in P2a and write nothing to the home directory. [Evidence](evidence/G-0.12.md).
+
 F-0.17, subagent startup: `--no-approve` and `--no-context-files` keep the project's `.pi/` and `AGENTS.md` out of a subagent, so spawning one never needs a prompt. The subagent proves ikeda loaded with a hidden session entry the model never sees. [Evidence](evidence/F-0.17.md).
+
+P1, skeleton: the launcher, policy files, session states, audit log, extension skeleton, check scripts, git hooks, and test layers are committed.
+
+G-2a.1, bash in the sandbox: passed on linux. Every `bash` call and `!` command runs inside srt, writes outside the project fail, credential files are unreadable, the environment holds only allowed names, npm, go, and cargo builds work, and a broken sandbox closes the session. A real pi run through the launcher confirmed it. Independent reviews found 22 problems, all fixed, most of them tightenings now in the design. [Evidence](evidence/G-2a.1.md), [real pi test](evidence/P2a-real-pi.md).
 
 ## Fallbacks taken
 
@@ -41,23 +49,31 @@ G-0.13 on linux: letting srt search the whole home directory for secret files to
 
 G-0.14 on linux: comparing the whole repository before and after each command took up to 2.1 s. The scan now checks only changed directories, with a full pass every 20 commands, run between commands. [Evidence](evidence/G-0.14.md).
 
+## Heads-up for the human
+
+Relative PATH entries now stop startup. If pi's `PATH` holds `.` or an empty entry (a stray `::` or a trailing `:`), the session closes at start with a message naming the entry, because a file the agent writes in the project could then run on the host. Fix `PATH` and start again.
+
+Until P3a, git commands that change `.git/config` (`git push -u`, `git checkout --track`, `git remote add`, submodule setup) fail inside the sandbox. Run them from your own terminal for now.
+
+Until P5, the sandbox reaches only the package registries and git hosts in the policy, and only to read. Other hosts are refused.
+
+pi itself no longer runs in the project folder: each session runs from its own empty folder under `~/.ikeda-sandbox/anchor`, so srt leaves no placeholder files in the project. `/export` with no path writes there, and the file moves into the project when pi exits.
+
+A `HOME` path longer than 38 characters currently stops every session (srt's socket path gets too long). The human's own home is not affected, and a fix is in progress.
+
 ## Waiting on the human
 
 G-0.1 to G-0.5a, the macos gates (keychain, process info, process cleanup, TLS, DNS, local IPC): run `spikes/macos-p0a` on the work Mac. Not blocking linux.
 
-G-0.7 macos half: run on the work Mac with the same spike. Not blocking linux.
+The macos halves of G-0.7, G-0.12, G-0.13, and G-0.15: run on the work Mac with the same spike. Not blocking linux.
 
-`npm audit` reports 8 advisories in the pinned pi and srt dependencies (cross-spawn, minimatch, zod with no fix yet, @stablelib). Only a pin bump fixes them, and pins are the human's, so `npm run check:all` fails today.
-
-gitleaks is not installed on this machine, so `npm run check:all` cannot pass here until the human installs it.
-
-cargo and go are not installed on the linux machine, so their checks (the G-0.7 go client, the cargo and go parts of G-0.11 and G-0.12) are not run. Installing them is the human's step.
+About 240 orphaned srt socat processes from killed spike runs on 2026-12-02 are still running (sockets /tmp/claude-http-*.sock, reparented to the systemd user manager). They were left alone for the human to remove.
 
 ## Decisions so far
 
-By the human, 2026-12-02: the requirements in problem.md, the answers recorded in design.md "Decisions" (one package on main, agent config edits always prompt, no lane for default-branch pushes, Go on macos unsupported in v0), and that macos does not block linux.
+By the human, 2026-12-02: the requirements in problem.md, the answers recorded in design.md "Decisions" (one package on main, agent config edits always prompt, no lane for default-branch pushes, Go on macos unsupported in v0), and that macos does not block linux. On 2026-12-03 the human approved six `npm audit` advisories in the pinned pi and srt dependencies as exceptions in `audit-exceptions.json`, each expiring with its pins, and `npm run check:all` checks against that list.
 
-By the orchestrator, 2026-12-02, each resting on evidence:
+By the orchestrator, 2026-12-02 and 2026-12-03, each resting on evidence:
 
 - The sandbox wrap happens in the bash tool's `operations.exec`, because pi's spawn hook cannot wait for srt ([G-0.6](evidence/G-0.6.md)).
 - Every wrap passes the full allow and deny lists, and srt's cleanup is called exactly once for each wrap that counted, because a second call can lift another running command's deny ([G-0.6](evidence/G-0.6.md) review, [G-0.9](evidence/G-0.9.md)).
@@ -70,8 +86,12 @@ By the orchestrator, 2026-12-02, each resting on evidence:
 - ikeda never gives srt a home-wide file pattern, builds its own list of secret files in the background, and the launcher refuses a changed `HOME` ([G-0.13](evidence/G-0.13.md)).
 - ikeda does not ask srt to block not-yet-existing files such as `.envrc` in the working tree, because srt does that with empty placeholder files a `git add -A` would pick up. The scan catches them instead, so the first dogfood day moves after the scan is built (P3a) ([G-0.13](evidence/G-0.13.md) review).
 - The scan's full pass runs between commands, not during one ([G-0.14](evidence/G-0.14.md)).
-- srt keeps its TLS signing key in pi's temp directory, so ikeda gives pi a private temp directory and hides it from the sandbox. Node's proxy switch is set on macos too, since srt does not set it there (macos spike kit).
+- srt keeps its TLS signing key in pi's temp directory, so ikeda gives pi a private temp directory, hides it from the sandbox, and removes keys killed runs left behind. Node's proxy switch is set on macos too, since srt does not set it there (macos spike kit, [G-0.11](evidence/G-0.11.md) review).
 - typebox is the `typebox` package 1.3.27, the one pi uses, and install scripts are off in `.npmrc`.
+- The file worker opens files relative to a checked parent folder, never blocks on a special file such as a FIFO, and grep and find refuse secret file names even when named directly ([G-0.8](evidence/G-0.8.md) review).
+- Python code that passes `certifi.where()` directly as its certificate file is unsupported inside the sandbox ([G-0.11](evidence/G-0.11.md)).
+- Each session gets its own runtime folder, pnpm's store is set by `pnpm_config_store_dir`, and tool data that would go to `~/.local/share` goes under ikeda's sandbox folder ([G-0.11](evidence/G-0.11.md), [G-0.12](evidence/G-0.12.md)).
+- From the P2a reviews ([G-2a.1](evidence/G-2a.1.md)): a relative `PATH` entry stops startup, each session runs from its own anchor folder, pi's whole agent folder is hidden from the sandbox, toolchain caches stay shared between sessions with their settings files locked, widening never opens a protected path, `.git/config` is read-only until P3a, and a process that cannot be killed closes the session and keeps srt's count held.
 
 ## Open questions for the human
 
