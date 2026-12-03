@@ -1,0 +1,7 @@
+root=/home/jwies/repos/agent-settings entries indexed=270669 directories=42885 .git/config files=67 (node_modules pruned, symlinks not followed)
+full index (one walk): n=30 p50=935.7 ms p95=1093.3 ms max=1101.1 ms
+full before-and-after (two walks + diff): n=30 p50=1977.5 ms p95=2147.9 ms max=2153.8 ms (last diff 0 changes)
+async before-and-after (UV_THREADPOOL_SIZE=4): n=30 p50=5439.3 ms p95=5598.0 ms max=5603.7 ms (last diff 0 changes)
+.git/config compare (67 files): n=30 p50=0.2 ms p95=0.4 ms max=0.6 ms
+incremental scan (lstat every directory): n=38 p50=66.7 ms p95=75.1 ms max=82.9 ms
+fallback per command (before + after + .git/config compare, full walk every 20th): n=40 p50=131.3 ms p95=145.7 ms max=1085.5 ms

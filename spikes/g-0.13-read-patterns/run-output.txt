@@ -1,0 +1,26 @@
+host: 7.3.4-401.asahi.fc45.aarch64+16k node v22.23.1 home entries via fixture dir /home/jwies/ikeda-g013-oRHPbP
+wrap baseline (no denyRead): n=30 p50=12.1 ms p95=21.9 ms max=23.1 ms
+wrap 10 deny patterns: n=30 p50=17138.7 ms p95=17526.3 ms max=17603.6 ms
+wrap 10 deny patterns + 6 exempt allowRead globs: n=5 p50=35005.0 ms p95=35427.5 ms max=35427.5 ms
+index build: n=10 p50=1412.1 ms p95=1426.8 ms max=1426.8 ms, entries=1971646, unreadable dirs=0, matches=11 (paths not printed)
+wrap 11 concrete paths from the index: n=30 p50=13.7 ms p95=20.6 ms max=29.3 ms
+asymmetry run (exit 0):
+  PRESENT_DENIED
+  FIXTURE_EXEMPT=1
+  EXEMPT_READABLE
+  FIXTURE_LATE=1
+  LATE_READABLE
+  FIXTURE_INSIDE=1
+  INSIDE_CREATED_READABLE
+  cat: /home/jwies/ikeda-g013-oRHPbP/present/.env: Permission denied
+stub run (exit 0):
+  ENVRC_DENIED
+  PI_DENIED
+  OTHER_WRITTEN
+  /usr/bin/bash: line 1: /home/jwies/ikeda-g013-oRHPbP/repo/.envrc: Permission denied
+  mkdir: cannot create directory ‘/home/jwies/ikeda-g013-oRHPbP/repo/.pi’: Not a directory
+  host before wrap: [false,false]  after wrap: [false,false]
+  host after command, before cleanupAfterCommand: ["file size 0","file size 0"]
+  host after cleanupAfterCommand: [false,false] (exists?) for /home/jwies/ikeda-g013-oRHPbP/repo/.envrc, /home/jwies/ikeda-g013-oRHPbP/repo/.pi
+  git status --porcelain after cleanup: "?? .env\n?? other"
+node run.mjs  761.22s user 107.07s system 117% cpu 12:20.57 total

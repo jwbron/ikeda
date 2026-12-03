@@ -1,0 +1,7 @@
+root=/home/jwies/repos/egg entries indexed=26425 directories=3381 .git/config files=1 (node_modules pruned, symlinks not followed)
+full index (one walk): n=30 p50=63.6 ms p95=72.1 ms max=82.6 ms
+full before-and-after (two walks + diff): n=30 p50=142.5 ms p95=158.9 ms max=160.2 ms (last diff 0 changes)
+async before-and-after (UV_THREADPOOL_SIZE=4): n=30 p50=379.1 ms p95=446.8 ms max=462.3 ms (last diff 0 changes)
+.git/config compare (1 files): n=30 p50=0.0 ms p95=0.4 ms max=0.7 ms
+incremental scan (lstat every directory): n=38 p50=2.9 ms p95=7.3 ms max=11.6 ms
+fallback per command (before + after + .git/config compare, full walk every 20th): n=40 p50=5.9 ms p95=16.3 ms max=69.4 ms

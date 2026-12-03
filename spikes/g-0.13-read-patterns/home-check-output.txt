@@ -1,0 +1,14 @@
+os.homedir()=/tmp/ikeda-g013-fakehome-qUnHvM (HOME=/tmp/ikeda-g013-fakehome-qUnHvM)
+os.userInfo().homedir (getpwuid)=/home/jwies
+wrap took 33.0 ms (fake home walk)
+wrapped string names fake home: true, names real home convenience dir: false
+HOME inside=/tmp/ikeda-g013-fakehome-qUnHvM
+FAKE_SSH_DENIED
+FAKE_ENV_DENIED
+FIXTURE_REAL_HOME_ENV=1
+REAL_HOME_ENV_READABLE
+FAKE_NPM_LOGS_WRITABLE
+FAKE_CLAUDE_DEBUG_WRITABLE
+cat: /tmp/ikeda-g013-fakehome-qUnHvM/.ssh/fixture_key: No such file or directory
+cat: /tmp/ikeda-g013-fakehome-qUnHvM/proj/.env: Permission denied
+child exit 0
