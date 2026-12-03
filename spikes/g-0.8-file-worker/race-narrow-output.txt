@@ -1,0 +1,45 @@
+open order: verified parent descriptor, create after walk 2
+profile narrow: srt allowWrite = race/root, worker-tmp; worker roots = race/root, worker-tmp
+baseline read: ok, median round trip 596 us, soak delay window 0 to 894 us
+baseline write-existing: ok, median round trip 150 us, soak delay window 0 to 224 us
+baseline write-new: ok, median round trip 184 us, soak delay window 0 to 276 us
+baseline edit: ok, median round trip 427 us, soak delay window 0 to 641 us
+baseline ls: ok, median round trip 288 us, soak delay window 0 to 432 us
+
+deterministic swaps:
+  read: 22 pause points x 4 components, 8800/8800 refused
+  write-existing: 22 pause points x 4 components, 8800/8800 refused
+  write-new: 20 pause points x 4 components, 8000/8000 refused
+  edit: 22 pause points x 4 components, 8800/8800 refused
+  ls: 20 pause points x 3 components, 6000/6000 refused
+deterministic total: 40400/40400 refused (600 of them by the kernel first, EROFS), 0 escapes, 0 point and component pairs not reached, 48.0 s
+
+swap and swap back, every ordered pair of pause points, 10 runs each:
+  read: 9240 runs, 6300 refused, the rest completed
+  write-existing: 9240 runs, 6300 refused, the rest completed
+  write-new: 7600 runs, 3760 refused, the rest completed
+  edit: 9240 runs, 6300 refused, the rest completed
+  ls: 5700 runs, 3760 refused, the rest completed
+swap and swap back total: 41020 runs, 26420 refused, 0 escapes, 45.8 s
+
+random-timing soak, 10000 runs:
+  outcomes: 7487 refused, 1422 completed on the inside file (swap landed after the checks), 1091 other errors
+    105 x edit: Could not edit file: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22
+    60 x ls: Path not found: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1
+    50 x ls: ENOENT: no such file or directory, stat '<path>'
+    108 x ls: Cannot read directory: ENOENT: no such file or directory, lstat '<path>'
+    127 x edit: ENOENT: no such file or directory, lstat '<path>'
+    48 x ls: Cannot read directory: ENOENT: no such file or directory, scandir '<path>'
+    51 x read: ENOENT: no such file or directory, open '<path>'
+    75 x edit: ENOENT: no such file or directory, open '<path>'
+    19 x ls: ENOENT: no such file or directory, lstat '<path>'
+    92 x write-existing: ENOENT: no such file or directory, open '<path>'
+    58 x ls: Not a directory: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b
+    41 x write-new: ENOENT: no such file or directory, open '<path>'
+    157 x read: ENOENT: no such file or directory, lstat '<path>'
+    34 x read: ENOENT: no such file or directory, access '<path>'
+    53 x write-existing: ENOENT: no such file or directory, lstat '<path>'
+    13 x write-new: ENOENT: no such file or directory, lstat '<path>'
+  soak escapes: 0, 8.1 s
+
+RACE narrow: PASS

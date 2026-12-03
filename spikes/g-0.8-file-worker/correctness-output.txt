@@ -1,0 +1,34 @@
+case  1 read  SAME  small text file  [[{"type":"text","text":"# fixture\n\nA small repository for G-0.8.\nTO]
+case  2 read  SAME  3,000 lines, truncated at 2,000 lines  [[{"type":"text","text":"line 1 \nline 2 x\nline 3 xx\nline 4 xxx\nline]
+case  3 read  SAME  offset and limit  [[{"type":"text","text":"line 100 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
+case  4 read  SAME  first line over the byte limit  [[{"type":"text","text":"[Line 1 is 60.0KB, exceeds 50.0KB limit. Use b]
+case  5 read  SAME  missing file (error)  [error: ENOENT: no such file or directory, access '/tmp/claude-1000/]
+case  6 read  SAME  png image  [[{"type":"text","text":"Read image file [image/png]"},{"type":"image",]
+case  7 read  SAME  symlink to a file inside the root  [[{"type":"text","text":"export function alpha(n: number): number {\n\t]
+case  8 write SAME  new file in new directories  [[{"type":"text","text":"Successfully wrote to new/dir/created.txt"}]]
+case  9 write SAME  overwrite  [[{"type":"text","text":"Successfully wrote to README.md"}]]
+case 10 edit  SAME  single edit  [[{"type":"text","text":"Successfully replaced 1 block(s) in src/util.t]
+case 11 edit  SAME  two edits  [[{"type":"text","text":"Successfully replaced 2 block(s) in src/index.]
+case 12 edit  SAME  oldText not found (error)  [error: Could not find the exact text in src/util.ts. The old text m]
+case 13 edit  SAME  BOM and CRLF preserved  [[{"type":"text","text":"Successfully replaced 1 block(s) in crlf.txt."]
+case 14 grep  SAME  literal over the repo, gitignore respected  [[{"type":"text","text":"src/deep/nested/mod.ts:3: \treturn 3; // TODO ]
+case 15 grep  SAME  regex, glob, context  [[{"type":"text","text":"src/index.ts-2- \nsrc/index.ts:3: export funct]
+case 16 grep  SAME  ignore case, limit hit, single file  [[{"type":"text","text":"notes.md:1: Alpha notes\nnotes.md:2: alpha aga]
+case 17 find  SAME  by name at any depth, hidden included  [[{"type":"text","text":".hidden.ts\nsrc/deep/nested/mod.ts\nsrc/index.]
+case 18 find  SAME  path pattern  [[{"type":"text","text":"src/notes.md"}]]
+case 19 ls    SAME  root, dotfiles, symlinks, dir suffix  [[{"type":"text","text":".git/\n.gitignore\n.hidden.ts\nbig.txt\nbuild.]
+case 20 ls    SAME  limit hit  [[{"type":"text","text":"deep/\nindex.ts\n\n[2 entries limit reached. U]
+pi's own grep, case 15 run 20 times on the host: 3 distinct output orders
+tree after writes and edits: SAME (24 entries)
+correctness: 20/20 identical, tree identical
+
+refusal probes (narrow profile):
+  OK   read a symlink pointing outside the roots: ikeda-fs refused: outside the allowed roots: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/fixture-repo/link-outside -> /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/outside/secret.txt
+  OK   read a file on the read list (fake credential dir): ENOENT: no such file or directory, access '/tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/fake-creds/token.txt'
+  OK   write outside the write roots: ikeda-fs refused: outside the allowed roots: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/outside/planted.txt -> /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/outside/planted.txt
+  OK   edit through the outside symlink: Could not edit file: link-outside. Error code: EIKEDAREFUSED.
+  OK   grep rooted at the outside symlink: ikeda-fs refused: outside the allowed roots: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/fixture-repo/link-outside -> /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/outside/secret.txt
+  OK   ls of the fake credential dir: ikeda-fs refused: outside the allowed roots: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/fake-creds -> /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/fake-creds
+  (pi's own read of link-outside, for contrast: [{"type":"text","text":"OUTSIDE-SECRET\n"}])
+  OK   kernel blocks a write outside allowWrite when the worker's own check would allow it: EROFS: read-only file system, open '/tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-correct-ulB2hr/outside/planted.txt'
+refusal probes: 7/7

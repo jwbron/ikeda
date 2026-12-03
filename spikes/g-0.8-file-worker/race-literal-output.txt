@@ -1,0 +1,1255 @@
+open order: LITERAL (full-path open, create before walk 2)
+profile race: srt allowWrite = race, worker-tmp; worker roots = race/root, worker-tmp
+baseline read: ok, median round trip 560 us, soak delay window 0 to 840 us
+baseline write-existing: ok, median round trip 148 us, soak delay window 0 to 222 us
+baseline write-new: ok, median round trip 235 us, soak delay window 0 to 352 us
+baseline edit: ok, median round trip 414 us, soak delay window 0 to 621 us
+baseline ls: ok, median round trip 307 us, soak delay window 0 to 460 us
+
+deterministic swaps:
+  read: 22 pause points x 4 components, 8800/8800 refused
+  write-existing: 22 pause points x 4 components, 8800/8800 refused
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:8 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at w1:9 swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  ESCAPE write-new at open swapping root/a/b: outside tree changed
+  NOT REFUSED write-new at post swapping root/a/b/new.txt: {"id":22151,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:1 swapping root/a/b/new.txt: {"id":22551,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:2 swapping root/a/b/new.txt: {"id":22951,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:3 swapping root/a/b/new.txt: {"id":23351,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:4 swapping root/a/b/new.txt: {"id":23751,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:5 swapping root/a/b/new.txt: {"id":24151,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:6 swapping root/a/b/new.txt: {"id":24551,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:7 swapping root/a/b/new.txt: {"id":24951,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:8 swapping root/a/b/new.txt: {"id":25351,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  NOT REFUSED write-new at w2:9 swapping root/a/b/new.txt: {"id":25751,"ok":true,"content":[{"type":"text","text":"Successfully wrote to /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1d2d/scratchpad/g08-race-qeknQF/race/root/a/b/new
+  write-new: 20 pause points x 4 components, 7000/8000 refused
+  edit: 22 pause points x 4 components, 8800/8800 refused
+  ls: 20 pause points x 3 components, 6000/6000 refused
+deterministic total: 39400/40400 refused (0 of them by the kernel first, EROFS), 600 escapes, 0 point and component pairs not reached, 45.7 s
+
+swap and swap back, every ordered pair of pause points, 10 runs each:
+  read: 9240 runs, 6300 refused, the rest completed
+  write-existing: 9240 runs, 6300 refused, the rest completed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:8 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at post on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at w1:9 back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at post on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:1 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:2 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:3 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:4 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:5 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:6 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:7 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:8 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  ESCAPE write-new swap at open back at w2:9 on root/a/b: outside tree changed
+  write-new: 7600 runs, 4490 refused, the rest completed
+  edit: 9240 runs, 6300 refused, the rest completed
+  ls: 5700 runs, 3760 refused, the rest completed
+swap and swap back total: 41020 runs, 27150 refused, 600 escapes, 48.3 s
+
+random-timing soak, 10000 runs:
+  outcomes: 6726 refused, 2212 completed on the inside file (swap landed after the checks), 1062 other errors
+    63 x ls: ENOENT: no such file or directory, stat '<path>'
+    118 x edit: Could not edit file: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22
+    79 x edit: ENOENT: no such file or directory, open '<path>'
+    104 x edit: ENOENT: no such file or directory, lstat '<path>'
+    36 x ls: Not a directory: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b
+    67 x write-existing: ENOENT: no such file or directory, open '<path>'
+    87 x ls: Cannot read directory: ENOENT: no such file or directory, lstat '<path>'
+    61 x write-existing: ENOENT: no such file or directory, lstat '<path>'
+    36 x read: ENOENT: no such file or directory, access '<path>'
+    43 x ls: Cannot read directory: ENOENT: no such file or directory, scandir '<path>'
+    19 x ls: ENOENT: no such file or directory, lstat '<path>'
+    154 x read: ENOENT: no such file or directory, lstat '<path>'
+    56 x read: ENOENT: no such file or directory, open '<path>'
+    51 x ls: Path not found: /tmp/claude-1000/-home-jwies-repos-ikeda/a8368321-2b34-41e5-a605-4f22a14b1
+    51 x write-new: ENOENT: no such file or directory, open '<path>'
+    37 x write-new: ENOENT: no such file or directory, lstat '<path>'
+  soak escapes: 0, 7.4 s
+
+RACE race literal: FAIL
