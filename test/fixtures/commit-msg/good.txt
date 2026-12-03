@@ -1,0 +1,4 @@
+Add the P1 check scripts
+
+The plan asks for them before any runtime code.
+# Please enter the commit message. Lines starting with # are ignored. Generated with nothing — here

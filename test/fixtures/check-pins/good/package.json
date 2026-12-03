@@ -1,0 +1,7 @@
+{
+	"name": "good",
+	"scripts": { "check": "biome ci .", "fix": "biome check --write ." },
+	"dependencies": { "@anthropic-ai/sandbox-runtime": "0.0.83" },
+	"peerDependencies": { "@earendil-works/pi-coding-agent": "1.7.0" },
+	"devDependencies": { "@earendil-works/pi-coding-agent": "1.7.0", "typebox": "1.3.27", "typescript": "7.0.2" }
+}

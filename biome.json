@@ -1,0 +1,29 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+	"files": {
+		"includes": [
+			"**/*.ts",
+			"**/*.mjs",
+			"**/*.json",
+			"!spikes",
+			"!node_modules",
+			"!docs",
+			"!.mcp.json",
+			"!test/fixtures/check-*"
+		]
+	},
+	"formatter": {
+		"enabled": true,
+		"indentStyle": "tab",
+		"lineWidth": 120
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"suspicious": { "noExplicitAny": "error" }
+		}
+	},
+	"assist": { "enabled": true }
+}

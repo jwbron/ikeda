@@ -1,0 +1,36 @@
+{
+	"name": "ikeda",
+	"version": "0.0.0",
+	"description": "pi on the host in auto mode, with every shell command and file operation inside srt and an LLM judge over what leaves the machine",
+	"type": "module",
+	"engines": {
+		"node": ">=22.19.0"
+	},
+	"pi": {
+		"extensions": [
+			"./extensions/ikeda.ts"
+		]
+	},
+	"scripts": {
+		"setup": "npm ci --ignore-scripts && git config core.hooksPath .githooks",
+		"check": "biome ci . && tsc -p tsconfig.json && node scripts/check-boundaries.mjs && node scripts/check-pins.mjs && node scripts/check-prose.mjs && vitest run --project unit --project plugin",
+		"check:all": "npm run check && vitest run --project rpc --project srt && npm audit && node scripts/check-secrets.mjs",
+		"check:pi": "vitest run --project unit --project plugin --project rpc --project srt --tags-filter conformance",
+		"fix": "biome check --write ."
+	},
+	"dependencies": {
+		"@anthropic-ai/sandbox-runtime": "0.0.83"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "1.7.0",
+		"typebox": "1.3.27"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.9",
+		"@earendil-works/pi-coding-agent": "1.7.0",
+		"@types/node": "22.20.7",
+		"typebox": "1.3.27",
+		"typescript": "7.0.2",
+		"vitest": "5.1.2"
+	}
+}

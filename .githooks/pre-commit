@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the offline gate before every commit (AGENTS.md "Commands").
+cd "$(dirname "$0")/.." || exit 1
+exec npm run check
