@@ -1,0 +1,3 @@
+broker ok GET /health
+other=403
+resolver saw: [ 'git.ikeda.internal', 'git.ikeda.internal' ]

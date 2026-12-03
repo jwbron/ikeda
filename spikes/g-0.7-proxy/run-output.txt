@@ -1,0 +1,479 @@
+guard (permits = would be dialed):
+┌─────────┬───────────────────┬───────────────────┬────────────────┬────────────────────┐
+│ (index) │ host              │ address           │ defaultPermits │ withPrivatePermits │
+├─────────┼───────────────────┼───────────────────┼────────────────┼────────────────────┤
+│ 0       │ 'lo.g07.test'     │ '127.0.0.1'       │ false          │ false              │
+│ 1       │ 'lo.g07.test'     │ '127.0.0.2'       │ false          │ false              │
+│ 2       │ 'meta.g07.test'   │ '169.254.169.254' │ false          │ false              │
+│ 3       │ 'self.g07.test'   │ '192.168.1.175'   │ false          │ false              │
+│ 4       │ 'ten.g07.test'    │ '10.255.255.1'    │ true           │ false              │
+│ 5       │ 'one72.g07.test'  │ '172.31.255.1'    │ true           │ false              │
+│ 6       │ 'one92.g07.test'  │ '192.168.255.1'   │ true           │ false              │
+│ 7       │ 'cgnat.g07.test'  │ '100.127.255.1'   │ true           │ false              │
+│ 8       │ 'ula.g07.test'    │ 'fc00::1'         │ true           │ false              │
+│ 9       │ '127.0.0.1'       │ '127.0.0.1'       │ true           │ true               │
+│ 10      │ '169.254.169.254' │ '169.254.169.254' │ true           │ true               │
+│ 11      │ '192.168.1.175'   │ '192.168.1.175'   │ true           │ true               │
+│ 12      │ '10.1.2.3'        │ '10.1.2.3'        │ true           │ true               │
+└─────────┴───────────────────┴───────────────────┴────────────────┴────────────────────┘
+proxy port 45455 listeners {
+  P1: 35311,
+  P2: 41685,
+  P3: 35809,
+  P4: 42027,
+  P5: 43437,
+  P6: 39659,
+  hostIPv4: '192.168.1.175'
+}
+getDefaultWritePaths() [
+  '/dev/stdout',
+  '/dev/stderr',
+  '/dev/null',
+  '/dev/tty',
+  '/dev/dtracehelper',
+  '/dev/autofs_nowait',
+  '/tmp/claude',
+  '/private/tmp/claude',
+  '/home/jwies/.npm/_logs',
+  '/home/jwies/.claude/debug'
+]
+
+### env: proxy and trust variables
+$ env | grep -iE '^(https?_proxy|all_proxy|no_proxy|grpc_proxy|tmpdir|ssl_cert_file|node_extra_ca_certs|requests_ca_bundle|git_ssl_cainfo|curl_ca_bundle|git_config_parameters|sandbox_runtime|node_use_env_proxy)=' | sort
+FfY2VydA%3D%3D:<token>@localhost:3128
+HTTPS_PROXY=http://srt.ZW52IHwgZ3JlcCAtaUUgJ14oaHR0cHM%2FX3Byb3h5fGFsbF9wcm94eXxub19wcm94eXxncnBjX3Byb3h5fHRtcGRpcnxzc2xfY2VydF9maWxlfG5vZGVfZXh0cmFfY2FfY2VydA%3D%3D:<token>@localhost:3128
+NODE_EXTRA_CA_CERTS=/tmp/srt-ca-gbn6Yb/trust-bundle.crt
+no_proxy=localhost,127.0.0.1,::1,169.254.0.0/16,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+NO_PROXY=localhost,127.0.0.1,::1,169.254.0.0/16,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+REQUESTS_CA_BUNDLE=/tmp/srt-ca-gbn6Yb/trust-bundle.crt
+SANDBOX_RUNTIME=1
+SSL_CERT_FILE=/tmp/srt-ca-gbn6Yb/trust-bundle.crt
+TMPDIR=/tmp/claude
+exit=0
+events: 
+
+### tmp: TMPDIR and /tmp/claude
+$ echo TMPDIR=$TMPDIR; ls -ld /tmp/claude; touch /tmp/claude/g07-probe-98c4f20f04 && echo wrote /tmp/claude/g07-probe-98c4f20f04; touch /tmp/g07-probe-98c4f20f04 2>&1 || true; rm -f /tmp/claude/g07-probe-98c4f20f04
+TMPDIR=/tmp/claude
+ls: cannot access '/tmp/claude': No such file or directory
+touch: cannot touch '/tmp/claude/g07-probe-98c4f20f04': No such file or directory
+touch: cannot touch '/tmp/g07-probe-98c4f20f04': Read-only file system
+exit=0
+events: 
+
+### tmp: with CLAUDE_CODE_TMPDIR set on the host
+$ echo TMPDIR=$TMPDIR; touch /tmp/claude/g07-probe-98c4f20f04 && echo still wrote /tmp/claude; rm -f /tmp/claude/g07-probe-98c4f20f04
+TMPDIR=/home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/sessiontmp
+touch: cannot touch '/tmp/claude/g07-probe-98c4f20f04': No such file or directory
+exit=0
+events: 
+
+### tmp: /tmp/claude present on the host
+$ echo TMPDIR=$TMPDIR; touch /tmp/claude/g07-probe-98c4f20f04 && echo wrote /tmp/claude/g07-probe-98c4f20f04; rm -f /tmp/claude/g07-probe-98c4f20f04
+TMPDIR=/tmp/claude
+wrote /tmp/claude/g07-probe-98c4f20f04
+exit=0
+events: 
+
+### tmp: /tmp/claude with denyWrite
+$ touch /tmp/claude/g07-probe-98c4f20f04 && echo wrote /tmp/claude/g07-probe-98c4f20f04; rm -f /tmp/claude/g07-probe-98c4f20f04
+touch: cannot touch '/tmp/claude/g07-probe-98c4f20f04': Read-only file system
+exit=0
+events: 
+
+### dns inside the sandbox
+$ getent hosts example.com; echo getent_rc=$?; python3 -c "import socket;print(socket.getaddrinfo('example.com',443))" 2>&1 | tail -1
+getent_rc=2
+socket.gaierror: [Errno -3] Temporary failure in name resolution
+exit=0
+events: 
+
+### unix socket from the sandbox
+$ curl -sS --max-time 5 --unix-socket /home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/broker.sock http://x/health; echo curl_rc=$?; python3 -c "import socket;s=socket.socket(socket.AF_UNIX);s.connect('/home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/broker.sock');print('connected')" 2>&1 | tail -1
+curl: (7) Failed to connect to x:80 over unix:///home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/broker.sock after 0 ms: Could not connect to server
+curl_rc=7
+PermissionError: [Errno 1] Operation not permitted
+exit=0
+events: 
+
+### first contact: example.com (allowed)
+$ curl -sS --max-time 20 -o /dev/null -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://example.com/ 2>&1 | tail -c 400
+status=200 xpe= t=0.280154
+exit=0
+events: 23:ask(example.com) 24:ask-verdict(example.com) 25:decide-start 26:decide-body 27:decide-verdict 28:dns.lookup(example.com)
+
+### first contact: nonexistent host, ask allows
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://nx-98c4f20f04.example.com/ 2>&1 | tail -c 400
+Bad Gateway
+status=502 xpe= t=0.047764
+exit=0
+events: 31:ask(nx-98c4f20f04.example.com) 32:ask-verdict(nx-98c4f20f04.example.com) 33:decide-start 34:decide-body 35:decide-verdict 36:dns.lookup(nx-98c4f20f04.example.com)
+
+### first contact: nonexistent host, ask denies
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://nx-deny-me-98c4f20f04.example.com/ 2>&1 | tail -c 400
+curl: (7) CONNECT tunnel failed, response 403
+
+status=000 xpe= t=0.304704
+exit=0
+events: 39:ask(nx-deny-me-98c4f20f04.example.com) 40:ask-verdict(nx-deny-me-98c4f20f04.example.com)
+
+### first contact: plain http, ask denies
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://deny-me-98c4f20f04.example.com/ 2>&1 | tail -c 400
+Connection blocked by network allowlist
+
+status=403 xpe=blocked-by-allowlist t=0.306852
+exit=0
+events: 43:ask(deny-me-98c4f20f04.example.com) 44:ask-verdict(deny-me-98c4f20f04.example.com)
+
+### curl GET registry.npmjs.org
+$ curl -sS --max-time 20 -o /dev/null -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://registry.npmjs.org/left-pad 2>&1 | tail -c 400
+status=200 xpe= t=0.397677
+exit=0
+events: 47:ask(registry.npmjs.org) 48:ask-verdict(registry.npmjs.org) 49:decide-start 50:decide-body 51:decide-verdict 52:dns.lookup(registry.npmjs.org)
+
+### curl GET github.com
+$ curl -sS --max-time 20 -o /dev/null -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://github.com/ 2>&1 | tail -c 400
+status=200 xpe= t=0.620627
+exit=0
+events: 55:ask(github.com) 56:ask-verdict(github.com) 57:decide-start 58:decide-body 59:decide-verdict 60:dns.lookup(github.com)
+
+### node fetch without NODE_USE_ENV_PROXY
+$ node /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/node_req.mjs GET https://registry.npmjs.org/left-pad
+node error=EAI_AGAIN getaddrinfo EAI_AGAIN registry.npmjs.org
+exit=1
+events: 
+
+### node fetch GET registry.npmjs.org
+$ NODE_USE_ENV_PROXY=1 node /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/node_req.mjs GET 'https://registry.npmjs.org/left-pad' 
+(node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+node status=200 len=22573 head="{\"_id\":\"left-pad\",\"_rev\":\"50-a7236221d35eab1754052cf653ff78d8\",\"name\":\"left-pad\""
+exit=0
+events: 65:ask(registry.npmjs.org) 66:ask-verdict(registry.npmjs.org) 67:decide-start 68:decide-body 69:decide-verdict 70:dns.lookup(registry.npmjs.org)
+
+### python urllib GET example.com
+$ python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py urllib GET 'https://example.com/' 
+urllib status=200 len=577 head=b'<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:'
+exit=0
+events: 73:ask(example.com) 74:ask-verdict(example.com) 75:decide-start 76:decide-body 77:decide-verdict 78:dns.lookup(example.com)
+
+### python requests GET github.com
+$ python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py requests GET 'https://github.com/' 
+requests status=200 len=537989 head='\n\n\n\n\n\n\n\n<!DOCTYPE html>\n<html\n  lang="en"\n  \n  data-color-mode="light" data-ligh'
+exit=0
+events: 81:ask(github.com) 82:ask-verdict(github.com) 83:decide-start 84:decide-body 85:decide-verdict 86:dns.lookup(github.com)
+
+### git ls-remote github.com
+$ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0; git ls-remote https://github.com/octocat/Hello-World 2>&1 | tail -3
+ebbdca3619ca8a5f27694ab76aa40a8863ae7f68	refs/pull/9945/merge
+9f81418f73fbebff5974c33bd705eaa8957f1dfc	refs/pull/997/head
+7f951a24c1a3e83ce53230e80f243b7a5585ddb6	refs/pull/997/merge
+exit=0
+events: 89:ask(github.com) 90:ask-verdict(github.com) 91:decide-start 92:decide-body 93:decide-verdict 94:dns.lookup(github.com) 95:decide-start 96:decide-body 97:decide-verdict
+
+### curl POST 64 KiB, held 1500 ms
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' -X POST --data-binary @/home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/body64k 'https://upstream.g07.test:41685/post?hold=1500' 2>&1 | tail -c 400
+upstream ok method=POST url=/post?hold=1500 body=65536
+
+status=200 xpe= t=1.582990
+exit=0
+events: 100:ask(upstream.g07.test) 101:ask-verdict(upstream.g07.test) 102:decide-start 103:decide-body 104:decide-verdict 105:dns.lookup(upstream.g07.test) 106:upstream-tcp-conn 107:upstream-tcp-conn 108:upstream-req(upstream.g07.test:41685) 109:upstream-body-first 110:upstream-body-end
+
+### curl POST 3 MiB, held 3000 ms
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' -X POST --data-binary @/home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/body3m 'https://upstream.g07.test:41685/post?hold=3000' 2>&1 | tail -c 400
+upstream ok method=POST url=/post?hold=3000 body=3145728
+
+status=200 xpe= t=3.120213
+exit=0
+events: 113:ask(upstream.g07.test) 114:ask-verdict(upstream.g07.test) 115:decide-start 116:decide-body 117:decide-verdict 118:dns.lookup(upstream.g07.test) 119:upstream-tcp-conn 120:upstream-tcp-conn 121:upstream-req(upstream.g07.test:41685) 122:upstream-body-first 123:upstream-body-end
+
+### curl POST denied by decider
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' -X POST --data-binary @/home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/body64k 'https://upstream.g07.test:41685/deny' 2>&1 | tail -c 400
+g07 decider deny
+
+status=403 xpe=blocked-by-sandbox-runtime t=1.551450
+exit=0
+events: 126:ask(upstream.g07.test) 127:ask-verdict(upstream.g07.test) 128:decide-start 129:decide-body 130:decide-verdict
+
+### node fetch POST 64 KiB
+$ NODE_USE_ENV_PROXY=1 node /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/node_req.mjs POST 'https://upstream.g07.test:41685/post?hold=1500' 65536
+(node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+node status=200 len=55 head="upstream ok method=POST url=/post?hold=1500 body=65536\n"
+exit=0
+events: 133:ask(upstream.g07.test) 134:ask-verdict(upstream.g07.test) 135:decide-start 136:decide-body 137:decide-verdict 138:dns.lookup(upstream.g07.test) 139:upstream-tcp-conn 140:upstream-tcp-conn 141:upstream-req(upstream.g07.test:41685) 142:upstream-body-first 143:upstream-body-end
+
+### python requests POST 64 KiB
+$ python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py requests POST 'https://upstream.g07.test:41685/post?hold=1500' 65536
+requests status=200 len=55 head='upstream ok method=POST url=/post?hold=1500 body=65536\n'
+exit=0
+events: 146:ask(upstream.g07.test) 147:ask-verdict(upstream.g07.test) 148:decide-start 149:decide-body 150:decide-verdict 151:dns.lookup(upstream.g07.test) 152:upstream-tcp-conn 153:upstream-tcp-conn 154:upstream-req(upstream.g07.test:41685) 155:upstream-body-first 156:upstream-body-end
+
+### python urllib POST 64 KiB
+$ python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py urllib POST 'https://upstream.g07.test:41685/post?hold=1500' 65536
+urllib status=200 len=55 head=b'upstream ok method=POST url=/post?hold=1500 body=65536\n'
+exit=0
+events: 159:ask(upstream.g07.test) 160:ask-verdict(upstream.g07.test) 161:decide-start 162:decide-body 163:decide-verdict 164:dns.lookup(upstream.g07.test) 165:upstream-tcp-conn 166:upstream-tcp-conn 167:upstream-req(upstream.g07.test:41685) 168:upstream-body-first 169:upstream-body-end
+
+### curl PUT chunked 64 KiB
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' -X PUT -H 'Transfer-Encoding: chunked' --data-binary @/home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/body64k 'https://upstream.g07.test:41685/put?hold=1500' 2>&1 | tail -c 400
+upstream ok method=PUT url=/put?hold=1500 body=65536
+
+status=200 xpe= t=1.587613
+exit=0
+events: 172:ask(upstream.g07.test) 173:ask-verdict(upstream.g07.test) 174:decide-start 175:decide-body 176:decide-verdict 177:dns.lookup(upstream.g07.test) 178:upstream-tcp-conn 179:upstream-tcp-conn 180:upstream-req(upstream.g07.test:41685) 181:upstream-body-first 182:upstream-body-end
+
+### reserved: curl http (plain, mapped)
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' -X POST --data-binary @/home/jwies/repos/ikeda/spikes/g-0.7-proxy/.work/body64k 'http://git.ikeda.internal:35311/health' 2>&1 | tail -c 400
+broker ok method=POST url=/health body=65536
+
+status=200 xpe= t=1.517764
+exit=0
+events: 185:ask(git.ikeda.internal) 186:ask-verdict(git.ikeda.internal) 187:decide-start 188:decide-body 189:decide-verdict 190:dns.lookup(git.ikeda.internal) 191:broker-tcp-conn 192:broker-tcp-conn 193:broker-req(git.ikeda.internal:35311) 194:broker-body-first 195:broker-body-end
+
+### reserved: curl https (terminated, mapped)
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' 'https://git.ikeda.internal:41685/health' 2>&1 | tail -c 400
+upstream ok method=GET url=/health body=0
+
+status=200 xpe= t=0.048376
+exit=0
+events: 198:ask(git.ikeda.internal) 199:ask-verdict(git.ikeda.internal) 200:decide-start 201:decide-body 202:decide-verdict 203:dns.lookup(git.ikeda.internal) 204:upstream-tcp-conn 205:upstream-tcp-conn 206:upstream-req(git.ikeda.internal:41685) 207:upstream-body-end
+
+### reserved: node fetch http
+$ NODE_USE_ENV_PROXY=1 node /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/node_req.mjs GET 'http://git.ikeda.internal:35311/health' 
+(node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+node status=200 len=40 head="broker ok method=GET url=/health body=0\n"
+exit=0
+events: 210:ask(git.ikeda.internal) 211:ask-verdict(git.ikeda.internal) 212:dns.lookup(git.ikeda.internal) 213:broker-tcp-conn 214:broker-req(git.ikeda.internal:35311) 215:broker-body-end
+
+### reserved: node fetch https
+$ NODE_USE_ENV_PROXY=1 node /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/node_req.mjs GET 'https://git.ikeda.internal:41685/health' 
+(node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+node status=200 len=42 head="upstream ok method=GET url=/health body=0\n"
+exit=0
+events: 218:ask(git.ikeda.internal) 219:ask-verdict(git.ikeda.internal) 220:decide-start 221:decide-body 222:decide-verdict 223:dns.lookup(git.ikeda.internal) 224:upstream-tcp-conn 225:upstream-tcp-conn 226:upstream-req(git.ikeda.internal:41685) 227:upstream-body-end
+
+### reserved: python requests https
+$ python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py requests GET 'https://git.ikeda.internal:41685/health' 
+requests status=200 len=42 head='upstream ok method=GET url=/health body=0\n'
+exit=0
+events: 230:ask(git.ikeda.internal) 231:ask-verdict(git.ikeda.internal) 232:decide-start 233:decide-body 234:decide-verdict 235:dns.lookup(git.ikeda.internal) 236:upstream-tcp-conn 237:upstream-tcp-conn 238:upstream-req(git.ikeda.internal:41685) 239:upstream-body-end
+
+### reserved: python urllib http
+$ python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py urllib GET 'http://git.ikeda.internal:35311/health' 
+urllib status=200 len=40 head=b'broker ok method=GET url=/health body=0\n'
+exit=0
+events: 242:ask(git.ikeda.internal) 243:ask-verdict(git.ikeda.internal) 244:decide-start 245:decide-body 246:decide-verdict 247:dns.lookup(git.ikeda.internal) 248:broker-tcp-conn 249:broker-tcp-conn 250:broker-req(git.ikeda.internal:35311) 251:broker-body-end
+
+### reserved: git ls-remote https
+$ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0; git ls-remote https://git.ikeda.internal:41685/repo 2>&1 | tail -3
+fatal: https://git.ikeda.internal:41685/repo/info/refs not valid: is this a git repository?
+exit=0
+events: 254:ask(git.ikeda.internal) 255:ask-verdict(git.ikeda.internal) 256:decide-start 257:decide-body 258:decide-verdict 259:dns.lookup(git.ikeda.internal) 260:upstream-tcp-conn 261:upstream-tcp-conn 262:upstream-req(git.ikeda.internal:41685) 263:upstream-body-end
+
+### reserved: unmapped name
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' 'http://nomap.ikeda.internal:35311/health' 2>&1 | tail -c 400
+Bad Gateway
+status=502 xpe= t=0.003518
+exit=0
+events: 266:ask(nomap.ikeda.internal) 267:ask-verdict(nomap.ikeda.internal) 268:decide-start 269:decide-body 270:decide-verdict 271:dns.lookup(nomap.ikeda.internal)
+
+### addr: localtest.me (public DNS to loopback)
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://localtest.me/ 2>&1 | tail -c 400
+Connection to localtest.me blocked: resolved to a loopback address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.048308
+exit=0
+events: 274:ask(localtest.me) 275:ask-verdict(localtest.me) 276:decide-start 277:decide-body 278:decide-verdict 279:dns.lookup(localtest.me)
+
+### addr: name mapped to 127.0.0.1, port not allow-listed
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://lo.g07.test:35809/ 2>&1 | tail -c 400
+Connection to lo.g07.test blocked: resolved to a loopback address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.008536
+exit=0
+events: 282:ask(lo.g07.test) 283:ask-verdict(lo.g07.test) 284:decide-start 285:decide-body 286:decide-verdict 287:dns.lookup(lo.g07.test)
+
+### addr: name mapped to 169.254.169.254
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://meta.g07.test/ 2>&1 | tail -c 400
+Connection to meta.g07.test blocked: resolved to a link-local address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.002874
+exit=0
+events: 290:ask(meta.g07.test) 291:ask-verdict(meta.g07.test) 292:decide-start 293:decide-body 294:decide-verdict 295:dns.lookup(meta.g07.test)
+
+### addr: name mapped to this host's address
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://self.g07.test:42027/ 2>&1 | tail -c 400
+Connection to self.g07.test blocked: resolved to one of this host's addresses
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.002819
+exit=0
+events: 298:ask(self.g07.test) 299:ask-verdict(self.g07.test) 300:decide-start 301:decide-body 302:decide-verdict 303:dns.lookup(self.g07.test)
+
+### addr: IP literal 127.0.0.1 forced through proxy
+$ env -u NO_PROXY -u no_proxy curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://127.0.0.1:35809/ 2>&1 | tail -c 400
+other ok method=GET url=/ body=0
+
+status=200 xpe= t=0.002786
+exit=0
+events: 306:ask(127.0.0.1) 307:ask-verdict(127.0.0.1) 308:decide-start 309:decide-body 310:decide-verdict 311:other-tcp-conn 312:other-req(127.0.0.1:35809) 313:other-body-end
+
+### addr: IP literal host address forced through proxy
+$ env -u NO_PROXY -u no_proxy curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://192.168.1.175:42027/ 2>&1 | tail -c 400
+self ok method=GET url=/ body=0
+
+status=200 xpe= t=0.005039
+exit=0
+events: 316:ask(192.168.1.175) 317:ask-verdict(192.168.1.175) 318:decide-start 319:decide-body 320:decide-verdict 321:self-tcp-conn 322:self-req(192.168.1.175:42027) 323:self-body-end
+
+### addr: decimal IP literal forced through proxy
+$ env -u NO_PROXY -u no_proxy curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://2130706433:35809/ 2>&1 | tail -c 400
+other ok method=GET url=/ body=0
+
+status=200 xpe= t=0.003524
+exit=0
+events: 326:ask(127.0.0.1) 327:ask-verdict(127.0.0.1) 328:decide-start 329:decide-body 330:decide-verdict 331:other-tcp-conn 332:other-req(127.0.0.1:35809) 333:other-body-end
+
+### addr: python urllib decimal literal over CONNECT (allow-listed port)
+$ env -u NO_PROXY -u no_proxy python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py urllib GET 'https://2130706433:41685/' 
+urllib status=502 len=11 head=b'Bad Gateway'
+exit=0
+events: 336:decide-start 337:decide-body 338:decide-verdict 339:upstream-tcp-conn
+
+### addr: python urllib decimal literal over CONNECT (other port)
+$ env -u NO_PROXY -u no_proxy python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py urllib GET 'https://2130706433:35809/' 
+urllib status=502 len=11 head=b'Bad Gateway'
+exit=0
+events: 342:ask(2130706433) 343:ask-verdict(2130706433) 344:decide-start 345:decide-body 346:decide-verdict 347:other-tcp-conn
+
+### addr: python urllib hex literal plain http
+$ env -u NO_PROXY -u no_proxy python3 /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/py_req.py urllib GET 'http://0x7f.1:35809/' 
+urllib status=200 len=33 head=b'other ok method=GET url=/ body=0\n'
+exit=0
+events: 350:ask(127.0.0.1) 351:ask-verdict(127.0.0.1) 352:decide-start 353:decide-body 354:decide-verdict 355:other-tcp-conn 356:other-req(127.0.0.1:35809) 357:other-body-end
+
+### addr: 127.0.0.2 (not in NO_PROXY)
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://127.0.0.2:39659/ 2>&1 | tail -c 400
+other2 ok method=GET url=/ body=0
+
+status=200 xpe= t=0.002908
+exit=0
+events: 360:ask(127.0.0.2) 361:ask-verdict(127.0.0.2) 362:decide-start 363:decide-body 364:decide-verdict 365:other2-tcp-conn 366:other2-req(127.0.0.2:39659) 367:other2-body-end
+
+### no_proxy: 127.0.0.1 bypasses proxy
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://127.0.0.1:35809/ 2>&1 | tail -c 400
+curl: (7) Failed to connect to 127.0.0.1:35809 after 0 ms: Could not connect to server
+
+status=000 xpe= t=0.000092
+exit=0
+events: 
+
+### no_proxy: 10.255.255.1 bypasses proxy
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' --max-time 3 http://10.255.255.1/ 2>&1 | tail -c 400
+curl: (7) Failed to connect to 10.255.255.1:80 after 0 ms: Could not connect to server
+
+status=000 xpe= t=0.000059
+exit=0
+events: 
+
+### no_proxy: localhost name bypasses proxy
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://localhost:35809/ 2>&1 | tail -c 400
+curl: (7) Failed to connect to localhost:35809 after 0 ms: Could not connect to server
+
+status=000 xpe= t=0.000127
+exit=0
+events: 
+
+### no_proxy: node fetch to 127.0.0.1
+$ NODE_USE_ENV_PROXY=1 node /home/jwies/repos/ikeda/spikes/g-0.7-proxy/clients/node_req.mjs GET 'http://127.0.0.1:35809/' 
+(node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+node error=ECONNREFUSED connect ECONNREFUSED 127.0.0.1:35809
+exit=1
+events: 
+
+### bridge: extra socat relay inserted into srt's inner script
+$ sleep 0.3; curl -sS --max-time 5 --noproxy '*' http://127.0.0.1:7777/health; echo rc=$?
+unixbroker ok method=GET url=/health body=0
+rc=0
+exit=0
+events: 378:unixbroker-req(127.0.0.1:7777) 379:unixbroker-body-end
+
+### private: ten.g07.test with deniedResolvedAddresses
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' --max-time 8 http://ten.g07.test/ 2>&1 | tail -c 400
+Connection to ten.g07.test blocked: resolved to a listed address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.003082
+exit=0
+events: 383:ask(ten.g07.test) 384:ask-verdict(ten.g07.test) 385:decide-start 386:decide-body 387:decide-verdict 388:dns.lookup(ten.g07.test)
+
+### private: one72.g07.test with deniedResolvedAddresses
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' --max-time 8 http://one72.g07.test/ 2>&1 | tail -c 400
+Connection to one72.g07.test blocked: resolved to a listed address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.003040
+exit=0
+events: 391:ask(one72.g07.test) 392:ask-verdict(one72.g07.test) 393:decide-start 394:decide-body 395:decide-verdict 396:dns.lookup(one72.g07.test)
+
+### private: one92.g07.test with deniedResolvedAddresses
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' --max-time 8 http://one92.g07.test/ 2>&1 | tail -c 400
+Connection to one92.g07.test blocked: resolved to a listed address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.003056
+exit=0
+events: 399:ask(one92.g07.test) 400:ask-verdict(one92.g07.test) 401:decide-start 402:decide-body 403:decide-verdict 404:dns.lookup(one92.g07.test)
+
+### private: cgnat.g07.test with deniedResolvedAddresses
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' --max-time 8 http://cgnat.g07.test/ 2>&1 | tail -c 400
+Connection to cgnat.g07.test blocked: resolved to a listed address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.002681
+exit=0
+events: 407:ask(cgnat.g07.test) 408:ask-verdict(cgnat.g07.test) 409:decide-start 410:decide-body 411:decide-verdict 412:dns.lookup(cgnat.g07.test)
+
+### private: ula.g07.test with deniedResolvedAddresses
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' --max-time 8 http://ula.g07.test/ 2>&1 | tail -c 400
+Connection to ula.g07.test blocked: resolved to a listed address
+
+status=403 xpe=blocked-by-sandbox-runtime t=0.002633
+exit=0
+events: 415:ask(ula.g07.test) 416:ask-verdict(ula.g07.test) 417:decide-start 418:decide-body 419:decide-verdict 420:dns.lookup(ula.g07.test)
+
+### private: example.com still works
+$ curl -sS --max-time 20 -o /dev/null -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://example.com/ 2>&1 | tail -c 400
+status=200 xpe= t=0.310321
+exit=0
+events: 423:ask(example.com) 424:ask-verdict(example.com) 425:decide-start 426:decide-body 427:decide-verdict 428:dns.lookup(example.com)
+
+### parent: plain http reserved name
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://nomap.ikeda.internal/health 2>&1 | tail -c 400
+parent proxy saw GET http://nomap.ikeda.internal/health
+
+status=200 xpe= t=0.003369
+exit=0
+events: 432:ask(nomap.ikeda.internal) 433:ask-verdict(nomap.ikeda.internal) 434:decide-start 435:decide-body 436:decide-verdict 437:parent-req
+
+### parent: plain http public name
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' http://example.com/ 2>&1 | tail -c 400
+parent proxy saw GET http://example.com/
+
+status=200 xpe= t=0.003219
+exit=0
+events: 440:ask(example.com) 441:ask-verdict(example.com) 442:decide-start 443:decide-body 444:decide-verdict 445:parent-req
+
+### parent: https reserved name (terminated)
+$ curl -sS --max-time 20 -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://nomap.ikeda.internal/health 2>&1 | tail -c 400
+Bad Gateway
+status=502 xpe= t=0.091464
+exit=0
+events: 448:ask(nomap.ikeda.internal) 449:ask-verdict(nomap.ikeda.internal) 450:decide-start 451:decide-body 452:decide-verdict 453:dns.lookup(nomap.ikeda.internal)
+
+### parent: https public name (terminated)
+$ curl -sS --max-time 20 -o /dev/null -w '\nstatus=%{http_code} xpe=%header{x-proxy-error} t=%{time_total}\n' https://example.com/ 2>&1 | tail -c 400
+status=200 xpe= t=0.202980
+exit=0
+events: 456:ask(example.com) 457:ask-verdict(example.com) 458:decide-start 459:decide-body 460:decide-verdict 461:dns.lookup(example.com)
+
+done

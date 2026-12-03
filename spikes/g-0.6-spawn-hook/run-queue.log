@@ -1,0 +1,21 @@
+mode=queue root=/tmp/ikeda-g06-J9Ytcv
+pi tool events: 50 starts, 50 ends
+msg 0: wall 2658 ms, sum of command spans 2514 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 14/12/23/30/16
+msg 1: wall 2707 ms, sum of command spans 2517 ms, all 5 overlap=false, execute() start spread 0.2 ms, wrap ms 21/27/35/24/28
+msg 2: wall 2673 ms, sum of command spans 2511 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 19/25/20/29/27
+msg 3: wall 2692 ms, sum of command spans 2512 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 19/18/28/29/25
+msg 4: wall 2703 ms, sum of command spans 2513 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 17/24/27/43/33
+msg 5: wall 2689 ms, sum of command spans 2512 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 30/23/28/12/33
+msg 6: wall 2669 ms, sum of command spans 2512 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 22/19/19/24/26
+msg 7: wall 2675 ms, sum of command spans 2515 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 15/20/26/26/24
+msg 8: wall 2692 ms, sum of command spans 2516 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 17/26/21/29/30
+msg 9: wall 2672 ms, sum of command spans 2511 ms, all 5 overlap=false, execute() start spread 0.1 ms, wrap ms 18/27/31/11/29
+messages with all calls overlapping: 0/10
+max bash commands in flight at once: 1
+wrap time ms: median 24.5, p95 32.9, max 42.6
+queue wait ms: max 2190, mean 1082
+spawn hook saw first line: "echo \"T_START $(date +%s%3N)\""
+sample record: {"toolCallId":"call_m0_i0_a814bp","executeStart":53.5,"allowWrite":["/tmp/ikeda-g06-J9Ytcv/targets/call_m0_i0_a814bp"],"queueWaitMs":0.10000000000000142,"hookCommandHead":"echo \"T_START $(date +%s%3N)\"","wrapStart":54.3,"wrapEnd":68,"writableBinds":["/tmp/claude-http-21b7c8126b56f19c.sock","/home/jwies/.npm/_logs","/home/jwies/.claude/debug","/tmp/ikeda-g06-J9Ytcv/targets/call_m0_i0_a814bp"],"wrappedHasOwnDir":true,"wrappedHasForeignDir":false,"executeEnd":581}
+run wall time: 27393 ms for 50 calls
+own writes ok: 50/50, sibling denied: 50/50, far denied: 50/50, parent denied: 50/50
+RESULT: PASS

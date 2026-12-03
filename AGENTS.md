@@ -8,11 +8,11 @@ ikeda is one pi package that runs pi on the host in auto mode with every shell c
 
 ## Read order
 
-`docs/problem.md` (requirements R-1 to R-12), then `docs/design.md` (approach, guarantees, decisions, open questions with defaults), then `docs/plan.md` (phases, gates, deliverables). `docs/reference/pi-and-srt-notes.md` holds pi and srt facts the plan relies on, each unverified until checked. Each doc traces to the one before it. A change that would alter a requirement or a design decision updates that doc first, in the same commit or an earlier one.
+`docs/problem.md` (requirements R-1 to R-12), then `docs/design.md` (approach, guarantees, decisions, open questions with defaults), then `docs/plan.md` (phases, gates, deliverables). `docs/status.md` is the one-page summary of where the plan stands. `docs/reference/pi-and-srt-notes.md` holds pi and srt facts the plan relies on, each marked verified, refuted, or unverified. Each doc traces to the one before it. A change that would alter a requirement or a design decision updates that doc first, in the same commit or an earlier one.
 
 ## Status
 
-Docs only. The plan starts with the P0 spikes, which live under `spikes/<name>/` and are deleted at the end of P9. The tooling below arrives in P1, and until then there is nothing to run.
+In the P0 spikes, which live under `spikes/<name>/` and are deleted at the end of P9. `docs/status.md` says which gates have passed and what waits on the human. The tooling below arrives in P1, and until then there is nothing to run.
 
 ## Commands (from P1)
 
@@ -26,7 +26,7 @@ Work happens on `main`, one logical change per commit, each passing `npm run che
 
 ## Conventions
 
-typescript on node 24 with no build step. Relative imports carry `.ts`. biome formats (tabs, width 120). No `any`. typebox schemas are the single source of types. Pure functions with effects injected. Errors thrown, not returned. No default exports except `extensions/ikeda.ts`. Every dependency exact-pinned, and no lifecycle scripts in `package.json`. Code modeled on another project is written from its behavior, never copied, and carries a `// modeled on <source> <version>` header.
+typescript on node 22.19 or later (pi 1.7.0's minimum) with no build step. Relative imports carry `.ts`. biome formats (tabs, width 120). No `any`. typebox schemas are the single source of types. Pure functions with effects injected. Errors thrown, not returned. No default exports except `extensions/ikeda.ts`. Every dependency exact-pinned, and no lifecycle scripts in `package.json`. Code modeled on another project is written from its behavior, never copied, and carries a `// modeled on <source> <version>` header.
 
 Commits: subject of 72 characters or less, a body that says why, no attribution trailers, no "Generated with", no em dashes.
 

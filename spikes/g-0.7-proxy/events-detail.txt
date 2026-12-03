@@ -1,0 +1,430 @@
+Per-test event detail from .work/results.json (t = ms since script start, one clock in the host process)
+
+## first contact: example.com (allowed)
+  {"t":408.6,"kind":"ask","host":"example.com","port":443}
+  {"t":408.6,"kind":"ask-verdict","host":"example.com","verdict":"allow"}
+  {"t":496,"kind":"decide-start","method":"GET","url":"https://example.com/","sni":"example.com","scheme":"https","target":{"host":"example.com","port":443},"requestTarget":"/","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":496,"kind":"decide-body","url":"https://example.com/","bodyBytes":0,"bodyHead":""}
+  {"t":497.5,"kind":"decide-verdict","url":"https://example.com/","verdict":"allow"}
+  {"t":498.3,"kind":"dns.lookup","hostname":"example.com","mapped":false}
+
+## first contact: nonexistent host, ask allows
+  {"t":721.6,"kind":"ask","host":"nx-98c4f20f04.example.com","port":443}
+  {"t":721.6,"kind":"ask-verdict","host":"nx-98c4f20f04.example.com","verdict":"allow"}
+  {"t":727.6,"kind":"decide-start","method":"GET","url":"https://nx-98c4f20f04.example.com/","sni":"nx-98c4f20f04.example.com","scheme":"https","target":{"host":"nx-98c4f20f04.example.com","port":443},"requestTarget":"/","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":727.6,"kind":"decide-body","url":"https://nx-98c4f20f04.example.com/","bodyBytes":0,"bodyHead":""}
+  {"t":728.8,"kind":"decide-verdict","url":"https://nx-98c4f20f04.example.com/","verdict":"allow"}
+  {"t":728.8,"kind":"dns.lookup","hostname":"nx-98c4f20f04.example.com","mapped":false}
+
+## first contact: nonexistent host, ask denies
+  {"t":804.9,"kind":"ask","host":"nx-deny-me-98c4f20f04.example.com","port":443}
+  {"t":1105.5,"kind":"ask-verdict","host":"nx-deny-me-98c4f20f04.example.com","verdict":"deny"}
+
+## first contact: plain http, ask denies
+  {"t":1149,"kind":"ask","host":"deny-me-98c4f20f04.example.com","port":80}
+  {"t":1451.6,"kind":"ask-verdict","host":"deny-me-98c4f20f04.example.com","verdict":"deny"}
+
+## curl GET registry.npmjs.org
+  {"t":1508.2,"kind":"ask","host":"registry.npmjs.org","port":443}
+  {"t":1508.3,"kind":"ask-verdict","host":"registry.npmjs.org","verdict":"allow"}
+  {"t":1513.9,"kind":"decide-start","method":"GET","url":"https://registry.npmjs.org/left-pad","sni":"registry.npmjs.org","scheme":"https","target":{"host":"registry.npmjs.org","port":443},"requestTarget":"/left-pad","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":1513.9,"kind":"decide-body","url":"https://registry.npmjs.org/left-pad","bodyBytes":0,"bodyHead":""}
+  {"t":1516.4,"kind":"decide-verdict","url":"https://registry.npmjs.org/left-pad","verdict":"allow"}
+  {"t":1516.7,"kind":"dns.lookup","hostname":"registry.npmjs.org","mapped":false}
+
+## curl GET github.com
+  {"t":1955.5,"kind":"ask","host":"github.com","port":443}
+  {"t":1955.5,"kind":"ask-verdict","host":"github.com","verdict":"allow"}
+  {"t":1961.3,"kind":"decide-start","method":"GET","url":"https://github.com/","sni":"github.com","scheme":"https","target":{"host":"github.com","port":443},"requestTarget":"/","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":1961.3,"kind":"decide-body","url":"https://github.com/","bodyBytes":0,"bodyHead":""}
+  {"t":1962.4,"kind":"decide-verdict","url":"https://github.com/","verdict":"allow"}
+  {"t":1962.4,"kind":"dns.lookup","hostname":"github.com","mapped":false}
+
+## node fetch GET registry.npmjs.org
+  {"t":2890.2,"kind":"ask","host":"registry.npmjs.org","port":443}
+  {"t":2890.2,"kind":"ask-verdict","host":"registry.npmjs.org","verdict":"allow"}
+  {"t":2905.5,"kind":"decide-start","method":"GET","url":"https://registry.npmjs.org/left-pad","sni":"registry.npmjs.org","scheme":"https","target":{"host":"registry.npmjs.org","port":443},"requestTarget":"/left-pad","headerNames":"host,connection,accept,accept-language,sec-fetch-mode,user-agent,accept-encoding","userAgent":"node","hasBody":false}
+  {"t":2905.5,"kind":"decide-body","url":"https://registry.npmjs.org/left-pad","bodyBytes":0,"bodyHead":""}
+  {"t":2906.7,"kind":"decide-verdict","url":"https://registry.npmjs.org/left-pad","verdict":"allow"}
+  {"t":2906.7,"kind":"dns.lookup","hostname":"registry.npmjs.org","mapped":false}
+
+## python urllib GET example.com
+  {"t":3340.1,"kind":"ask","host":"example.com","port":443}
+  {"t":3340.1,"kind":"ask-verdict","host":"example.com","verdict":"allow"}
+  {"t":3343.1,"kind":"decide-start","method":"GET","url":"https://example.com/","sni":"example.com","scheme":"https","target":{"host":"example.com","port":443},"requestTarget":"/","headerNames":"Accept-Encoding,Host,User-Agent,Connection","userAgent":"Python-urllib/3.15","hasBody":false}
+  {"t":3343.1,"kind":"decide-body","url":"https://example.com/","bodyBytes":0,"bodyHead":""}
+  {"t":3344.2,"kind":"decide-verdict","url":"https://example.com/","verdict":"allow"}
+  {"t":3344.2,"kind":"dns.lookup","hostname":"example.com","mapped":false}
+
+## python requests GET github.com
+  {"t":3576.6,"kind":"ask","host":"github.com","port":443}
+  {"t":3576.6,"kind":"ask-verdict","host":"github.com","verdict":"allow"}
+  {"t":3583.1,"kind":"decide-start","method":"GET","url":"https://github.com/","sni":"github.com","scheme":"https","target":{"host":"github.com","port":443},"requestTarget":"/","headerNames":"Host,User-Agent,Accept-Encoding,Accept,Connection","userAgent":"python-requests/2.34.2","hasBody":false}
+  {"t":3583.1,"kind":"decide-body","url":"https://github.com/","bodyBytes":0,"bodyHead":""}
+  {"t":3584.3,"kind":"decide-verdict","url":"https://github.com/","verdict":"allow"}
+  {"t":3584.4,"kind":"dns.lookup","hostname":"github.com","mapped":false}
+
+## git ls-remote github.com
+  {"t":4067.2,"kind":"ask","host":"github.com","port":443}
+  {"t":4067.2,"kind":"ask-verdict","host":"github.com","verdict":"allow"}
+  {"t":4072.2,"kind":"decide-start","method":"GET","url":"https://github.com/octocat/Hello-World/info/refs?service=git-upload-pack","sni":"github.com","scheme":"https","target":{"host":"github.com","port":443},"requestTarget":"/octocat/Hello-World/info/refs?service=git-upload-pack","headerNames":"Host,User-Agent,Accept,Accept-Encoding,Accept-Language,Pragma,Git-Protocol","userAgent":"git/2.56.1","hasBody":false}
+  {"t":4072.2,"kind":"decide-body","url":"https://github.com/octocat/Hello-World/info/refs?service=git-upload-pack","bodyBytes":0,"bodyHead":""}
+  {"t":4073.5,"kind":"decide-verdict","url":"https://github.com/octocat/Hello-World/info/refs?service=git-upload-pack","verdict":"allow"}
+  {"t":4073.6,"kind":"dns.lookup","hostname":"github.com","mapped":false}
+  {"t":4540.5,"kind":"decide-start","method":"POST","url":"https://github.com/octocat/Hello-World/git-upload-pack","sni":"github.com","scheme":"https","target":{"host":"github.com","port":443},"requestTarget":"/octocat/Hello-World/git-upload-pack","headerNames":"Host,User-Agent,Accept-Encoding,Content-Type,Accept,Accept-Language,Git-Protocol,Content-Length","userAgent":"git/2.56.1","hasBody":true}
+  {"t":4551.3,"kind":"decide-body","url":"https://github.com/octocat/Hello-World/git-upload-pack","bodyBytes":108,"bodyHead":"0014command=ls-refs\n001aagent=git/2.56.1"}
+  {"t":6052.3,"kind":"decide-verdict","url":"https://github.com/octocat/Hello-World/git-upload-pack","verdict":"allow"}
+
+## curl POST 64 KiB, held 1500 ms
+  {"t":7277.2,"kind":"ask","host":"upstream.g07.test","port":41685}
+  {"t":7277.2,"kind":"ask-verdict","host":"upstream.g07.test","verdict":"allow"}
+  {"t":7283.2,"kind":"decide-start","method":"POST","url":"https://upstream.g07.test:41685/post?hold=1500","sni":"upstream.g07.test","scheme":"https","target":{"host":"upstream.g07.test","port":41685},"requestTarget":"/post?hold=1500","headerNames":"Host,User-Agent,Accept,Content-Length,Content-Type","userAgent":"curl/8.21.0","hasBody":true}
+  {"t":7325.5,"kind":"decide-body","url":"https://upstream.g07.test:41685/post?hold=1500","bodyBytes":65536,"bodyHead":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  {"t":8826.4,"kind":"decide-verdict","url":"https://upstream.g07.test:41685/post?hold=1500","verdict":"allow"}
+  {"t":8827.1,"kind":"dns.lookup","hostname":"upstream.g07.test","mapped":true}
+  {"t":8830.8,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54508"}
+  {"t":8837.4,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54522"}
+  {"t":8852.7,"kind":"upstream-req","method":"POST","url":"/post?hold=1500","host":"upstream.g07.test:41685"}
+  {"t":8852.9,"kind":"upstream-body-first","bytes":16186,"reqSeq":108}
+  {"t":8853.6,"kind":"upstream-body-end","bytes":65536,"reqSeq":108}
+
+## curl POST 3 MiB, held 3000 ms
+  {"t":8907.6,"kind":"ask","host":"upstream.g07.test","port":41685}
+  {"t":8907.6,"kind":"ask-verdict","host":"upstream.g07.test","verdict":"allow"}
+  {"t":8912.8,"kind":"decide-start","method":"POST","url":"https://upstream.g07.test:41685/post?hold=3000","sni":"upstream.g07.test","scheme":"https","target":{"host":"upstream.g07.test","port":41685},"requestTarget":"/post?hold=3000","headerNames":"Host,User-Agent,Accept,Content-Length,Content-Type,Expect","userAgent":"curl/8.21.0","hasBody":true}
+  {"t":8976.5,"kind":"decide-body","url":"https://upstream.g07.test:41685/post?hold=3000","bodyBytes":3145728,"bodyHead":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}
+  {"t":11977.3,"kind":"decide-verdict","url":"https://upstream.g07.test:41685/post?hold=3000","verdict":"allow"}
+  {"t":11977.8,"kind":"dns.lookup","hostname":"upstream.g07.test","mapped":true}
+  {"t":11979.9,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54528"}
+  {"t":11985.2,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54544"}
+  {"t":11996.6,"kind":"upstream-req","method":"POST","url":"/post?hold=3000","host":"upstream.g07.test:41685"}
+  {"t":11996.7,"kind":"upstream-body-first","bytes":16384,"reqSeq":121}
+  {"t":12024.5,"kind":"upstream-body-end","bytes":3145728,"reqSeq":121}
+
+## curl POST denied by decider
+  {"t":12071,"kind":"ask","host":"upstream.g07.test","port":41685}
+  {"t":12071,"kind":"ask-verdict","host":"upstream.g07.test","verdict":"allow"}
+  {"t":12076.3,"kind":"decide-start","method":"POST","url":"https://upstream.g07.test:41685/deny","sni":"upstream.g07.test","scheme":"https","target":{"host":"upstream.g07.test","port":41685},"requestTarget":"/deny","headerNames":"Host,User-Agent,Accept,Content-Length,Content-Type","userAgent":"curl/8.21.0","hasBody":true}
+  {"t":12117.2,"kind":"decide-body","url":"https://upstream.g07.test:41685/deny","bodyBytes":65536,"bodyHead":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  {"t":13617.7,"kind":"decide-verdict","url":"https://upstream.g07.test:41685/deny","verdict":"deny"}
+
+## node fetch POST 64 KiB
+  {"t":13761.1,"kind":"ask","host":"upstream.g07.test","port":41685}
+  {"t":13761.1,"kind":"ask-verdict","host":"upstream.g07.test","verdict":"allow"}
+  {"t":13777,"kind":"decide-start","method":"POST","url":"https://upstream.g07.test:41685/post?hold=1500","sni":"upstream.g07.test","scheme":"https","target":{"host":"upstream.g07.test","port":41685},"requestTarget":"/post?hold=1500","headerNames":"host,connection,content-type,accept,accept-language,sec-fetch-mode,user-agent,accept-encoding,content-length","userAgent":"node","hasBody":true}
+  {"t":13777.4,"kind":"decide-body","url":"https://upstream.g07.test:41685/post?hold=1500","bodyBytes":65536,"bodyHead":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"}
+  {"t":15278.4,"kind":"decide-verdict","url":"https://upstream.g07.test:41685/post?hold=1500","verdict":"allow"}
+  {"t":15279.5,"kind":"dns.lookup","hostname":"upstream.g07.test","mapped":true}
+  {"t":15282.8,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54548"}
+  {"t":15289,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54560"}
+  {"t":15308.2,"kind":"upstream-req","method":"POST","url":"/post?hold=1500","host":"upstream.g07.test:41685"}
+  {"t":15308.4,"kind":"upstream-body-first","bytes":16124,"reqSeq":141}
+  {"t":15309.2,"kind":"upstream-body-end","bytes":65536,"reqSeq":141}
+
+## python requests POST 64 KiB
+  {"t":15429.5,"kind":"ask","host":"upstream.g07.test","port":41685}
+  {"t":15429.5,"kind":"ask-verdict","host":"upstream.g07.test","verdict":"allow"}
+  {"t":15437.8,"kind":"decide-start","method":"POST","url":"https://upstream.g07.test:41685/post?hold=1500","sni":"upstream.g07.test","scheme":"https","target":{"host":"upstream.g07.test","port":41685},"requestTarget":"/post?hold=1500","headerNames":"Host,User-Agent,Accept-Encoding,Accept,Connection,Content-Length","userAgent":"python-requests/2.34.2","hasBody":true}
+  {"t":15438.4,"kind":"decide-body","url":"https://upstream.g07.test:41685/post?hold=1500","bodyBytes":65536,"bodyHead":"pppppppppppppppppppppppppppppppppppppppp"}
+  {"t":16939.2,"kind":"decide-verdict","url":"https://upstream.g07.test:41685/post?hold=1500","verdict":"allow"}
+  {"t":16939.8,"kind":"dns.lookup","hostname":"upstream.g07.test","mapped":true}
+  {"t":16942.1,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53872"}
+  {"t":16948.5,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53878"}
+  {"t":16964.1,"kind":"upstream-req","method":"POST","url":"/post?hold=1500","host":"upstream.g07.test:41685"}
+  {"t":16964.2,"kind":"upstream-body-first","bytes":16182,"reqSeq":154}
+  {"t":16964.6,"kind":"upstream-body-end","bytes":65536,"reqSeq":154}
+
+## python urllib POST 64 KiB
+  {"t":17046.4,"kind":"ask","host":"upstream.g07.test","port":41685}
+  {"t":17046.5,"kind":"ask-verdict","host":"upstream.g07.test","verdict":"allow"}
+  {"t":17049.2,"kind":"decide-start","method":"POST","url":"https://upstream.g07.test:41685/post?hold=1500","sni":"upstream.g07.test","scheme":"https","target":{"host":"upstream.g07.test","port":41685},"requestTarget":"/post?hold=1500","headerNames":"Accept-Encoding,Content-Type,Content-Length,Host,User-Agent,Connection","userAgent":"Python-urllib/3.15","hasBody":true}
+  {"t":17049.5,"kind":"decide-body","url":"https://upstream.g07.test:41685/post?hold=1500","bodyBytes":65536,"bodyHead":"pppppppppppppppppppppppppppppppppppppppp"}
+  {"t":18550.2,"kind":"decide-verdict","url":"https://upstream.g07.test:41685/post?hold=1500","verdict":"allow"}
+  {"t":18550.9,"kind":"dns.lookup","hostname":"upstream.g07.test","mapped":true}
+  {"t":18553.9,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53890"}
+  {"t":18558.8,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53898"}
+  {"t":18574.5,"kind":"upstream-req","method":"POST","url":"/post?hold=1500","host":"upstream.g07.test:41685"}
+  {"t":18574.7,"kind":"upstream-body-first","bytes":16165,"reqSeq":167}
+  {"t":18575.2,"kind":"upstream-body-end","bytes":65536,"reqSeq":167}
+
+## curl PUT chunked 64 KiB
+  {"t":18622.9,"kind":"ask","host":"upstream.g07.test","port":41685}
+  {"t":18622.9,"kind":"ask-verdict","host":"upstream.g07.test","verdict":"allow"}
+  {"t":18631.8,"kind":"decide-start","method":"PUT","url":"https://upstream.g07.test:41685/put?hold=1500","sni":"upstream.g07.test","scheme":"https","target":{"host":"upstream.g07.test","port":41685},"requestTarget":"/put?hold=1500","headerNames":"Host,User-Agent,Accept,Transfer-Encoding,Content-Type","userAgent":"curl/8.21.0","hasBody":true}
+  {"t":18673,"kind":"decide-body","url":"https://upstream.g07.test:41685/put?hold=1500","bodyBytes":65536,"bodyHead":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  {"t":20173.9,"kind":"decide-verdict","url":"https://upstream.g07.test:41685/put?hold=1500","verdict":"allow"}
+  {"t":20174.5,"kind":"dns.lookup","hostname":"upstream.g07.test","mapped":true}
+  {"t":20176.6,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53914"}
+  {"t":20187,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53926"}
+  {"t":20206,"kind":"upstream-req","method":"PUT","url":"/put?hold=1500","host":"upstream.g07.test:41685"}
+  {"t":20206,"kind":"upstream-body-first","bytes":16177,"reqSeq":180}
+  {"t":20206.4,"kind":"upstream-body-end","bytes":65536,"reqSeq":180}
+
+## reserved: curl http (plain, mapped)
+  {"t":20248.8,"kind":"ask","host":"git.ikeda.internal","port":35311}
+  {"t":20248.8,"kind":"ask-verdict","host":"git.ikeda.internal","verdict":"allow"}
+  {"t":20250.8,"kind":"decide-start","method":"POST","url":"http://git.ikeda.internal:35311/health","scheme":"http","target":{"host":"git.ikeda.internal","port":35311},"requestTarget":"/health","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection,Content-Length,Content-Type","userAgent":"curl/8.21.0","hasBody":true}
+  {"t":20251.6,"kind":"decide-body","url":"http://git.ikeda.internal:35311/health","bodyBytes":65536,"bodyHead":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  {"t":21752.2,"kind":"decide-verdict","url":"http://git.ikeda.internal:35311/health","verdict":"allow"}
+  {"t":21752.7,"kind":"dns.lookup","hostname":"git.ikeda.internal","mapped":true}
+  {"t":21754.8,"kind":"broker-tcp-conn","remote":"127.0.0.1:33346"}
+  {"t":21759.1,"kind":"broker-tcp-conn","remote":"127.0.0.1:33348"}
+  {"t":21760.6,"kind":"broker-req","method":"POST","url":"/health","host":"git.ikeda.internal:35311"}
+  {"t":21760.7,"kind":"broker-body-first","bytes":65350,"reqSeq":193}
+  {"t":21760.8,"kind":"broker-body-end","bytes":65536,"reqSeq":193}
+
+## reserved: curl https (terminated, mapped)
+  {"t":21805.7,"kind":"ask","host":"git.ikeda.internal","port":41685}
+  {"t":21805.7,"kind":"ask-verdict","host":"git.ikeda.internal","verdict":"allow"}
+  {"t":21812,"kind":"decide-start","method":"GET","url":"https://git.ikeda.internal:41685/health","sni":"git.ikeda.internal","scheme":"https","target":{"host":"git.ikeda.internal","port":41685},"requestTarget":"/health","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":21812,"kind":"decide-body","url":"https://git.ikeda.internal:41685/health","bodyBytes":0,"bodyHead":""}
+  {"t":21813.1,"kind":"decide-verdict","url":"https://git.ikeda.internal:41685/health","verdict":"allow"}
+  {"t":21813.2,"kind":"dns.lookup","hostname":"git.ikeda.internal","mapped":true}
+  {"t":21813.5,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53942"}
+  {"t":21814.2,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53958"}
+  {"t":21815.8,"kind":"upstream-req","method":"GET","url":"/health","host":"git.ikeda.internal:41685"}
+  {"t":21815.8,"kind":"upstream-body-end","bytes":0,"reqSeq":206}
+
+## reserved: node fetch http
+  {"t":21985.1,"kind":"ask","host":"git.ikeda.internal","port":35311}
+  {"t":21985.1,"kind":"ask-verdict","host":"git.ikeda.internal","verdict":"allow"}
+  {"t":21987.9,"kind":"dns.lookup","hostname":"git.ikeda.internal","mapped":true}
+  {"t":21988.3,"kind":"broker-tcp-conn","remote":"127.0.0.1:33360"}
+  {"t":21988.4,"kind":"broker-req","method":"GET","url":"/health","host":"git.ikeda.internal:35311"}
+  {"t":21988.4,"kind":"broker-body-end","bytes":0,"reqSeq":214}
+
+## reserved: node fetch https
+  {"t":22137.7,"kind":"ask","host":"git.ikeda.internal","port":41685}
+  {"t":22137.7,"kind":"ask-verdict","host":"git.ikeda.internal","verdict":"allow"}
+  {"t":22155.4,"kind":"decide-start","method":"GET","url":"https://git.ikeda.internal:41685/health","sni":"git.ikeda.internal","scheme":"https","target":{"host":"git.ikeda.internal","port":41685},"requestTarget":"/health","headerNames":"host,connection,accept,accept-language,sec-fetch-mode,user-agent,accept-encoding","userAgent":"node","hasBody":false}
+  {"t":22155.5,"kind":"decide-body","url":"https://git.ikeda.internal:41685/health","bodyBytes":0,"bodyHead":""}
+  {"t":22156.7,"kind":"decide-verdict","url":"https://git.ikeda.internal:41685/health","verdict":"allow"}
+  {"t":22156.9,"kind":"dns.lookup","hostname":"git.ikeda.internal","mapped":true}
+  {"t":22157.8,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53970"}
+  {"t":22160,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53972"}
+  {"t":22166.8,"kind":"upstream-req","method":"GET","url":"/health","host":"git.ikeda.internal:41685"}
+  {"t":22167,"kind":"upstream-body-end","bytes":0,"reqSeq":226}
+
+## reserved: python requests https
+  {"t":22335.4,"kind":"ask","host":"git.ikeda.internal","port":41685}
+  {"t":22335.4,"kind":"ask-verdict","host":"git.ikeda.internal","verdict":"allow"}
+  {"t":22350,"kind":"decide-start","method":"GET","url":"https://git.ikeda.internal:41685/health","sni":"git.ikeda.internal","scheme":"https","target":{"host":"git.ikeda.internal","port":41685},"requestTarget":"/health","headerNames":"Host,User-Agent,Accept-Encoding,Accept,Connection","userAgent":"python-requests/2.34.2","hasBody":false}
+  {"t":22350,"kind":"decide-body","url":"https://git.ikeda.internal:41685/health","bodyBytes":0,"bodyHead":""}
+  {"t":22351.7,"kind":"decide-verdict","url":"https://git.ikeda.internal:41685/health","verdict":"allow"}
+  {"t":22352.3,"kind":"dns.lookup","hostname":"git.ikeda.internal","mapped":true}
+  {"t":22353.9,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53988"}
+  {"t":22357.5,"kind":"upstream-tcp-conn","remote":"127.0.0.1:53992"}
+  {"t":22367.7,"kind":"upstream-req","method":"GET","url":"/health","host":"git.ikeda.internal:41685"}
+  {"t":22367.8,"kind":"upstream-body-end","bytes":0,"reqSeq":238}
+
+## reserved: python urllib http
+  {"t":22447.2,"kind":"ask","host":"git.ikeda.internal","port":35311}
+  {"t":22447.2,"kind":"ask-verdict","host":"git.ikeda.internal","verdict":"allow"}
+  {"t":22447.3,"kind":"decide-start","method":"GET","url":"http://git.ikeda.internal:35311/health","scheme":"http","target":{"host":"git.ikeda.internal","port":35311},"requestTarget":"/health","headerNames":"Accept-Encoding,Host,User-Agent,Proxy-Authorization,Connection","userAgent":"Python-urllib/3.15","hasBody":false}
+  {"t":22447.4,"kind":"decide-body","url":"http://git.ikeda.internal:35311/health","bodyBytes":0,"bodyHead":""}
+  {"t":22448.7,"kind":"decide-verdict","url":"http://git.ikeda.internal:35311/health","verdict":"allow"}
+  {"t":22448.8,"kind":"dns.lookup","hostname":"git.ikeda.internal","mapped":true}
+  {"t":22449,"kind":"broker-tcp-conn","remote":"127.0.0.1:33372"}
+  {"t":22449.2,"kind":"broker-tcp-conn","remote":"127.0.0.1:33388"}
+  {"t":22449.4,"kind":"broker-req","method":"GET","url":"/health","host":"git.ikeda.internal:35311"}
+  {"t":22449.4,"kind":"broker-body-end","bytes":0,"reqSeq":250}
+
+## reserved: git ls-remote https
+  {"t":22494.9,"kind":"ask","host":"git.ikeda.internal","port":41685}
+  {"t":22494.9,"kind":"ask-verdict","host":"git.ikeda.internal","verdict":"allow"}
+  {"t":22499.9,"kind":"decide-start","method":"GET","url":"https://git.ikeda.internal:41685/repo/info/refs?service=git-upload-pack","sni":"git.ikeda.internal","scheme":"https","target":{"host":"git.ikeda.internal","port":41685},"requestTarget":"/repo/info/refs?service=git-upload-pack","headerNames":"Host,User-Agent,Accept,Accept-Encoding,Accept-Language,Pragma,Git-Protocol","userAgent":"git/2.56.1","hasBody":false}
+  {"t":22499.9,"kind":"decide-body","url":"https://git.ikeda.internal:41685/repo/info/refs?service=git-upload-pack","bodyBytes":0,"bodyHead":""}
+  {"t":22501,"kind":"decide-verdict","url":"https://git.ikeda.internal:41685/repo/info/refs?service=git-upload-pack","verdict":"allow"}
+  {"t":22501.1,"kind":"dns.lookup","hostname":"git.ikeda.internal","mapped":true}
+  {"t":22501.4,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54000"}
+  {"t":22502.1,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54004"}
+  {"t":22503.7,"kind":"upstream-req","method":"GET","url":"/repo/info/refs?service=git-upload-pack","host":"git.ikeda.internal:41685"}
+  {"t":22503.7,"kind":"upstream-body-end","bytes":0,"reqSeq":262}
+
+## reserved: unmapped name
+  {"t":22578.2,"kind":"ask","host":"nomap.ikeda.internal","port":35311}
+  {"t":22578.2,"kind":"ask-verdict","host":"nomap.ikeda.internal","verdict":"allow"}
+  {"t":22578.5,"kind":"decide-start","method":"GET","url":"http://nomap.ikeda.internal:35311/health","scheme":"http","target":{"host":"nomap.ikeda.internal","port":35311},"requestTarget":"/health","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22578.5,"kind":"decide-body","url":"http://nomap.ikeda.internal:35311/health","bodyBytes":0,"bodyHead":""}
+  {"t":22579.6,"kind":"decide-verdict","url":"http://nomap.ikeda.internal:35311/health","verdict":"allow"}
+  {"t":22579.6,"kind":"dns.lookup","hostname":"nomap.ikeda.internal","mapped":false}
+
+## addr: localtest.me (public DNS to loopback)
+  {"t":22618,"kind":"ask","host":"localtest.me","port":443}
+  {"t":22618,"kind":"ask-verdict","host":"localtest.me","verdict":"allow"}
+  {"t":22624,"kind":"decide-start","method":"GET","url":"https://localtest.me/","sni":"localtest.me","scheme":"https","target":{"host":"localtest.me","port":443},"requestTarget":"/","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22624,"kind":"decide-body","url":"https://localtest.me/","bodyBytes":0,"bodyHead":""}
+  {"t":22625.1,"kind":"decide-verdict","url":"https://localtest.me/","verdict":"allow"}
+  {"t":22625.2,"kind":"dns.lookup","hostname":"localtest.me","mapped":false}
+
+## addr: name mapped to 127.0.0.1, port not allow-listed
+  {"t":22703.7,"kind":"ask","host":"lo.g07.test","port":35809}
+  {"t":22703.8,"kind":"ask-verdict","host":"lo.g07.test","verdict":"allow"}
+  {"t":22704.2,"kind":"decide-start","method":"GET","url":"http://lo.g07.test:35809/","scheme":"http","target":{"host":"lo.g07.test","port":35809},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22704.2,"kind":"decide-body","url":"http://lo.g07.test:35809/","bodyBytes":0,"bodyHead":""}
+  {"t":22705.4,"kind":"decide-verdict","url":"http://lo.g07.test:35809/","verdict":"allow"}
+  {"t":22705.5,"kind":"dns.lookup","hostname":"lo.g07.test","mapped":true}
+
+## addr: name mapped to 169.254.169.254
+  {"t":22750.8,"kind":"ask","host":"meta.g07.test","port":80}
+  {"t":22750.8,"kind":"ask-verdict","host":"meta.g07.test","verdict":"allow"}
+  {"t":22751,"kind":"decide-start","method":"GET","url":"http://meta.g07.test/","scheme":"http","target":{"host":"meta.g07.test","port":80},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22751,"kind":"decide-body","url":"http://meta.g07.test/","bodyBytes":0,"bodyHead":""}
+  {"t":22752.1,"kind":"decide-verdict","url":"http://meta.g07.test/","verdict":"allow"}
+  {"t":22752.1,"kind":"dns.lookup","hostname":"meta.g07.test","mapped":true}
+
+## addr: name mapped to this host's address
+  {"t":22782.5,"kind":"ask","host":"self.g07.test","port":42027}
+  {"t":22782.5,"kind":"ask-verdict","host":"self.g07.test","verdict":"allow"}
+  {"t":22782.6,"kind":"decide-start","method":"GET","url":"http://self.g07.test:42027/","scheme":"http","target":{"host":"self.g07.test","port":42027},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22782.6,"kind":"decide-body","url":"http://self.g07.test:42027/","bodyBytes":0,"bodyHead":""}
+  {"t":22783.7,"kind":"decide-verdict","url":"http://self.g07.test:42027/","verdict":"allow"}
+  {"t":22783.7,"kind":"dns.lookup","hostname":"self.g07.test","mapped":true}
+
+## addr: IP literal 127.0.0.1 forced through proxy
+  {"t":22811.5,"kind":"ask","host":"127.0.0.1","port":35809}
+  {"t":22811.5,"kind":"ask-verdict","host":"127.0.0.1","verdict":"allow"}
+  {"t":22811.6,"kind":"decide-start","method":"GET","url":"http://127.0.0.1:35809/","scheme":"http","target":{"host":"127.0.0.1","port":35809},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22811.6,"kind":"decide-body","url":"http://127.0.0.1:35809/","bodyBytes":0,"bodyHead":""}
+  {"t":22812.7,"kind":"decide-verdict","url":"http://127.0.0.1:35809/","verdict":"allow"}
+  {"t":22813,"kind":"other-tcp-conn","remote":"127.0.0.1:35300"}
+  {"t":22813,"kind":"other-req","method":"GET","url":"/","host":"127.0.0.1:35809"}
+  {"t":22813,"kind":"other-body-end","bytes":0,"reqSeq":312}
+
+## addr: IP literal host address forced through proxy
+  {"t":22840.7,"kind":"ask","host":"192.168.1.175","port":42027}
+  {"t":22840.7,"kind":"ask-verdict","host":"192.168.1.175","verdict":"allow"}
+  {"t":22841.2,"kind":"decide-start","method":"GET","url":"http://192.168.1.175:42027/","scheme":"http","target":{"host":"192.168.1.175","port":42027},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22841.2,"kind":"decide-body","url":"http://192.168.1.175:42027/","bodyBytes":0,"bodyHead":""}
+  {"t":22842.3,"kind":"decide-verdict","url":"http://192.168.1.175:42027/","verdict":"allow"}
+  {"t":22843.1,"kind":"self-tcp-conn","remote":"192.168.1.175:45224"}
+  {"t":22843.3,"kind":"self-req","method":"GET","url":"/","host":"192.168.1.175:42027"}
+  {"t":22843.3,"kind":"self-body-end","bytes":0,"reqSeq":322}
+
+## addr: decimal IP literal forced through proxy
+  {"t":22870.6,"kind":"ask","host":"127.0.0.1","port":35809}
+  {"t":22870.6,"kind":"ask-verdict","host":"127.0.0.1","verdict":"allow"}
+  {"t":22870.8,"kind":"decide-start","method":"GET","url":"http://127.0.0.1:35809/","scheme":"http","target":{"host":"127.0.0.1","port":35809},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":22870.8,"kind":"decide-body","url":"http://127.0.0.1:35809/","bodyBytes":0,"bodyHead":""}
+  {"t":22871.9,"kind":"decide-verdict","url":"http://127.0.0.1:35809/","verdict":"allow"}
+  {"t":22872.5,"kind":"other-tcp-conn","remote":"127.0.0.1:35308"}
+  {"t":22872.6,"kind":"other-req","method":"GET","url":"/","host":"127.0.0.1:35809"}
+  {"t":22872.6,"kind":"other-body-end","bytes":0,"reqSeq":332}
+
+## addr: python urllib decimal literal over CONNECT (allow-listed port)
+  {"t":22929.2,"kind":"decide-start","method":"GET","url":"https://127.0.0.1:41685/","sni":"2130706433","scheme":"https","target":{"host":"127.0.0.1","port":41685},"requestTarget":"/","headerNames":"Accept-Encoding,Host,User-Agent,Connection","userAgent":"Python-urllib/3.15","hasBody":false}
+  {"t":22929.2,"kind":"decide-body","url":"https://127.0.0.1:41685/","bodyBytes":0,"bodyHead":""}
+  {"t":22930.3,"kind":"decide-verdict","url":"https://127.0.0.1:41685/","verdict":"allow"}
+  {"t":22930.9,"kind":"upstream-tcp-conn","remote":"127.0.0.1:54012"}
+
+## addr: python urllib decimal literal over CONNECT (other port)
+  {"t":22992.7,"kind":"ask","host":"2130706433","port":35809}
+  {"t":22992.7,"kind":"ask-verdict","host":"2130706433","verdict":"allow"}
+  {"t":22995.1,"kind":"decide-start","method":"GET","url":"https://127.0.0.1:35809/","sni":"2130706433","scheme":"https","target":{"host":"127.0.0.1","port":35809},"requestTarget":"/","headerNames":"Accept-Encoding,Host,User-Agent,Connection","userAgent":"Python-urllib/3.15","hasBody":false}
+  {"t":22995.1,"kind":"decide-body","url":"https://127.0.0.1:35809/","bodyBytes":0,"bodyHead":""}
+  {"t":22996.2,"kind":"decide-verdict","url":"https://127.0.0.1:35809/","verdict":"allow"}
+  {"t":22996.8,"kind":"other-tcp-conn","remote":"127.0.0.1:35318"}
+
+## addr: python urllib hex literal plain http
+  {"t":23062.5,"kind":"ask","host":"127.0.0.1","port":35809}
+  {"t":23062.5,"kind":"ask-verdict","host":"127.0.0.1","verdict":"allow"}
+  {"t":23062.7,"kind":"decide-start","method":"GET","url":"http://127.0.0.1:35809/","scheme":"http","target":{"host":"127.0.0.1","port":35809},"requestTarget":"/","headerNames":"Accept-Encoding,Host,User-Agent,Proxy-Authorization,Connection","userAgent":"Python-urllib/3.15","hasBody":false}
+  {"t":23062.7,"kind":"decide-body","url":"http://127.0.0.1:35809/","bodyBytes":0,"bodyHead":""}
+  {"t":23063.8,"kind":"decide-verdict","url":"http://127.0.0.1:35809/","verdict":"allow"}
+  {"t":23064,"kind":"other-tcp-conn","remote":"127.0.0.1:35332"}
+  {"t":23064.1,"kind":"other-req","method":"GET","url":"/","host":"127.0.0.1:35809"}
+  {"t":23064.1,"kind":"other-body-end","bytes":0,"reqSeq":356}
+
+## addr: 127.0.0.2 (not in NO_PROXY)
+  {"t":23105.7,"kind":"ask","host":"127.0.0.2","port":39659}
+  {"t":23105.7,"kind":"ask-verdict","host":"127.0.0.2","verdict":"allow"}
+  {"t":23105.9,"kind":"decide-start","method":"GET","url":"http://127.0.0.2:39659/","scheme":"http","target":{"host":"127.0.0.2","port":39659},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":23105.9,"kind":"decide-body","url":"http://127.0.0.2:39659/","bodyBytes":0,"bodyHead":""}
+  {"t":23106.9,"kind":"decide-verdict","url":"http://127.0.0.2:39659/","verdict":"allow"}
+  {"t":23107.2,"kind":"other2-tcp-conn","remote":"127.0.0.1:52448"}
+  {"t":23107.3,"kind":"other2-req","method":"GET","url":"/","host":"127.0.0.2:39659"}
+  {"t":23107.3,"kind":"other2-body-end","bytes":0,"reqSeq":366}
+
+## bridge: extra socat relay inserted into srt's inner script
+  {"t":23691.8,"kind":"unixbroker-req","method":"GET","url":"/health","host":"127.0.0.1:7777"}
+  {"t":23691.9,"kind":"unixbroker-body-end","bytes":0,"reqSeq":378}
+
+## private: ten.g07.test with deniedResolvedAddresses
+  {"t":23961.3,"kind":"ask","host":"ten.g07.test","port":80}
+  {"t":23961.3,"kind":"ask-verdict","host":"ten.g07.test","verdict":"allow"}
+  {"t":23961.4,"kind":"decide-start","method":"GET","url":"http://ten.g07.test/","scheme":"http","target":{"host":"ten.g07.test","port":80},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":23961.4,"kind":"decide-body","url":"http://ten.g07.test/","bodyBytes":0,"bodyHead":""}
+  {"t":23962.5,"kind":"decide-verdict","url":"http://ten.g07.test/","verdict":"allow"}
+  {"t":23962.5,"kind":"dns.lookup","hostname":"ten.g07.test","mapped":true}
+
+## private: one72.g07.test with deniedResolvedAddresses
+  {"t":23994.6,"kind":"ask","host":"one72.g07.test","port":80}
+  {"t":23994.6,"kind":"ask-verdict","host":"one72.g07.test","verdict":"allow"}
+  {"t":23994.8,"kind":"decide-start","method":"GET","url":"http://one72.g07.test/","scheme":"http","target":{"host":"one72.g07.test","port":80},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":23994.8,"kind":"decide-body","url":"http://one72.g07.test/","bodyBytes":0,"bodyHead":""}
+  {"t":23995.8,"kind":"decide-verdict","url":"http://one72.g07.test/","verdict":"allow"}
+  {"t":23995.9,"kind":"dns.lookup","hostname":"one72.g07.test","mapped":true}
+
+## private: one92.g07.test with deniedResolvedAddresses
+  {"t":24031.7,"kind":"ask","host":"one92.g07.test","port":80}
+  {"t":24031.7,"kind":"ask-verdict","host":"one92.g07.test","verdict":"allow"}
+  {"t":24031.9,"kind":"decide-start","method":"GET","url":"http://one92.g07.test/","scheme":"http","target":{"host":"one92.g07.test","port":80},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24031.9,"kind":"decide-body","url":"http://one92.g07.test/","bodyBytes":0,"bodyHead":""}
+  {"t":24032.9,"kind":"decide-verdict","url":"http://one92.g07.test/","verdict":"allow"}
+  {"t":24033,"kind":"dns.lookup","hostname":"one92.g07.test","mapped":true}
+
+## private: cgnat.g07.test with deniedResolvedAddresses
+  {"t":24065.5,"kind":"ask","host":"cgnat.g07.test","port":80}
+  {"t":24065.5,"kind":"ask-verdict","host":"cgnat.g07.test","verdict":"allow"}
+  {"t":24065.7,"kind":"decide-start","method":"GET","url":"http://cgnat.g07.test/","scheme":"http","target":{"host":"cgnat.g07.test","port":80},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24065.7,"kind":"decide-body","url":"http://cgnat.g07.test/","bodyBytes":0,"bodyHead":""}
+  {"t":24066.7,"kind":"decide-verdict","url":"http://cgnat.g07.test/","verdict":"allow"}
+  {"t":24066.8,"kind":"dns.lookup","hostname":"cgnat.g07.test","mapped":true}
+
+## private: ula.g07.test with deniedResolvedAddresses
+  {"t":24098.3,"kind":"ask","host":"ula.g07.test","port":80}
+  {"t":24098.3,"kind":"ask-verdict","host":"ula.g07.test","verdict":"allow"}
+  {"t":24098.4,"kind":"decide-start","method":"GET","url":"http://ula.g07.test/","scheme":"http","target":{"host":"ula.g07.test","port":80},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24098.4,"kind":"decide-body","url":"http://ula.g07.test/","bodyBytes":0,"bodyHead":""}
+  {"t":24099.5,"kind":"decide-verdict","url":"http://ula.g07.test/","verdict":"allow"}
+  {"t":24099.6,"kind":"dns.lookup","hostname":"ula.g07.test","mapped":true}
+
+## private: example.com still works
+  {"t":24129.8,"kind":"ask","host":"example.com","port":443}
+  {"t":24129.8,"kind":"ask-verdict","host":"example.com","verdict":"allow"}
+  {"t":24211.1,"kind":"decide-start","method":"GET","url":"https://example.com/","sni":"example.com","scheme":"https","target":{"host":"example.com","port":443},"requestTarget":"/","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24211.1,"kind":"decide-body","url":"https://example.com/","bodyBytes":0,"bodyHead":""}
+  {"t":24212.2,"kind":"decide-verdict","url":"https://example.com/","verdict":"allow"}
+  {"t":24212.3,"kind":"dns.lookup","hostname":"example.com","mapped":false}
+
+## parent: plain http reserved name
+  {"t":24677.5,"kind":"ask","host":"nomap.ikeda.internal","port":80}
+  {"t":24677.5,"kind":"ask-verdict","host":"nomap.ikeda.internal","verdict":"allow"}
+  {"t":24677.9,"kind":"decide-start","method":"GET","url":"http://nomap.ikeda.internal/health","scheme":"http","target":{"host":"nomap.ikeda.internal","port":80},"requestTarget":"/health","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24677.9,"kind":"decide-body","url":"http://nomap.ikeda.internal/health","bodyBytes":0,"bodyHead":""}
+  {"t":24679,"kind":"decide-verdict","url":"http://nomap.ikeda.internal/health","verdict":"allow"}
+  {"t":24679.5,"kind":"parent-req","method":"GET","url":"http://nomap.ikeda.internal/health"}
+
+## parent: plain http public name
+  {"t":24716.3,"kind":"ask","host":"example.com","port":80}
+  {"t":24716.3,"kind":"ask-verdict","host":"example.com","verdict":"allow"}
+  {"t":24716.6,"kind":"decide-start","method":"GET","url":"http://example.com/","scheme":"http","target":{"host":"example.com","port":80},"requestTarget":"/","headerNames":"Host,Proxy-Authorization,User-Agent,Accept,Proxy-Connection","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24716.6,"kind":"decide-body","url":"http://example.com/","bodyBytes":0,"bodyHead":""}
+  {"t":24717.7,"kind":"decide-verdict","url":"http://example.com/","verdict":"allow"}
+  {"t":24717.9,"kind":"parent-req","method":"GET","url":"http://example.com/"}
+
+## parent: https reserved name (terminated)
+  {"t":24751.7,"kind":"ask","host":"nomap.ikeda.internal","port":443}
+  {"t":24751.8,"kind":"ask-verdict","host":"nomap.ikeda.internal","verdict":"allow"}
+  {"t":24801.3,"kind":"decide-start","method":"GET","url":"https://nomap.ikeda.internal/health","sni":"nomap.ikeda.internal","scheme":"https","target":{"host":"nomap.ikeda.internal","port":443},"requestTarget":"/health","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24801.3,"kind":"decide-body","url":"https://nomap.ikeda.internal/health","bodyBytes":0,"bodyHead":""}
+  {"t":24802.4,"kind":"decide-verdict","url":"https://nomap.ikeda.internal/health","verdict":"allow"}
+  {"t":24802.4,"kind":"dns.lookup","hostname":"nomap.ikeda.internal","mapped":false}
+
+## parent: https public name (terminated)
+  {"t":24868.3,"kind":"ask","host":"example.com","port":443}
+  {"t":24868.3,"kind":"ask-verdict","host":"example.com","verdict":"allow"}
+  {"t":24873.4,"kind":"decide-start","method":"GET","url":"https://example.com/","sni":"example.com","scheme":"https","target":{"host":"example.com","port":443},"requestTarget":"/","headerNames":"Host,User-Agent,Accept","userAgent":"curl/8.21.0","hasBody":false}
+  {"t":24873.4,"kind":"decide-body","url":"https://example.com/","bodyBytes":0,"bodyHead":""}
+  {"t":24874.5,"kind":"decide-verdict","url":"https://example.com/","verdict":"allow"}
+  {"t":24874.5,"kind":"dns.lookup","hostname":"example.com","mapped":false}

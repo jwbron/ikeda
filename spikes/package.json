@@ -1,0 +1,10 @@
+{
+  "name": "ikeda-spikes",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway P0 spikes. Deleted at the end of P9.",
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.83",
+    "@earendil-works/pi-coding-agent": "1.7.0"
+  }
+}
