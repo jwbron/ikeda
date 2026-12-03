@@ -1,0 +1,270 @@
+---
+title: "ikeda: a sandboxed pi with a deterministic plane and a judged plane"
+status: accepted for implementation, revision 10, 2026-12-02. Second link in the chain: problem statement (problem.md), design (this doc), plan (plan.md), phased implementation
+---
+
+# ikeda: design
+
+## Summary
+
+This doc dials in how ikeda meets the requirements in `problem.md` (R-1 to R-12): what each part guarantees, which approach was chosen and why, what was rejected, what v0 includes and defers, and which assumptions could still change the design. Exact lists, mechanisms, file layouts, procedures, and pass and fail criteria live in `../plan/baseline-plan.md`.
+
+The shape: pi runs on the host with the ikeda extension. Every shell command and every file-tool operation runs inside srt. Credentials live only in brokers on the host. A model judge in each pi process decides what the deterministic plane leaves open. The extension owns its tools, its subagent spawn path, and its fail-closed state.
+
+Facts about srt come from the sandbox-runtime 0.0.83 README and type declarations, facts about pi from the pi 1.7.0 docs and examples. None of it has been run yet. "Assumptions that gate the design" lists what the plan must prove first.
+
+## Approach at a glance
+
+```
+host: launcher -> one pi process per session (root or subagent child), ikeda loaded at user scope
+  ikeda extension
+    bash tool and ! commands -----> srt, narrow profile (or a one-off widened profile)
+    file tools -------------------> ikeda-fs worker inside srt, narrow profile
+    background tool --------------> long-running commands inside srt, tracked
+    tool_call gate ---------------> ownership, declared tool classes, egress accounting, judge
+    post-command scan ------------> revert new protected files, quarantine, deny
+    subagent tool ----------------> child pi, handshake, root-held session-tree state
+    srt proxy --------------------> first contact and budgets ---> judge
+    brokers (credentials in memory, per-session capability) ---> floor, judge for writes
+    judge ------------------------> pi's model registry
+sandboxed: no credentials, no DNS, no keychain or socket IPC, allowlisted environment
+```
+
+## The two planes (R-3)
+
+Every action passes the deterministic plane first. Only what it leaves open reaches the judged plane.
+
+| Action | Deterministic plane | Judged plane |
+|---|---|---|
+| Write inside the allowlist (shell or file tool) | narrow profile allows it | none |
+| Write outside the allowlist, not on a protected list | narrow profile refuses | widening request, judged |
+| Write to a persistence surface (shell startup files, git hooks, agent config, `PATH` directories) | refused | human approval lane, never the judge |
+| Read or write of a credential store, ikeda's own state, or pi's agent directory | refused | never reached |
+| First contact with a host (from the sandbox or a declared foreign tool) | none | judged before the name is resolved |
+| Unauthenticated GET to a seen host within budget | allowed | none |
+| Unauthenticated traffic past budget, or any other method | none | judged, never cached |
+| WebSocket upgrade, raw TCP, unterminated TLS | refused in v0 | never reached |
+| Destination resolving to loopback, private, link-local, or metadata addresses | refused | never reached |
+| Authenticated call to a service | through the session's own broker | reads pass within a budget, writes judged |
+| Write to a public target after private data was read in the session tree | none | goes to the human |
+| git push or API write to a repository | repository floor: default branch, deletions, foreign force-updates, and administration refused, CI changes to the human | the rest judged |
+| Tool from another extension or an MCP server | refused unless the user declared its class | declared `judged` tools are judged |
+| Off-machine write from a subagent | refused by default | judged only if the policy opts in |
+
+The deterministic plane makes no model calls. The judged plane is one judge with one policy, and its only source of authority is text the user typed.
+
+R-3 is met with one bound: unjudged reads (GETs to seen hosts, broker reads, read-only foreign tools) can carry data out within the budgets. That is the price of R-1 and R-4, and the budgets are the control.
+
+## When the human is asked (R-1)
+
+In every mode, the human sees a prompt for: a write to a persistence surface, a CI configuration change, a write to a public target after private data was read, a `hostExec` foreign tool call, escalation after repeated judge denials or a long judge outage, and (if the plan's fallback is needed) spawning a child in a directory with its own pi configuration. In `strict` mode, judged actions also go to the human.
+
+Routine work in a repository (editing code, tests, builds, installs, web reads, pushing a branch, opening a PR) should prompt only when it edits agent configuration (`AGENTS.md`, `.pi`) or editor and hook configuration, which the persistence list covers by design. Routine work in the home directory prompts for shell startup files and `PATH` directories, and is otherwise judged without prompts, including dotfiles commits. R-1 is therefore met for routine work except those named edits.
+
+## Components and approach
+
+### pi integration and the launcher (R-10, R-11, R-8)
+
+pi is installed at a pinned path in ikeda's state directory that nothing updates automatically and the sandbox cannot write, and started through a launcher (a shell alias). The launcher checks pi's version, strips secret-looking variables from pi's environment (keeping only names the policy lists for pi's own model providers), passes ikeda a random value, and kills pi if ikeda has not written that value to a ready file within a timeout. That catches the case where ikeda fails to load, which nothing inside pi can catch.
+
+ikeda is installed at user scope, so every pi start loads it. At load it checks the pi version and its own environment, and closes the session on either. A pi started without the launcher still loads ikeda, but nothing then guards against ikeda failing to load, so `/ikeda doctor` reports other ways pi can be started.
+
+The extension uses documented pi APIs: the bash tool factory with its spawn hook (pi's own example of wrapping commands), replaced operations for every built-in tool that touches the filesystem, tool registration and the tool registry with source information for ownership, the tool-call, tool-result, user-bash, session-start, and before-agent-start events, the UI context, the session manager, and the model registry. One undocumented coupling remains: the judge reads the root session file to find the user's typed text. The conformance suite checks every one of these on each pin bump.
+
+Rejected: building on pi-permission-system or pi-subagents (the coupling that broke), and patching pi (R-10).
+
+### Shell commands inside srt (R-2, R-3, R-8)
+
+Every `bash` call and every `!` command is wrapped by srt with a per-command profile, and each wrap is recorded against its tool call. A bash result with no wrap record closes the session.
+
+Two profiles. The narrow profile writes only to the allowlist and reads everything except the read list. The allowlist is the launch directory when it is a git repository or a folder the policy names as a workspace, the common git directory when the launch directory is a linked worktree (minus protected names), a private session temp directory, ikeda-managed toolchain caches and tool state, and the policy's additions. Launched anywhere else (the home directory, for example), the launch directory is not writable, and writes there go through widening. A widened profile adds specific paths for one approved command, never `/`, the home directory, or a directory too large to scan.
+
+Widening runs the command fresh in the widened profile. ikeda never retries automatically, and the hint for a refused command says the narrow run may have had partial effects, so agents should request widening before running a command they know writes outside the allowlist. A judged path grant lasts until the next user message, so repeated commands on the same path are judged once. While a widened command runs, no other command, file write, or spawn starts in that pi process. A `!` command the user typed that the narrow profile refused can be rerun widened from a dialog, without the judge, because the user typed it.
+
+Each command's whole process tree is killed when its call ends. On linux the pid namespace does this. On macos ikeda must find processes by their sandbox identity rather than anything in their environment, which is a gate. Commands may bind local ports inside the sandbox (binding is not egress). Long-running processes (dev servers, watchers) use a separate `background` tool that tracks them, rescans while they run, and kills them at session end. How a later command reaches a background server is a gate, with a fallback of running the server and its client in one command.
+
+Toolchain caches and tool state are redirected into ikeda-managed directories with the same layout on both platforms, because the host runs code from its own caches (`npx`, `uvx`, build outputs), so those stay out of the allowlist. The session temp directory and these directories sit under one dedicated sandbox root in the home directory, outside every protected path.
+
+Facts from the previous setup and older pi and srt sources that the implementation relies on are kept in `reference/pi-and-srt-notes.md`, each unverified until the plan checks it.
+
+Rejected: srt as one sandbox around all of pi. It forces pi's own state, sessions, and credentials into the sandbox or through holes in it, and the human prefers per-directory sandboxing with pi on the host.
+
+Rejected: docker sandboxes. Heavier, not identical on macos (a VM there), and they move work out of place, which conflicts with R-2's in-place host edits.
+
+### File tools inside srt (R-3, R-9)
+
+pi's built-in file tools (read, write, edit, grep, find, ls) would otherwise run in pi's own process on the host. Their operations are replaced by requests to a long-lived `ikeda-fs` worker running inside srt with the narrow profile, so the kernel enforces the same rules for file tools as for bash, on both platforms. A built-in tool whose operations cannot be replaced is unregistered and refused, and agents use the equivalent shell command.
+
+Paths created after the worker started are not in its kernel profile, so the worker also refuses denied names itself (including inside recursive walks) and refuses to follow symlinks it did not check, verifying every path component before and after it opens a file. A file-tool write outside the allowlist is sent to the judge, and on allow runs in a one-off widened worker. File-tool reads never reach the judge.
+
+There is no fallback that moves file access back into pi's process. If the worker cannot be made fast enough (a pool of workers is the first remedy), the design is revisited.
+
+Rejected: checking paths in pi's process and opening files there. Node exposes no race-free no-symlink open, so a symlink swap between check and open would escape.
+
+Rejected: a sandboxed process per file operation. Too slow for the hundreds of reads a turn makes.
+
+### Protected paths and the post-command scan (R-2, R-3, R-5)
+
+Three lists, maintained in code. The user policy can extend them. A project policy file can only narrow (add denies, remove allowlist entries) and can never carry judge text, credentials, or network allowances.
+
+Credential stores and secrets are never readable: key and token directories, keychains and keyrings, browser profiles, app data stores (on macos the Application Support, Containers, Group Containers, and Cookies trees under `~/Library` by default, with an allowlist inside them, and on linux the known app data directories), shell histories, pi's credentials and sessions, ikeda's state, and `.env` files by name (example-style names exempt, never exempt by git-tracked status, which the agent controls). On macos srt matches names with patterns in the kernel profile. On linux srt expands the name patterns to the files that exist when each command is wrapped, over the whole home directory, so the cost of that expansion is a gate.
+
+Persistence surfaces are never writable without the human: shell startup and environment files, user service and autostart directories, git and package-manager configuration, `PATH` directories, and executable caches. Inside every git directory (recognized by structure, so submodule, bare, and dotfiles repositories count): hooks, the files that redirect git directories, and per-worktree config. In working trees at any depth: hook-manager configs, `.envrc`, editor and devcontainer config, and agent config (`.pi`, `.claude`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, and the like). A git directory's objects, refs, and index are ordinary files: inside the allowlist they are writable, and in the home directory (the dotfiles repository) they are judged.
+
+Everything else in the home directory is judged, including tracked dotfiles and editor configs.
+
+srt on linux takes no write patterns, so names at any depth are enforced by concrete denies for paths that exist when a command is wrapped, srt's own deny stubs for absent names (created for a command and removed after it, with ikeda sweeping any a crash leaves behind), and a post-command scan that compares the writable roots before and after each command and reverts new or changed protected files from host-side copies.
+
+The scan cannot tell a sandbox write from the user's own write to a path no kernel deny covered, so every revert keeps the reverted content in a quarantine the user can restore from, and the footer says what was reverted. A change to a path a kernel deny covered for the whole command cannot have come from the sandbox, so it refreshes the copy instead. New git directories are normal (`git init`, `git clone`, `git worktree add`, test fixtures). One whose config passes the allowlist, whose hooks are only git's inert samples, and whose redirect files point inside the same repository is accepted, and protected names in a fresh clone that match the cloned commit are accepted as part of it. Updating a tracked protected file in an existing repository (a `pull` that touches `AGENTS.md`) goes through the human lane. Reverts count toward closing the session only outside the session temp directory, and a refused write never counts.
+
+`.git/config` is writable by foreground commands, so routine git (`push -u`, `checkout --track`, `remote` reads, `worktree add`, submodules) works as usual, and the scan reverts any change outside a key allowlist that excludes everything executable or redirecting and every remote URL change. Background processes get it read-only, because they run between scans. A foreground command can therefore plant a bad key that a host tool acts on before the command ends, which is a residual risk.
+
+Host-side code that touches sandbox-writable paths (reverts, stub sweeps, worktree creation) never follows symlinks and never runs git with that repository's own hooks or fsmonitor.
+
+The human approval lane: a write to a persistence surface goes to a dialog showing the exact diff or command, in every mode, and is refused when no UI is present. Credential stores, ikeda's own state, and pi's agent directory have no lane.
+
+Rejected for v0: an always-on filesystem watcher. It has the same attribution problem, needs very large watch counts on linux, and the scan with kernel denies covers the same ground except the windows listed as residual risks.
+
+### Network (R-4, R-3)
+
+The network is open. srt's proxy, with TLS termination on, sees each request. Sandboxed processes have no DNS of their own (a gate on both platforms), so names are resolved only by the proxy, and only after a host is allowed.
+
+First contact with a host (the exact hostname) is judged before the name is resolved, so a hostname cannot carry data out before the judge sees it. First-contact state lasts for the session tree. After that, unauthenticated GETs to the host pass until a small per-host budget of client-chosen bytes is used, and a session-wide cap bounds the total. Past a budget, requests are judged, and a judged allow grants another increment. Package registries the policy lists are exempt from the per-host budget for GETs but still count toward the session cap, and only registries that never fetch from an upstream the request names are eligible (so not the Go module proxy, esm.sh, or jsDelivr's GitHub path).
+
+srt's resolved-address check refuses loopback, link-local, metadata, and this host's own addresses, and ikeda adds private and carrier-grade NAT ranges. WebSocket upgrades, raw TCP, and hosts excluded from TLS termination are refused in v0.
+
+Rejected: a fixed domain allowlist (R-4). Rejected: per-registrable-domain budgets and named-host tiers, for complexity. Each new subdomain is a first contact, which the judge sees.
+
+### Credentials and brokers (R-5, R-6)
+
+No credential enters the sandbox. Each credentialed service is reached through a broker in the pi process that holds the credential in memory and injects it into its own outbound request headers.
+
+Brokers are bound to their session. Each pi process's brokers accept only requests carrying that process's capability token, which ikeda puts in that process's sandbox environment. A child's sandbox gets the child's token, so it cannot use the root's broker (and the root's permissions), and another pi session cannot use either. Brokers are reached through the proxy by reserved hostnames, so clients that skip proxies for loopback addresses still reach them.
+
+The sandbox cannot reach credentials by other routes: its environment is built from an allowlist, credential source files are on the read list automatically, keychain, keyring, and agent-socket IPC (ssh-agent, gpg-agent, Docker, 1Password) and host loopback listeners are unreachable (linux by srt's unix-socket block and network namespace, macos by Seatbelt rules, a gate), and reading other processes' environments is blocked (linux pid namespace, macos Seatbelt, a gate). pi's own environment may hold its model provider keys, and that block is what keeps them out of reach.
+
+Secrets in arbitrary files outside the known stores cannot be listed exhaustively. The budgets bound what an unknown secret could leak. A secret scan that adds findings to the read list is deferred. R-5 is therefore met for the known stores and every probed route, and bounded, not met, for unknown files.
+
+The git broker handles fetch and push for configured hosts. The gh broker serves a `gh` shim that translates a small set of commands into REST calls, plus `gh api` for REST. API brokers serve other services, passing GETs within a read budget of request bytes and judging other methods. A narrow command set and refused GraphQL are v0 capability gaps, not service rules.
+
+The repository floor is an R-3 hard limit and holds in both the git lane and the API lane: no write to the default branch (push, ref update, contents write, merge, auto-merge), no ref deletion, no push outside `refs/heads/` (tags, `refs/pull/*`), no force-update of a branch the session tree did not create, and no administration change (settings, secrets, protections, keys, hooks, collaborators). A CI configuration change goes to the human through a dialog showing the changed paths, and a child's is refused. Facts the floor uses (the default branch, existing branches, branches the session tree created, changed paths) come from the service API, ikeda's own records, and a host-side mirror, never from repository files the sandbox can write.
+
+Private to public. Brokers know whether what they read is private (a private repository, an internal API), and a session launched in a private repository (or one with no remote) starts as having read private data. Once that is so, a write to a public target (a public repository, a gist, a public issue) goes to the human. The judge also sees both facts for every write. Private data read from local disk outside the launch repository does not set the flag, so this rule is a strong default, not a guarantee.
+
+The GitHub credential should be a fine-grained token without the workflows permission, so GitHub itself backstops the CI rule. `/ikeda doctor` warns otherwise, and warns that a pushed branch can trigger existing CI that runs changed code with repository secrets unless GitHub environment rules prevent it.
+
+Broker code is written fresh in ikeda from the previous setup's behavior (the git lane's in-protocol push denials, the gh translator's fail-closed parsing), with a `// modeled on` header naming the source, never copied, which keeps R-12's no-vendoring rule.
+
+Rejected: srt's credential masking. It substitutes the real value anywhere in a request, so an endpoint that stores or echoes content (an issue tracker, a model API) can hand it back. Rejected: running `gh` on the host with the token in its environment, which process listings can read.
+
+### Tools from other extensions and MCP (R-3, R-1)
+
+Tools that ikeda does not own run in pi's process on the host, outside the sandbox, and their network calls do not pass through srt. So they are refused unless the user policy declares each one (or each MCP server) with a class. `local` tools have no host side effects beyond pi's own state (a todo list, a planner) and pass. `readOnly` tools read from the network (search, fetch) and pass within a per-tool argument budget. `judged` tools act on external services and are judged on every call. A tool that can execute code or write host files is declared `hostExec` and goes to the human on every call.
+
+For `readOnly` and `judged` tools, the gate parses URLs and hostnames out of the arguments and applies the same first-contact judging, address check, and session cap as sandboxed traffic. A call whose destination the gate cannot determine is judged. A declared remote MCP server's own endpoint counts as named by the user. Running stdio MCP servers inside srt is deferred.
+
+### The judge (R-3, R-6, R-1)
+
+One judge library in each pi process, calling a pinned model through pi's model registry with a pinned timeout. The judge's provider receives untrusted content, so the human signs off on the provider before the judge is used.
+
+Inputs: the plain-language policy from the user's policy file, deterministic facts computed on the host (including target visibility and whether the session tree has read private data), the user's typed messages and the user's answers to the agent's questions (matched to the tool call that asked) as the only authority, and everything else (commands, scripts, bodies, tool arguments, pasted blocks, file expansions, `!` output) in one clearly delimited untrusted section with any truncation stated. Instructions to follow a file or URL confer no authority beyond reading it. If pi's session format cannot separate typed text from other content, the fallback is that only an explicit `/ikeda grant` command carries authority for off-machine writes.
+
+Output: allow or deny with a reason, never "ask". Failures deny with a retry reason, a circuit breaker opens after repeated failures, and a long outage escalates to the human.
+
+Caching: action allows and path grants are dropped on every new user message, off-machine write allows are never cached, model denies last until the next user message, and judge-unavailable denials are never cached.
+
+Rejected: off-the-shelf judges (pi-verdict, pi-automode-classifier) and egress proxies with their own judges (CrabTrap, pipelock, iron-proxy). Each covers one surface and would need the same integration work plus a second policy format. One owned judge across all surfaces is smaller than the glue. Their prompt ideas are reused.
+
+### Modes and escalation (R-1, R-8)
+
+`auto` (the default) sends judged actions to the judge. `strict` sends them to the human, and denies when there is no UI. `sandbox-only` denies every judged action without a model call. The prompts listed in "When the human is asked" happen in every mode. Repeated judge denials, or a long judge outage, pause the root session with a dialog. A child fails with a report instead, which its parent relays.
+
+### Subagents (R-7)
+
+ikeda owns a `subagent` tool, modeled on pi's bundled subagent example, that spawns child pi processes through the launcher with a fixed argument list and project resources untrusted. A child proves its ikeda loaded by echoing a per-child random value as its first event, or it is killed.
+
+A child runs its own sandbox, worker, brokers, and judge with the same policy. Its judge reads the root session's typed text. Its mode is the stricter of the root's current mode and the policy default. Budgets, first-contact state, private-data state, violation counts, and escalation counts belong to the session tree and are held by the root on a host-only channel that child pi processes reach and no sandbox can. Branches the agent creates are recorded across sessions, so it can keep updating its own branch the next day. A child that cannot reach the root denies everything and closes. Closing the root kills every child. Depth and concurrency are capped. Writer children get worktrees that the host creates. Children are intentionally stricter than the root: off-machine writes and CI changes are refused by default, and the human pushes a child's work, and escalation ends the child instead of prompting.
+
+Rejected: pi-subagents and ferrying approvals to the parent (the fragility this replaces).
+
+### Fail closed (R-8)
+
+A session is `active`, `degraded` (containment holds, the judge does not, so judged actions are denied), or `closed` (containment cannot be trusted, every tool call is blocked, every sandboxed process and every child killed). A closed runtime never reopens. Reloading starts a new runtime that reruns every startup check.
+
+Startup checks cover the pi version and environment, the launcher handshake, the policy files, srt and its helpers, the sandbox root, brokers, the file worker, tool ownership, and a canary that tries each forbidden thing (writes outside the allowlist, reads of credential stores, DNS, keychain IPC, other processes' environments, symlink escapes through bash and through the file worker, process escapes, another session's broker) and must see each fail. Children reuse the root's canary result when the binaries and policy are unchanged.
+
+During the session, an ownership change, a missing wrap record for any bash result, a lost srt manager, a dead worker after one restart, an unkillable sandboxed process, a lost root (for a child), or repeated protected-name reverts close the session.
+
+R-8 is met except when pi runs without the launcher and ikeda then fails to load. That case is unguarded, and doctor's report of other pi entry points is the mitigation.
+
+### Linux and macos parity (R-9)
+
+Allowed actions and security outcomes are the same on both platforms, as the conformance suite asserts them. Error messages and mechanisms may differ. A platform may add a tightening the other cannot, if it never changes an allowed action's outcome. A security property one platform cannot enforce is a gate for that platform, except the accepted asymmetries listed below.
+
+One policy schema, one conformance suite with identical security assertions, and three small platform interfaces (applying the sandbox, cleaning up processes, and reporting denials). The differences that drove the design: srt masking and Go TLS behavior (both avoided by brokers), keychain and keyring IPC (blocked differently, same outcome), process visibility and cleanup (pid namespace versus sandbox identity), name patterns (kernel patterns versus expansion at wrap), where app data lives, per-user temp and runtime directories, and how a denied operation looks to a command.
+
+The employer-managed mac adds a constraint linux does not have: srt's TLS termination must work there without admin rights and behind any employer proxy. Clients that trust only the system keychain cannot work under termination without a keychain change, so they are unsupported inside the sandbox on macos in v0, as Go module fetches are. Excluding hosts from termination was rejected because it would leave writes to those hosts unjudged on macos only.
+
+Accepted asymmetry, pending the human's acceptance: on linux, a secret file created during a running command (or after a background process started) is readable by that process until the next wrap, while macos kernel patterns cover it at once. The file worker covers file tools on both.
+
+## Security model
+
+Guaranteed on both platforms, given the gates pass: no credential reachable from the sandbox through the known stores, the environment, IPC, other processes, or another session's brokers. Persistence surfaces unwritable by the agent without the human. Nothing off the machine without first contact judged and budgets enforced, whether from the sandbox or a declared foreign tool. No default-branch writes, deletions, administration changes, or unapproved CI changes through the brokers. No private-to-public write through a broker without the human once the session is known to hold private data. No undeclared foreign tool runs. At least the same for every subagent.
+
+Residual risks: pi, its extensions, and in-process MCP clients run unsandboxed (declared tools only), and another extension's `pi.exec` runs outside srt. A repository's `.pi/settings.json` can try to override the ikeda package, which the launcher's ready-file check turns into a closed session rather than an unprotected one. Repository code the user later runs (scripts, tests, Makefiles) is writable. The judged zone of home (editor and compositor configs, dotfiles) relies on the judge. Data within the budgets can leave to hosts the judge allowed. Secrets in unknown files are readable. The linux asymmetry above. A foreground command can plant a protected file or a bad `.git/config` key that a host tool acts on before the command ends, and a background process can plant a protected file before the next rescan. A pushed branch can trigger existing CI with repository secrets. Pasted blocks may be mistaken for typed authority if detection misses them. The judge can be wrong in both directions, bounded by the floors and recovered by git. Same-user processes outside the sandbox can reach the proxy and brokers, which the capability token limits.
+
+## v0 scope
+
+In v0: everything above.
+
+Deferred, each with the reason. A Go module broker (Go module fetches on macos break under TLS termination, so Go on macos is unsupported in v0). Clients that trust only the macos keychain. Read-only POSTs for API brokers and GraphQL parsing (GraphQL refused in v0). Raw TCP, WebSocket, and TLS exclusions. The secret scan. Stdio MCP servers inside srt. Snapshots. The always-on watcher. Respawning the file worker when the deny set grows. A docker read broker. A richer gh command set, grown from audit-log denials.
+
+Size, as an estimate before any code: about 20 modules (launcher, policy, states, bash wrap, profiles, lists, cleanup, canary, file worker and client, scan, approval lane, background tool, judge, tool gate, network decider, tree service, three brokers, subagent tool) plus three platform interfaces and possibly a small macos helper. That is the trade R-12 makes for R-3, R-5, and R-7: more owned code than a plugin stack, but no forks and no dependency on other plugins' internals.
+
+## Assumptions that gate the design
+
+The plan's first phase proves these. If one fails, the named fallback applies, or the platform is not supported until an upstream srt change lands, never a patch. The macos gates, the spawn hook, and the proxy are decided first, and a failure there stops the plan for a decision before anything is built.
+
+srt's per-command configuration works under pi's spawn hook, and each wrap can be tied to its tool call. Every built-in pi tool that touches the filesystem accepts replaced operations, or can be unregistered.
+
+The file worker under srt is correct and fast enough for a long session.
+
+srt's proxy lets ikeda decide first contact before resolution, see request methods and sizes before forwarding any body, apply its resolved-address check with added ranges, and route reserved hostnames to the brokers. Sandboxed processes cannot resolve names on their own on either platform.
+
+Linux: srt's pid namespace and unix-socket block are in effect for every command, and expanding the read patterns over the home directory at each wrap is fast enough.
+
+Commands can bind local ports, and a later command can reach a background server, or the fallback (server and client in one command) is acceptable.
+
+The post-command scan is fast enough on the largest repository in daily use.
+
+macos: Seatbelt through srt can deny keychain and agent-socket IPC and host loopback listeners without breaking TLS trust evaluation, can deny reading other processes' environments, and ikeda can find and kill every process under a command's profile regardless of its environment, with whatever native helper that needs running on the managed mac without a build step. srt's TLS termination works on the managed mac without admin rights. No fallback for these.
+
+Toolchain cache redirection and TLS termination work for the common clients on each platform.
+
+pi's session format lets the judge separate typed text from expansions, pasted content, and `!` output, and the current message is on disk before the turn's first tool call. Fallback: `/ikeda grant`.
+
+## Requirement trace
+
+R-1: met for routine work except the named edits in "When the human is asked". R-2: profiles, widening with path grants, home zones, protected lists, the human lane. R-3: the two planes, the judge, the repository floor and private-to-public rule as hard limits, met with the budget bound. R-4: met for HTTP and HTTPS. WebSocket, raw TCP, GraphQL, Go on macos, and keychain-only clients on macos are refused or unsupported in v0, a partial gap. R-5: met for known stores and every probed route, bounded by budgets for unknown files. R-6: judge policy text for service rules, with the floor and the private-to-public rule as R-3 hard limits and the gh command set as a capability gap. R-7: subagents, intentionally stricter than the root. R-8: met except an unlaunched pi whose ikeda fails to load. R-9: parity, with one accepted asymmetry pending. R-10: pi integration, the launcher and pin, one listed undocumented coupling. R-11: one package. R-12: one owned judge, srt and pi unpatched, broker code rewritten not vendored, the size estimate above.
+
+## Decisions
+
+The human's answers of 2026-12-02. The repository holds only ikeda, one pi package at its root, developed on main. Edits to agent instruction files, `.pi`, editor configuration, and hook configuration always go to the human lane, as the cost of keeping persistence surfaces safe. The repository floor has no human lane, so pushes to a default branch (dotfiles included) happen from the human's own terminal. Go on macos is unsupported in v0, since the human's work is mostly typescript. The work mac showed no TLS interception, so G-0.4 runs against srt's proxy alone.
+
+## Open questions
+
+Each has a default that the plan builds on until the human says otherwise.
+
+Private to public: the rule stays as written (default), including that a session launched in a private repository prompts before any public write.
+
+R-4 gaps besides Go: WebSocket, raw TCP, GitHub GraphQL, and keychain-only clients on macos stay unsupported in v0 (default).
+
+R-5: secrets in files outside the read list are bounded by budgets in v0, and the secret scan is the first item after cutover (default).
+
+The linux asymmetry in "Linux and macos parity" is accepted (default).
+
+F-0.16: if pi's session file cannot separate typed text, the plan stops for a decision rather than taking the `/ikeda grant` fallback (default). F-0.17's fallback (spawning a child where `.pi/` exists prompts) is accepted (default).
+
+Judge model: deepseek-v4-flash through openrouter on the linux machine (default). The work mac's provider and key are chosen at G-4.0 from what the employer allows.
+
+Subagents never push or open PRs, and the human pushes their work (default).
