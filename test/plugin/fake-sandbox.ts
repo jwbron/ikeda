@@ -62,7 +62,7 @@ export class FakeBackend implements SandboxBackend {
 
 /** A harness sandbox option with a fake backend. The backend is returned for assertions. */
 export function fakeSandbox(
-	options: { fileWorker?: boolean; workerSettings?: SandboxSessionDeps["fileWorker"] } = {},
+	options: { fileWorker?: boolean; workerSettings?: SandboxSessionDeps["fileWorker"]; lostCheckMs?: number } = {},
 ): {
 	backend: FakeBackend;
 	sandbox: NonNullable<HarnessOptions["sandbox"]>;
@@ -101,6 +101,7 @@ export function fakeSandbox(
 				// ask for it.
 				skipFileWorker: !options.fileWorker,
 				...(options.workerSettings ? { fileWorker: options.workerSettings } : {}),
+				...(options.lostCheckMs === undefined ? {} : { lostCheckMs: options.lostCheckMs }),
 			});
 		},
 	};

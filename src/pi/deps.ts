@@ -24,6 +24,7 @@ import { SandboxSession, type SandboxSessionDeps } from "../sandbox/session.ts";
 import { SrtBackend } from "../sandbox/srt.ts";
 import type { ReadyFs } from "../startup/ready.ts";
 import { localExec } from "./sandbox.ts";
+import { processSignals, type SignalHost } from "./signals.ts";
 import type { StartupDeps } from "./startup.ts";
 
 /** What the sandbox factory gets from the startup checks. */
@@ -65,6 +66,8 @@ export interface IkedaDeps extends StartupDeps {
 	isExecutable: (path: string) => boolean;
 	/** Builds the session's sandbox. Absent in tests that do not exercise it: the session closes "sandbox not built". */
 	sandbox?: SandboxFactory;
+	/** The process's SIGTERM, SIGINT, and SIGHUP handling (`signals.ts`). Absent in tests in memory, which must not exit the test process. */
+	signals?: SignalHost;
 }
 
 const repoFile = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url));
@@ -152,6 +155,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 		launcherPath: repoFile("launcher/ikeda-pi.sh"),
 		findOnPath: (name) => findOnPath(name),
 		isExecutable,
+		signals: processSignals,
 		sandbox: ({ policy, close, audit }) =>
 			new SandboxSession({
 				backend: new SrtBackend({ platform: process.platform }),

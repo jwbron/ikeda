@@ -15,6 +15,7 @@ import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
 import { registerFileTools } from "./fs-tools.ts";
 import { registerSandboxTools } from "./sandbox.ts";
+import { signalGuard } from "./signals.ts";
 import { runStartup, type StartupResult } from "./startup.ts";
 
 export const STATUS_KEY = "ikeda";
@@ -137,6 +138,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		close,
 		audit,
 		shutdown: async (reason) => {
+			detachSignals?.();
 			await ready;
 			sandbox?.runner.close();
 			const settled = await sandbox?.stop({ quit: reason === "quit" });
@@ -156,6 +158,16 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		},
 	};
 
+	// A SIGTERM, SIGINT, or SIGHUP that pi's mode does not handle runs this runtime's shutdown, then ends the process
+	// (`signals.ts`). A close first, so a startup still running gives up at its next command instead of holding the
+	// shutdown.
+	const guard = deps.signals && signalGuard(deps.signals);
+	const detachSignals = guard?.attach(async () => {
+		sandbox?.runner.close();
+		sandbox?.files.close();
+		await runtime.shutdown("quit");
+	});
+
 	const showFooter = async (ctx: ExtensionContext) => {
 		lastCtx = ctx;
 		await ready;
@@ -163,17 +175,26 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
+		guard?.setMode(ctx.mode);
 		await showFooter(ctx);
 	});
 
-	pi.on("before_agent_start", async (_event, ctx) => {
-		await showFooter(ctx);
-	});
-
-	// The index is rebuilt at each user turn (docs/plan.md P2a `paths/index.ts`).
-	pi.on("input", async () => {
-		sandbox?.index.rebuild();
+	// The index is rebuilt at each user turn (docs/plan.md P2a `paths/index.ts`), and the turn's first wrap and file
+	// tool call wait for it (P2b real pi test, "Secret file created mid-session"). A run starts at before_agent_start,
+	// also when no input came first (a custom message with triggerTurn), so that rebuilds too, unless the input of the
+	// same prompt already did: one prompt walks once. `!` commands rebuild before their wrap (`sandbox.ts`).
+	let inputPrompt: string | undefined;
+	pi.on("input", async (event) => {
+		sandbox?.index.rebuildForTurn();
+		inputPrompt = event.streamingBehavior === undefined ? event.text : undefined;
 		return undefined;
+	});
+
+	pi.on("before_agent_start", async (event, ctx) => {
+		const sameAsInput = event.messageType === "user" && inputPrompt !== undefined && event.prompt === inputPrompt;
+		inputPrompt = undefined;
+		if (!sameAsInput) sandbox?.index.rebuildForTurn();
+		await showFooter(ctx);
 	});
 
 	pi.on("session_shutdown", async (event) => {

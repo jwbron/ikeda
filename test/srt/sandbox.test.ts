@@ -404,6 +404,20 @@ describe("cleanup", () => {
 		expect(result?.isError).toBe(true);
 		expect(h.runtime.state()).toEqual({ status: "closed", reason: "the srt SandboxManager was lost" });
 	});
+
+	it(
+		"closes the session within a second when srt is reset outside ikeda, with no command run",
+		conformance,
+		async () => {
+			const h = await active();
+			await forceLoseSandboxManager();
+			const end = Date.now() + 3000;
+			while (h.runtime.state().status !== "closed" && Date.now() < end)
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(h.runtime.state()).toEqual({ status: "closed", reason: "the srt SandboxManager was lost" });
+			expect(h.ui.statuses.get("ikeda")).toMatch(/closed/);
+		},
+	);
 });
 
 describe("a long HOME", () => {

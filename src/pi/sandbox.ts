@@ -154,6 +154,8 @@ export function registerSandboxTools(pi: ExtensionAPI, runtime: SandboxRuntime, 
 function userBashOperations(session: SandboxSession, runtime: SandboxRuntime, ctx: ExtensionContext): BashOperations {
 	return {
 		async exec(command, cwd, options) {
+			// The human typed it: a turn of its own, so the wrap waits for a fresh index (P2b review).
+			session.index.rebuildForTurn();
 			const id = `user-${randomBytes(8).toString("hex")}`;
 			let output = "";
 			const narrow = await session.runner.exec(id, command, cwd, {

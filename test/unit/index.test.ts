@@ -242,4 +242,111 @@ describe("the index schedule", () => {
 		expect(runs).toBe(2);
 		expect(errors).toEqual([]);
 	});
+
+	/** An index whose walks finish only when the test says, each returning its own number in `entries`. */
+	function controlledIndex(options: { timeoutMs?: number } = {}) {
+		const walks: Array<{ finish: () => void; fail: (error: Error) => void; signal: AbortSignal | undefined }> = [];
+		const errors: unknown[] = [];
+		let tick: (() => void) | undefined;
+		const index = new SecretIndex({
+			input: () => ({ home: H, writableRoots: [], pruned: [] }),
+			run: (_input, signal) =>
+				new Promise<WalkResult>((resolve, reject) => {
+					const n = walks.length + 1;
+					walks.push({ finish: () => resolve({ ...empty, entries: n }), fail: reject, signal });
+				}),
+			onError: (error) => errors.push(error),
+			setInterval: (fn) => {
+				tick = fn;
+				return {};
+			},
+			clearInterval: () => undefined,
+			...options,
+		});
+		return { index, walks, errors, tick: () => tick?.() };
+	}
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+	it("makes callers wait for a rebuild a user turn started, and takes its result", async () => {
+		const { index, walks } = controlledIndex();
+		const first = index.current();
+		walks[0]?.finish();
+		expect((await first).entries).toBe(1);
+		index.rebuildForTurn();
+		await settle();
+		let taken: WalkResult | undefined;
+		void index.current().then((result) => {
+			taken = result;
+		});
+		await settle();
+		expect(walks).toHaveLength(2);
+		expect(taken).toBeUndefined();
+		walks[1]?.finish();
+		await settle();
+		expect(taken?.entries).toBe(2);
+	});
+
+	it("does not make callers wait for the timer's rebuild", async () => {
+		const { index, walks, tick } = controlledIndex();
+		const first = index.current();
+		walks[0]?.finish();
+		await first;
+		tick();
+		await settle();
+		expect(walks).toHaveLength(2);
+		expect((await index.current()).entries).toBe(1);
+		walks[1]?.finish();
+		await settle();
+		expect((await index.current()).entries).toBe(2);
+	});
+
+	it("runs a fresh walk for a user turn that starts while the timer's rebuild runs, and waits for it", async () => {
+		const { index, walks, tick } = controlledIndex();
+		const first = index.current();
+		walks[0]?.finish();
+		await first;
+		tick();
+		await settle();
+		index.rebuildForTurn();
+		// A second request before the fresh walk starts is folded into it.
+		index.rebuildForTurn();
+		let taken: WalkResult | undefined;
+		void index.current().then((result) => {
+			taken = result;
+		});
+		walks[1]?.finish();
+		await settle();
+		expect(walks).toHaveLength(3);
+		expect(taken).toBeUndefined();
+		walks[2]?.finish();
+		await settle();
+		expect(taken?.entries).toBe(3);
+		expect(walks).toHaveLength(3);
+	});
+
+	it("fails closed when a user turn's rebuild fails: callers reject and the error is reported", async () => {
+		const { index, walks, errors } = controlledIndex();
+		const first = index.current();
+		walks[0]?.finish();
+		await first;
+		index.rebuildForTurn();
+		await settle();
+		const waiting = index.current();
+		walks[1]?.fail(new Error("walk failed"));
+		await expect(waiting).rejects.toThrow("walk failed");
+		expect(errors).toHaveLength(1);
+		// Every later caller is refused too, not handed the old index.
+		await expect(index.current()).rejects.toThrow("walk failed");
+	});
+
+	it("bounds a rebuild by its timeout: the walk is aborted, callers reject, and the error is reported", async () => {
+		const { index, walks, errors } = controlledIndex({ timeoutMs: 50 });
+		const first = index.current();
+		walks[0]?.finish();
+		await first;
+		index.rebuildForTurn();
+		await expect(index.current()).rejects.toThrow(/did not finish within 50 ms/);
+		expect(walks[1]?.signal?.aborted).toBe(true);
+		expect(errors).toHaveLength(1);
+	});
 });

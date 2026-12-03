@@ -3,8 +3,9 @@
 // once, off the main thread, and hands srt concrete paths. The same walk finds the existing at-any-depth protected names
 // under the writable roots (`paths/denies.ts`).
 //
-// Built at session start (the first wrap waits for it), then at each user turn and every 5 minutes. A matching file
-// created between rebuilds outside the writable roots is readable until the next rebuild (design "Security model").
+// Built at session start (the first wrap waits for it), then at each user turn (the turn's first wrap waits for it) and
+// every 5 minutes (nothing waits). A matching file created outside the writable roots during a turn is readable until
+// the next rebuild (design "Security model").
 //
 // The three differences from srt's own expansion that G-0.13's review named are closed here: an unlistable directory
 // is denied whole, an entry of unknown type is lstat'd, and a symlinked directory that leads out of the home directory
@@ -228,28 +229,41 @@ export function walkInWorker(input: WalkInput, signal?: AbortSignal): Promise<Wa
 
 export interface SecretIndexOptions {
 	input: () => WalkInput;
-	/** One walk. The signal aborts it when the index stops. */
+	/** One walk. The signal aborts it when the index stops or the walk times out. */
 	run: (input: WalkInput, signal?: AbortSignal) => Promise<WalkResult>;
-	/** Called when a rebuild fails. The caller closes the session. */
+	/** Called when a build fails or times out. The caller closes the session. */
 	onError: (error: unknown) => void;
 	/** Called after each rebuild after the first, with the new result. */
 	onRebuild?: (result: WalkResult) => void;
 	intervalMs?: number;
+	/** How long one walk may take before it is aborted and counted as a failure. */
+	timeoutMs?: number;
 	setInterval?: (fn: () => void, ms: number) => { unref?: () => void };
 	clearInterval?: (handle: unknown) => void;
 }
 
 export const INDEX_INTERVAL_MS = 5 * 60 * 1000;
+/** The bound on one walk, about 40 times the 1.4 s the human's home took (G-0.13). */
+export const INDEX_TIMEOUT_MS = 60 * 1000;
 
 /**
- * The index across the session. `current()` waits for the first build only. Later rebuilds replace the result when
- * they finish, and wraps meanwhile use the previous one. A rebuild requested while one runs is folded into it.
+ * The index across the session. `current()` waits for the first build, and for a rebuild a user turn started
+ * (`rebuildForTurn`), so the first wrap of a turn sees every file that existed when the turn began. The timer's
+ * rebuilds replace the result when they finish, and wraps meanwhile use the previous one. A timer rebuild requested
+ * while a walk runs is folded into it. A turn's rebuild requested while a walk runs starts a fresh walk after it, since
+ * the running walk may have passed a file created since. Every walk is bounded by `timeoutMs`. After a failed or timed
+ * out walk every caller is refused, never handed the older index.
  */
 export class SecretIndex {
 	private readonly options: SecretIndexOptions;
 	private first: Promise<WalkResult> | undefined;
 	private latest: WalkResult | undefined;
 	private running: Promise<void> | undefined;
+	/** The rebuild the current user turn started, which callers wait for. */
+	private turn: Promise<void> | undefined;
+	/** Whether that rebuild waits for a running walk and has not started its own yet. */
+	private turnQueued = false;
+	private failure: unknown;
 	private timer: unknown;
 	private stopped = false;
 	private readonly abort = new AbortController();
@@ -273,14 +287,19 @@ export class SecretIndex {
 		return this.first;
 	}
 
-	/** The latest index, waiting for the first build. Rejects when the first build failed. */
+	/**
+	 * The latest index, waiting for the first build and for a rebuild a user turn started. Rejects when a build failed
+	 * or timed out.
+	 */
 	async current(): Promise<WalkResult> {
 		if (!this.first) return this.start();
 		await this.first;
+		if (this.turn) await this.turn;
+		if (this.failure !== undefined) throw this.failure;
 		return this.latest as WalkResult;
 	}
 
-	/** Starts a rebuild unless one is running. Never rejects: a failure goes to onError. */
+	/** Starts a rebuild unless one is running, without making callers wait. Never rejects: a failure goes to onError. */
 	rebuild(): void {
 		if (this.stopped) return;
 		if (!this.first) {
@@ -291,6 +310,31 @@ export class SecretIndex {
 		this.build().catch(() => undefined);
 	}
 
+	/**
+	 * Starts a rebuild that callers of `current()` wait for, after any walk already running. Never rejects: a failure
+	 * goes to onError, and `current()` rejects.
+	 */
+	rebuildForTurn(): void {
+		if (this.stopped) return;
+		if (!this.first) {
+			this.start().catch(() => undefined);
+			return;
+		}
+		if (this.turnQueued) return;
+		this.turnQueued = true;
+		const turn: Promise<void> = (this.running ?? Promise.resolve())
+			.then(() => {
+				this.turnQueued = false;
+				if (this.stopped) return;
+				return this.build();
+			})
+			.catch(() => undefined)
+			.finally(() => {
+				if (this.turn === turn) this.turn = undefined;
+			});
+		this.turn = turn;
+	}
+
 	/** Stops for good: clears the timer, aborts a running walk (terminating its worker), and ignores later calls. */
 	stop(): void {
 		this.stopped = true;
@@ -299,8 +343,19 @@ export class SecretIndex {
 	}
 
 	private build(): Promise<void> {
-		const run = this.options
-			.run(this.options.input(), this.abort.signal)
+		const ms = this.options.timeoutMs ?? INDEX_TIMEOUT_MS;
+		const own = new AbortController();
+		let timer: NodeJS.Timeout | undefined;
+		const timeout = new Promise<never>((_resolve, reject) => {
+			timer = setTimeout(() => {
+				reject(new Error(`the secret-file index walk did not finish within ${ms} ms`));
+				own.abort();
+			}, ms);
+			timer.unref?.();
+		});
+		const walk = this.options.run(this.options.input(), AbortSignal.any([this.abort.signal, own.signal]));
+		const run = Promise.race([walk, timeout])
+			.finally(() => clearTimeout(timer))
 			.then((result) => {
 				if (this.stopped) return;
 				this.builds++;
@@ -309,12 +364,17 @@ export class SecretIndex {
 				if (rebuilt) this.options.onRebuild?.(this.latest);
 			})
 			.catch((error: unknown) => {
-				if (!this.stopped) this.options.onError(error);
+				if (!this.stopped) {
+					this.failure ??= error;
+					this.options.onError(error);
+				}
 				throw error;
 			})
 			.finally(() => {
 				this.running = undefined;
 			});
+		// The walk's own rejection after a timeout has already lost the race.
+		walk.catch(() => undefined);
 		this.running = run.catch(() => undefined);
 		return run;
 	}

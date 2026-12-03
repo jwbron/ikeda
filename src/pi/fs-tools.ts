@@ -81,6 +81,12 @@ export function registerFileTools(
 				const state = runtime.state();
 				const session = runtime.sandbox();
 				if (state.status === "closed" || !session) throw new Error(refusedText(state));
+				// The turn's index rebuild first (P2b real pi test). A failed one closed the session.
+				try {
+					await session.filePolicyCurrent();
+				} catch {
+					throw new Error(refusedText(runtime.state()));
+				}
 				const model = modelInfo(ctx.model);
 				// pi gives its own read tool `images.autoResize` (default on, pi-coding-agent dist/core/agent-session.js).
 				const autoResizeImages = pi.getSettings().images?.autoResize ?? true;

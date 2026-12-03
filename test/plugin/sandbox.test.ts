@@ -87,6 +87,63 @@ describe("an active session", () => {
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		expect(index?.builds).toBeGreaterThan(before);
 	});
+
+	it("walks once for a prompt, though both input and before_agent_start ask", async () => {
+		const { sandbox } = fakeSandbox();
+		const h = await start({ sandbox, responses: [fauxAssistantMessage(fauxText("hi"))] });
+		const index = h.runtime.sandbox()?.index;
+		await index?.current();
+		const before = index?.builds ?? 0;
+		await h.session.prompt("hello");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(index?.builds).toBe(before + 1);
+	});
+
+	it("rebuilds for a run a custom message starts, and the run's first wrap waits for it", async () => {
+		const { sandbox } = fakeSandbox();
+		const h = await start({ sandbox, responses: calls("echo after-custom") });
+		const index = h.runtime.sandbox()?.index;
+		await index?.current();
+		const before = index?.builds ?? 0;
+		let buildsAtWrap = -1;
+		const session = h.runtime.sandbox();
+		const profile = session?.profile.bind(session);
+		if (session && profile)
+			session.profile = async (kind, widen) => {
+				const result = await profile(kind, widen);
+				buildsAtWrap = session.index.builds;
+				return result;
+			};
+		await h.session.sendCustomMessage(
+			{ customType: "test", content: [{ type: "text", text: "go" }], display: false },
+			{ triggerTurn: true },
+		);
+		await h.session.waitForIdle();
+		expect(buildsAtWrap).toBe(before + 1);
+		expect(toolResults(h.session)[0]?.text).toContain("after-custom");
+	});
+
+	it("rebuilds before a ! command's wrap, which waits for it", async () => {
+		const { sandbox } = fakeSandbox();
+		const h = await start({ sandbox });
+		const session = h.runtime.sandbox();
+		await session?.index.current();
+		const before = session?.index.builds ?? 0;
+		const answer = await h.session.extensionRunner.emitUserBash({
+			type: "user_bash",
+			command: "echo bang",
+			excludeFromContext: false,
+			cwd: h.cwd,
+		});
+		let output = "";
+		await answer?.operations?.exec("echo bang", h.cwd, {
+			onData: (data) => {
+				output += data.toString("utf8");
+			},
+		});
+		expect(output).toContain("bang");
+		expect(session?.index.builds).toBe(before + 1);
+	});
 });
 
 describe("closing", () => {
@@ -151,6 +208,28 @@ describe("closing", () => {
 		expect(h.runtime.state()).toEqual({ status: "closed", reason: "the srt SandboxManager was lost" });
 		expect(toolResults(h.session)[0]?.isError).toBe(true);
 		expect(backend.wraps.filter((id) => id.startsWith("call-"))).toEqual([]);
+	});
+
+	it("closes the session when srt is reset outside ikeda, with no command run", { tags: ["conformance"] }, async () => {
+		const { backend, sandbox } = fakeSandbox({ lostCheckMs: 10 });
+		const h = await start({ sandbox });
+		expect(h.runtime.state()).toEqual({ status: "active" });
+		backend.lost = true;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(h.runtime.state()).toEqual({ status: "closed", reason: "the srt SandboxManager was lost" });
+		expect(h.ui.statuses.get(STATUS_KEY)).toMatch(/closed/);
+	});
+
+	it("does not close the session when ikeda itself stops srt", async () => {
+		const { backend, sandbox } = fakeSandbox({ lostCheckMs: 10 });
+		const h = await start({ sandbox });
+		const closes: string[] = [];
+		const session = h.runtime.sandbox();
+		await session?.stop();
+		backend.lost = true;
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		if (h.runtime.state().status === "closed") closes.push(JSON.stringify(h.runtime.state()));
+		expect(closes).toEqual([]);
 	});
 });
 

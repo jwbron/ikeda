@@ -135,7 +135,16 @@ export interface SandboxSessionDeps {
 	fileWorker?: Partial<Pick<FileWorkerDeps, "pingMs" | "hangMs" | "startMs" | "test" | "spawn">>;
 	/** What the file worker's canary writes and checks on the host. Default: node's file system. */
 	fileCanaryHost?: FileCanaryHost;
+	/** How often to check that srt was not reset outside ikeda. Default `LOST_CHECK_MS`. */
+	lostCheckMs?: number;
 }
+
+/**
+ * How often the session checks that srt's SandboxManager is still alive. srt can be reset outside ikeda (its own
+ * signal listener in the moment before ikeda detaches it, or a crash), and the session closes then, so the footer
+ * never says active over a dead bridge (P2b review).
+ */
+export const LOST_CHECK_MS = 1000;
 
 /** The first executable of `names` in a PATH value's absolute directories, resolved, or undefined. */
 export function toolOnPath(names: readonly string[], dirs: readonly string[]): string | undefined {
@@ -312,6 +321,7 @@ export class SandboxSession {
 	private readonly gitDirs: string[];
 	private readonly cwd: () => string;
 	private anchored = false;
+	private lostTimer: NodeJS.Timeout | undefined;
 	/** Whether this session made its session directory, which its stop removes. */
 	private madeSessionDir = false;
 
@@ -400,6 +410,16 @@ export class SandboxSession {
 	 */
 	filePolicyUpdate: Promise<void> = Promise.resolve();
 	private sentPolicy: string | undefined;
+
+	/**
+	 * Waits for a rebuild of the index that the current user turn started, and for the file worker to take the policy
+	 * it gave, so a file tool call is checked against every file that existed when the turn began. Rejects when the
+	 * rebuild failed or timed out, which closed the session.
+	 */
+	async filePolicyCurrent(): Promise<void> {
+		await this.index.current();
+		await this.filePolicyUpdate;
+	}
 
 	private async startPolicy(): Promise<FsPolicy> {
 		const policy = await this.fsPolicy();
@@ -575,6 +595,7 @@ export class SandboxSession {
 			allowedDomains: [...deps.policy.registries, ...deps.policy.gitHosts],
 			deniedDomains: [...deps.policy.deniedDomains],
 		});
+		this.watchForLoss();
 		this.index.start().catch(() => undefined);
 		const problems = await this.probeFlags();
 		if (problems.length > 0) return problems;
@@ -593,6 +614,18 @@ export class SandboxSession {
 			stateDir: deps.stateDir,
 			sessionTmp: this.paths.sessionTmp,
 		});
+	}
+
+	/** Closes the session when srt is found reset by anything but `stop`, until `stop`. */
+	private watchForLoss(): void {
+		const timer = setInterval(() => {
+			if (this.lostTimer !== timer || this.deps.backend.alive()) return;
+			clearInterval(timer);
+			this.lostTimer = undefined;
+			this.deps.close("the srt SandboxManager was lost");
+		}, this.deps.lostCheckMs ?? LOST_CHECK_MS);
+		timer.unref();
+		this.lostTimer = timer;
 	}
 
 	private async bashCanary(): Promise<string[]> {
@@ -635,6 +668,8 @@ export class SandboxSession {
 	 * the anchor moved there. Returns what moved, for the human. Idempotent.
 	 */
 	async stop(options: { quit?: boolean } = {}): Promise<Settled | undefined> {
+		clearInterval(this.lostTimer);
+		this.lostTimer = undefined;
 		this.index.stop();
 		await this.files.stop();
 		await this.deps.backend.stop();

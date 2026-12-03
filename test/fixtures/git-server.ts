@@ -124,6 +124,9 @@ export async function startGitServer(): Promise<GitServer> {
 			},
 			stdio: ["pipe", "pipe", "pipe"],
 		});
+		// http-backend may exit before it reads the body (a missing repository), which makes this write fail with EPIPE.
+		// Its answer still comes on stdout.
+		cgi.stdin.on("error", () => undefined);
 		cgi.stdin.end(body);
 		const chunks: Buffer[] = [];
 		cgi.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));

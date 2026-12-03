@@ -65,6 +65,26 @@ export const srtSetNames = (wrapped: string): string[] => [
 	...new Set([...wrapped.matchAll(/--setenv\s+'?([A-Za-z_][A-Za-z0-9_]*)'?/g)].map((match) => match[1] ?? "")),
 ];
 
+/**
+ * Removes the listener srt's first `initialize` adds for SIGINT and SIGTERM (`registerCleanup` in sandbox-manager.js:
+ * `process.once('SIGINT', cleanupHandler)` and `process.once('SIGTERM', cleanupHandler)`). It resets srt and does not
+ * exit, and with it present node no longer exits on either signal, so a pi that has not registered its own handler yet
+ * kept running with srt's bridge gone (P2b real pi test and its review). It is told apart from a listener pi added
+ * meanwhile as the one new function on both signals. srt's reset still runs, through ikeda's shutdown
+ * (`src/pi/signals.ts`, `SandboxSession.stop`).
+ */
+export function detachSrtSignals(termBefore: ReadonlySet<unknown>, intBefore: ReadonlySet<unknown>): number {
+	const newInt = new Set(process.listeners("SIGINT").filter((listener) => !intBefore.has(listener)));
+	let removed = 0;
+	for (const listener of process.listeners("SIGTERM")) {
+		if (termBefore.has(listener) || !newInt.has(listener)) continue;
+		process.off("SIGTERM", listener);
+		process.off("SIGINT", listener);
+		removed++;
+	}
+	return removed;
+}
+
 let owner: SrtBackend | undefined;
 
 export interface SrtBackendOptions {
@@ -106,7 +126,15 @@ export class SrtBackend implements SandboxBackend {
 			filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
 			enableWeakerNestedSandbox: this.options.testOverride?.enableWeakerNestedSandbox ?? false,
 		} as SandboxRuntimeConfig;
-		await SandboxManager.initialize(config, ask);
+		const term = new Set(process.listeners("SIGTERM"));
+		const int = new Set(process.listeners("SIGINT"));
+		try {
+			await SandboxManager.initialize(config, ask);
+		} finally {
+			// Also when initialize threw after srt added its listener. A signal in between reaches ikeda's handler too
+			// (`signals.ts`), which ignores srt's listener.
+			detachSrtSignals(term, int);
+		}
 		this.started = true;
 	}
 

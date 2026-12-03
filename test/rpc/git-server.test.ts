@@ -44,6 +44,20 @@ describe("git-server", () => {
 		expect(server.requests.some((r) => r.path === "git-receive-pack" && r.status === 200)).toBe(true);
 	});
 
+	it("answers a request whose body git http-backend never reads, without an unhandled EPIPE", async () => {
+		// A missing repository: http-backend exits before it reads its stdin, so writing the 8 MB body hits EPIPE.
+		const body = Buffer.alloc(8 * 1024 * 1024, 0x41);
+		for (let i = 0; i < 3; i++) {
+			const response = await fetch(`${server.url}/nope/missing.git/git-upload-pack`, {
+				method: "POST",
+				headers: { "content-type": "application/x-git-upload-pack-request" },
+				body,
+			});
+			await response.arrayBuffer();
+			expect(response.status).toBeGreaterThanOrEqual(400);
+		}
+	});
+
 	it("changes the default branch a clone checks out", async () => {
 		const url = server.createRepo("octo/switch", {
 			branches: { main: { "a.txt": "a\n" }, trunk: { "b.txt": "b\n" } },

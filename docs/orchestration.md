@@ -31,15 +31,15 @@ A builder writes the code and tests (no commits). An independent reviewer reruns
 
 ## Current state (2026-12-03)
 
-Committed through `11e3209` (P0 linux, P1, P2a and follow-ups, P2b). Not pushed. The GitHub About was updated with `gh repo edit`.
+Committed through the P2b real pi evidence (after `0d318cd`, the ledger). Not pushed. The GitHub About was updated with `gh repo edit`.
 
-In the working tree, uncommitted: this file, and what the running agents write (evidence files only).
+In the working tree, uncommitted: nothing after this commit.
 
-Running: the P2b plan verifier (writes docs/evidence/G-2b.1.md) and the real pi test after P2b. unverified and owed to the human: independent agent security reviews of 45cb47a and of P2b (11e3209), both reviewed by the orchestrator directly after reviewer agents stalled.
+Running: nothing. The L-076 and L-077 fixes were reviewed independently (one problem and one gap found and fixed, then a SIGINT gap after session_start fixed), 483 tests in check, 96 srt and rpc.
 
 ## Next steps
 
-Next: commit the P2b evidence, fix anything the real pi test finds, a docs pass for P2b deviations and the README, then P2c.
+Next: a docs pass to fold the ledger's pending entries (L-076 to L-080), then P2c.
 
 Then P2b (file worker, with the G-0.8 review conditions: nonblocking regular-file opens, denied names in grep and find, a fixed soak harness), then P2c.
 
