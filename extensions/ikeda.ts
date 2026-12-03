@@ -1,4 +1,8 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+// The one pi entry point. It hands pi's API and the running pi's version to src/pi, where the logic lives.
+import { type ExtensionAPI, VERSION } from "@earendil-works/pi-coding-agent";
+import { hostDeps } from "../src/pi/deps.ts";
+import { installIkeda } from "../src/pi/extension.ts";
 
-// P1 placeholder: registers nothing yet. The startup checks, tools, and commands arrive in later P1 and P2 commits.
-export default function ikeda(_pi: ExtensionAPI): void {}
+export default function ikeda(pi: ExtensionAPI): void {
+	installIkeda(pi, hostDeps(VERSION));
+}

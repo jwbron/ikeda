@@ -1,0 +1,7 @@
+// An example project policy (.ikeda/policy.jsonc), which may only narrow.
+{
+	"denyRead": ["secrets"],
+	"denyWrite": ["/home/user/src/app/generated"],
+	"ci": { "paths": [".circleci"] },
+	"allowWrite": { "remove": ["/home/user/scratch"] },
+}

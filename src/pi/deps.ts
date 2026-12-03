@@ -1,0 +1,123 @@
+// The host effects ikeda's runtime uses, gathered in one place so tests can replace each one.
+import {
+	accessSync,
+	appendFileSync,
+	constants,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AuditFs } from "../audit/log.ts";
+import { stateDir } from "../paths/state.ts";
+import type { Exists, ReadText } from "../policy/load.ts";
+import type { ReadyFs } from "../startup/ready.ts";
+import type { StartupDeps } from "./startup.ts";
+
+export interface IkedaDeps extends StartupDeps {
+	/** Mutable: the launch nonce is deleted from it at load. */
+	env: Record<string, string | undefined>;
+	platform: string;
+	/** The launcher script, for the alias line doctor prints. */
+	launcherPath: string;
+	/** Every executable named `name` on PATH, resolved. */
+	findOnPath: (name: string) => string[];
+	/** Whether a path exists and is executable. */
+	isExecutable: (path: string) => boolean;
+}
+
+const repoFile = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url));
+
+/** Whether a path exists, a dangling symlink included. */
+export const exists: Exists = (path) => {
+	try {
+		lstatSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+/** A file's text, or undefined when nothing is there. A dangling symlink is not absent: it throws. */
+export const readText: ReadText = (path) => {
+	try {
+		return readFileSync(path, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		if (exists(path)) throw new Error(`${path} is a symlink to a missing file`);
+		return undefined;
+	}
+};
+
+export const nodeReadyFs: ReadyFs = {
+	mkdir: (path, mode) => mkdirSync(path, { recursive: true, mode }),
+	writeFile: (path, data, mode) => writeFileSync(path, data, { mode }),
+	rename: (from, to) => renameSync(from, to),
+};
+
+export const nodeAuditFs: AuditFs = {
+	mkdir: (path, mode) => mkdirSync(path, { recursive: true, mode }),
+	append: (path, text) => appendFileSync(path, text, { mode: 0o600 }),
+	size: (path) => {
+		try {
+			return statSync(path).size;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+			throw error;
+		}
+	},
+	rename: (from, to) => renameSync(from, to),
+	list: (dir) => readdirSync(dir),
+	mtimeMs: (path) => statSync(path).mtimeMs,
+	remove: (path) => rmSync(path, { force: true }),
+};
+
+export const isExecutable = (path: string): boolean => {
+	try {
+		accessSync(path, constants.X_OK);
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+};
+
+export function findOnPath(name: string, pathVariable = process.env.PATH ?? ""): string[] {
+	const found = new Set<string>();
+	for (const dir of pathVariable.split(delimiter)) {
+		if (!dir) continue;
+		const candidate = join(dir, name);
+		if (isExecutable(candidate)) found.add(realpathSync(candidate));
+	}
+	return [...found];
+}
+
+/** The real host. `env` is process.env itself, so taking the nonce deletes it from the process. */
+export function hostDeps(piVersion: string): IkedaDeps {
+	const home = homedir();
+	return {
+		piVersion,
+		pinsJson: () => readFileSync(repoFile("pins.json"), "utf8"),
+		env: process.env,
+		home,
+		cwd: process.cwd(),
+		pid: process.pid,
+		platform: process.platform,
+		stateDir: stateDir(home, process.platform),
+		readText,
+		exists,
+		readyFs: nodeReadyFs,
+		auditFs: nodeAuditFs,
+		now: Date.now,
+		launcherPath: repoFile("launcher/ikeda-pi.sh"),
+		findOnPath: (name) => findOnPath(name),
+		isExecutable,
+	};
+}

@@ -1,0 +1,33 @@
+// An example user policy (~/.config/ikeda/policy.jsonc) using every v0 field.
+{
+	"mode": "strict",
+	"workspaces": ["/home/user/src"],
+	"allowWrite": ["/home/user/scratch"],
+	"denyWrite": ["/home/user/src/vendor"],
+	"denyRead": ["/home/user/private"],
+	"appDataAllow": ["/home/user/.config/Code/User/globalStorage/some.extension"],
+	"envAllow": ["GOFLAGS"],
+	"piEnv": ["OPENROUTER_API_KEY"],
+	"network": {
+		"deniedDomains": ["example.invalid"],
+		"registries": ["registry.npmjs.org"],
+		"gitHosts": ["github.com"],
+		"budgets": { "hostBytes": 4096, "sessionBytes": 524288 },
+	},
+	"tools": {
+		"todo": "local",
+		"web_search": "readOnly",
+		"mcp:linear": "judged",
+		"run_python": "hostExec",
+		"readOnlyBytes": 32768,
+	},
+	"subagents": { "offMachineWrites": "deny", "maxDepth": 1, "maxConcurrent": 2 },
+	"judge": {
+		"model": "openrouter/deepseek/deepseek-v4-flash-0731",
+		"timeoutMs": 10000,
+		"escalateAfter": { "consecutive": 2, "session": 10, "degradedMinutes": 3 },
+		/* plain-language sections */
+		"policy": { "github": "Comments on my own pull requests are fine." },
+	},
+	"ci": { "paths": [".buildkite"] },
+}
