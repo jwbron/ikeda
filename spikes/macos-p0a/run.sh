@@ -67,11 +67,12 @@ trap 'exit 130' INT TERM HUP
 
 if [[ ! -f "$SPIKES_DIR/node_modules/@anthropic-ai/sandbox-runtime/package.json" ]]; then
 	echo "installing spikes/ dependencies (npm ci --ignore-scripts, empty npmrc, cache in the work dir)" >&2
-	: >"$WORK/empty-npmrc"
+	: >"$WORK/empty-npmrc-user"
+	: >"$WORK/empty-npmrc-global"
 	# Empty environment, empty user and global npmrc, the public registry named explicitly, so
 	# no corporate registry or token from your environment or npm config is used.
 	(cd "$SPIKES_DIR" && env -i PATH="$PATH" HOME="$WORK" npm ci --ignore-scripts --no-audit --no-fund \
-		--cache "$WORK/npm-cache" --userconfig "$WORK/empty-npmrc" --globalconfig "$WORK/empty-npmrc" \
+		--cache "$WORK/npm-cache" --userconfig "$WORK/empty-npmrc-user" --globalconfig "$WORK/empty-npmrc-global" \
 		--registry=https://registry.npmjs.org/)
 fi
 SRT_VERSION=$(node -p "require('$SPIKES_DIR/node_modules/@anthropic-ai/sandbox-runtime/package.json').version")

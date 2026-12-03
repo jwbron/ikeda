@@ -130,6 +130,7 @@ function freePort() {
 function startListener() {
 	const state = { hits: 0, port: 0 };
 	const server = net.createServer((sock) => {
+		sock.on('error', () => {});
 		state.hits += 1;
 		sock.end('HTTP/1.1 200 OK\r\ncontent-length: 13\r\nconnection: close\r\n\r\nhost-listener');
 	});

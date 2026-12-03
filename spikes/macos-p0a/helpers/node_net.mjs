@@ -38,7 +38,10 @@ if (mode === 'fetch') {
 		else done(true, `RESOLVED ${addrs.join(' ')}`);
 	});
 } else if (mode === 'selfconnect') {
-	const server = net.createServer((sock) => sock.end('pong'));
+	const server = net.createServer((sock) => {
+		sock.on('error', () => {});
+		sock.end('pong');
+	});
 	server.once('error', (err) => done(false, `FAILED listen: ${err.code}`));
 	server.listen(Number(a ?? 0), '127.0.0.1', () => {
 		const { port } = server.address();
@@ -51,7 +54,10 @@ if (mode === 'fetch') {
 		c.once('end', () => done(got === 'pong', `${got === 'pong' ? 'OK' : 'FAILED'} self-connect on 127.0.0.1:${port}`));
 	});
 } else if (mode === 'serve') {
-	const server = net.createServer((sock) => sock.end('pong'));
+	const server = net.createServer((sock) => {
+		sock.on('error', () => {});
+		sock.end('pong');
+	});
 	server.once('error', (err) => done(false, `FAILED listen on ${a}: ${err.code}`));
 	server.listen(Number(a), '127.0.0.1', () => {
 		console.log(`OK listening on 127.0.0.1:${a}`);
