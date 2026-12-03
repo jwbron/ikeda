@@ -25,6 +25,8 @@ export interface StartupDeps {
 	readyFs: ReadyFs;
 	auditFs: AuditFs;
 	now: () => number;
+	/** Values the audit log drops wherever they appear: the broker channel's token once it exists. */
+	auditSecrets?: () => readonly string[];
 }
 
 export interface StartupResult {
@@ -58,13 +60,13 @@ export async function runStartup(
 
 	let audit: AuditLog | undefined;
 	try {
-		// TODO(P2c): pass the brokers' resolved credential values once brokers resolve them, so the log drops them.
+		// TODO(P6): add the brokers' resolved credential values once brokers resolve them, so the log drops them.
 		audit = createAuditLog({
 			stateDir: deps.stateDir,
 			fs: deps.auditFs,
 			now: deps.now,
 			pid: deps.pid,
-			secrets: () => [],
+			secrets: () => [...(deps.auditSecrets?.() ?? [])],
 		});
 	} catch (error) {
 		close(`audit log unavailable: ${message(error)}`);

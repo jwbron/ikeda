@@ -119,12 +119,14 @@ describe("launcher", () => {
 	it("starts pi with a nonce, without secrets or proxies, keeping piEnv names, and lets it run", () => {
 		writeFileSync(
 			join(home, ".config/ikeda/policy.jsonc"),
-			'{ // provider key\n "piEnv": ["OPENROUTER_API_KEY", "GH_TOKEN"], }',
+			'{ // provider key\n "piEnv": ["OPENROUTER_API_KEY", "GH_TOKEN", "IKEDA_TREE_TOKEN", "IKEDA_BROKER_TOKEN"], }',
 		);
 		const out = join(root, "env.txt");
 		const removed = {
 			GITHUB_TOKEN: "t",
 			GH_TOKEN: "broker owned, so piEnv cannot keep it",
+			IKEDA_TREE_TOKEN: "reserved for ikeda, so piEnv cannot keep it",
+			IKEDA_BROKER_TOKEN: "reserved for ikeda as well",
 			aws_secret: "s",
 			MY_CREDENTIALS: "c",
 			PGPASSWORD: "p",

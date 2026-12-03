@@ -7,7 +7,18 @@
 // writes against the writable roots, the write denies, the at-any-depth protected names, and the git-directory rules.
 // grep and find also refuse denied names as explicit paths and skip them inside their walks (G-0.8 review), using the
 // exclusion globs below.
-import { GIT_DIR_NAMES, matchesReadPattern, READ_PATTERNS, WORKING_TREE_NAMES, within } from "../paths/lists.ts";
+//
+// On a case-insensitive volume (macos's default APFS) `.ENV` and `agents.md` open `.env` and `AGENTS.md`, so every deny
+// check (secret names, protected names, git directories, the read and write denies) compares in lower case there. The
+// allow lists (`readAllow`, `writeRoots`) always match exactly, so folding case never widens what is allowed.
+import {
+	GIT_DIR_NAMES,
+	matchesReadPattern,
+	READ_PATTERNS,
+	WORKING_TREE_NAMES,
+	within,
+	withinDeny,
+} from "../paths/lists.ts";
 import type { FsPolicy } from "./protocol.ts";
 
 export type { FsPolicy };
@@ -23,9 +34,13 @@ export class Refused extends Error {
 }
 
 const PROTECTED = new Set<string>(WORKING_TREE_NAMES);
+const PROTECTED_FOLDED = new Set<string>(WORKING_TREE_NAMES.map((name) => name.toLowerCase()));
 const GIT_DIR_ENTRIES = new Set<string>([...GIT_DIR_NAMES, "config"]);
 
 const components = (path: string): string[] => path.split("/").filter((part) => part.length > 0);
+
+/** Whether the policy's deny checks fold case: as the policy says, or when unset, on macos. */
+export const foldsCase = (policy: FsPolicy): boolean => policy.caseInsensitive ?? process.platform === "darwin";
 
 /**
  * Whether a canonical path is read-denied. srt mounts an empty directory over a denied directory and binds re-allowed
@@ -33,17 +48,19 @@ const components = (path: string): string[] => path.split("/").filter((part) => 
  * Any component matching a read pattern (`.env`, `id_rsa*`, ...) is denied by name, created when it may.
  */
 export function readDenial(path: string, policy: FsPolicy): string | undefined {
-	const name = components(path).find((part) => matchesReadPattern(part));
+	const fold = foldsCase(policy);
+	const name = components(path).find((part) => matchesReadPattern(part, fold));
 	if (name !== undefined) return `${path} is a secret by name (${name})`;
 	for (const deny of policy.readDeny) {
-		if (!within(path, deny)) continue;
+		if (!withinDeny(path, deny, fold)) continue;
+		// The re-allow matches exactly, so a path that only folds to a re-allowed one stays denied.
 		const reopened = policy.readAllow.some((allow) => within(allow, deny) && allow !== deny && within(path, allow));
 		if (!reopened) return `${path} is on the read list (${deny})`;
 	}
 	return undefined;
 }
 
-/** The git-directory rules for a path inside a git directory, given the components after it. */
+/** The git-directory rules for a path in a git directory, given the components after it, folded per the policy. */
 function gitDenial(after: readonly string[]): string | undefined {
 	const [first, second, third] = after;
 	if (first === undefined) return undefined;
@@ -70,13 +87,15 @@ function gitDenial(after: readonly string[]): string | undefined {
  * below its root, inside a protected part of a git directory, or read-denied (a write or edit of a secret).
  */
 export function writeDenial(path: string, policy: FsPolicy): string | undefined {
+	const fold = foldsCase(policy);
+	const folded = (part: string): string => (fold ? part.toLowerCase() : part);
 	const root = policy.writeRoots.filter((r) => within(path, r)).sort((a, b) => b.length - a.length)[0];
 	if (root === undefined) return `${path} is outside the writable directories`;
 	if (path === root) return `${path} is a writable root itself`;
-	const deny = policy.writeDeny.find((entry) => within(path, entry));
+	const deny = policy.writeDeny.find((entry) => withinDeny(path, entry, fold));
 	if (deny !== undefined) return `${path} is write-protected (${deny})`;
-	const below = components(path.slice(root.length));
-	const name = below.find((part) => PROTECTED.has(part));
+	const below = components(path.slice(root.length)).map(folded);
+	const name = below.find((part) => (fold ? PROTECTED_FOLDED : PROTECTED).has(part));
 	if (name !== undefined) return `${path} is a protected name (${name})`;
 	const dotGit = below.indexOf(".git");
 	if (dotGit >= 0) {
@@ -84,8 +103,8 @@ export function writeDenial(path: string, policy: FsPolicy): string | undefined 
 		if (hit !== undefined) return `${path} is a protected part of a git directory (.git/${hit})`;
 	}
 	for (const dir of policy.gitDirs) {
-		if (!within(path, dir) || path === dir) continue;
-		const hit = gitDenial(components(path.slice(dir.length)));
+		if (!withinDeny(path, dir, fold) || folded(path) === folded(dir)) continue;
+		const hit = gitDenial(components(folded(path).slice(folded(dir).length)));
 		if (hit !== undefined) return `${path} is a protected part of a git directory (${dir}/${hit})`;
 	}
 	return readDenial(path, policy);
@@ -98,6 +117,14 @@ export function writeDenial(path: string, policy: FsPolicy): string | undefined 
  * when they existed at the worker's start, and the worker drops any result `readDenial` refuses.
  */
 export const WALK_EXCLUDES: readonly string[] = READ_PATTERNS;
+
+/** A glob matching `glob` in any case: each ASCII letter becomes a class of both cases (`.env` to `.[eE][nN][vV]`). */
+export const anyCaseGlob = (glob: string): string =>
+	glob.replace(/[a-zA-Z]/g, (letter) => `[${letter.toLowerCase()}${letter.toUpperCase()}]`);
+
+/** The walk exclusions for a policy: `WALK_EXCLUDES`, in any case when the policy folds case. */
+export const walkExcludes = (policy: FsPolicy): readonly string[] =>
+	foldsCase(policy) ? WALK_EXCLUDES.map(anyCaseGlob) : WALK_EXCLUDES;
 
 /** Whether a walk result must be dropped: its canonical path is read-denied. */
 export const hiddenFromWalk = (path: string, policy: FsPolicy): boolean => readDenial(path, policy) !== undefined;

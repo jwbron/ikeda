@@ -265,10 +265,15 @@ const patternRegex = (pattern: string): RegExp =>
 
 const PATTERN_REGEXES = READ_PATTERNS.map(patternRegex);
 
-/** Whether a file name matches a read pattern and is not exempt. */
-export function matchesReadPattern(name: string): boolean {
-	if (EXEMPT_SUFFIXES.some((suffix) => name.endsWith(suffix))) return false;
-	return PATTERN_REGEXES.some((regex) => regex.test(name));
+/**
+ * Whether a file name matches a read pattern and is not exempt. With `caseInsensitive` the name is compared in lower
+ * case, as a case-insensitive volume (macos's default APFS) resolves it: `.ENV` opens `.env` there. Every read pattern
+ * and exempt suffix is lower case.
+ */
+export function matchesReadPattern(name: string, caseInsensitive = false): boolean {
+	const folded = caseInsensitive ? name.toLowerCase() : name;
+	if (EXEMPT_SUFFIXES.some((suffix) => folded.endsWith(suffix))) return false;
+	return PATTERN_REGEXES.some((regex) => regex.test(folded));
 }
 
 /** The characters srt treats as a glob. A path holding one would make srt walk its base at every wrap (G-0.13). */
@@ -329,7 +334,7 @@ export function readList(ctx: ListContext): string[] {
 export function appData(ctx: ListContext, appDataAllow: readonly string[]): { deny: string[]; allow: string[] } {
 	const trees = (ctx.platform === "darwin" ? APP_DATA_MACOS : APP_DATA_LINUX).map((path) => inHome(ctx, path));
 	const allow = appDataAllow
-		.map((path) => (path.startsWith("~/") ? posix.join(ctx.home, path.slice(2)) : inHome(ctx, path)))
+		.map((path) => trimTrailingSlashes(path.startsWith("~/") ? posix.join(ctx.home, path.slice(2)) : inHome(ctx, path)))
 		.filter((path) => trees.some((tree) => within(path, tree) && path !== tree));
 	return { deny: trees, allow: unique(allow) };
 }
@@ -374,7 +379,29 @@ export function homeWriteNoLane(ctx: ListContext, credentialFiles: readonly stri
 	]);
 }
 
-export const within = (path: string, root: string): boolean =>
-	path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
+/** A path without its trailing slashes, `/` kept: `/h/ikeda/` and `/h/ikeda` name one directory. */
+export const trimTrailingSlashes = (path: string): string =>
+	path.length > 1 && path.endsWith("/") ? path.replace(/\/+$/, "") || "/" : path;
+
+/** A policy entry as a path: `~` and `~/` expand to the home directory, then normalized with no trailing slash. */
+export const expandPath = (home: string, path: string): string =>
+	trimTrailingSlashes(
+		path === "~" ? home : path.startsWith("~/") ? posix.join(home, path.slice(2)) : posix.normalize(path),
+	);
+
+/** Whether `path` is `root` or lies under it. A trailing slash on either side changes nothing. */
+export function within(path: string, root: string): boolean {
+	const inner = trimTrailingSlashes(path);
+	const outer = trimTrailingSlashes(root);
+	return inner === outer || inner.startsWith(outer === "/" ? "/" : `${outer}/`);
+}
+
+/**
+ * `within` for a check that only denies more when it matches: a deny list, the writable roots a deny is kept under, a
+ * widening's overlap with the write list. On a case-insensitive volume a path in any case names the same file, so both
+ * sides are compared in lower case. An allow list matched this way would widen.
+ */
+export const withinDeny = (path: string, deny: string, caseInsensitive: boolean): boolean =>
+	caseInsensitive ? within(path.toLowerCase(), deny.toLowerCase()) : within(path, deny);
 
 export const unique = (paths: readonly string[]): string[] => [...new Set(paths)];

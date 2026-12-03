@@ -1,28 +1,40 @@
-// Self-test of fake-child: a second node process with its own tokens reaches the in-memory tree service, shares
-// state with another child, and is refused with a token the service never issued.
+// Self-test of fake-child: a second node process with its own tokens reaches the root's tree service
+// (`src/state/tree.ts`), shares state with another child, and is refused with a token the service never issued.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type FakeChild, startFakeChild, startTreeServer, type TreeServer } from "../fixtures/fake-child.ts";
+import { nodeStateFs } from "../../src/state/files.ts";
+import { TreeService } from "../../src/state/tree.ts";
+import { type FakeChild, startFakeChild } from "../fixtures/fake-child.ts";
 
 describe("fake-child", () => {
 	let dir: string;
-	let server: TreeServer;
+	let tree: TreeService;
 	const children: FakeChild[] = [];
 
 	beforeEach(async () => {
 		dir = mkdtempSync(join(tmpdir(), "ikeda-fake-child-"));
-		server = await startTreeServer(join(dir, "tree.sock"));
+		tree = new TreeService({
+			stateDir: dir,
+			socketParent: dir,
+			sessionId: "s",
+			fs: nodeStateFs,
+			alive: () => true,
+			platform: process.platform,
+		});
+		await tree.start();
 	});
 	afterEach(async () => {
 		for (const child of children.splice(0)) await child.kill();
-		await server.close();
+		await tree.stop();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
 	const start = async (name: string) => {
-		const child = await startFakeChild({ socketPath: server.socketPath, treeToken: server.issue(name) });
+		const token = tree.issue(name);
+		const child = await startFakeChild({ socketPath: tree.socketPath, treeToken: token });
+		tree.attach(token, child.pid);
 		children.push(child);
 		return child;
 	};
@@ -42,17 +54,16 @@ describe("fake-child", () => {
 	it("shares tree state between children", async () => {
 		const a = await start("child-a");
 		const b = await start("child-b");
-		expect(await a.tree.add("budget.bytes", 100)).toBe(100);
-		expect(await b.tree.add("budget.bytes", 50)).toBe(150);
-		await b.tree.set("mode", "strict");
-		expect(await a.tree.get("mode")).toBe("strict");
-		expect(server.requests.map((r) => r.child)).toEqual(["child-a", "child-b", "child-b", "child-a"]);
+		expect(await a.tree.add("budgets.sessionBytes", 100)).toBe(100);
+		expect(await b.tree.add("budgets.sessionBytes", 50)).toBe(150);
+		await b.tree.set("firstContact.example.com", "denied");
+		expect(await a.tree.get("firstContact.example.com")).toBe("denied");
+		expect(tree.snapshot().budgets.sessionBytes).toBe(150);
 	});
 
 	it("is refused with a token the service did not issue", async () => {
 		const a = await start("child-a");
-		const reply = await a.send({ op: "tree", method: "get", key: "mode", token: "not-an-issued-token" });
+		const reply = await a.send({ op: "tree", method: "get", key: "reverts", token: "not-an-issued-token" });
 		expect(reply).toEqual({ ok: false, error: "unknown token" });
-		expect(server.requests.at(-1)).toMatchObject({ child: null, refused: "unknown token" });
 	});
 });

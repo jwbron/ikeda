@@ -145,6 +145,16 @@ describe("the file worker inside srt", () => {
 			const listed = text(await call(h, "ls", { path: "app" }));
 			expect(listed).not.toContain(FAKE_MARK);
 			expect(grep).not.toContain("-late-");
+			// macos's APFS is case-insensitive, so an alternate-case `.ENV` opens the same kind of file and is refused too.
+			if (process.platform === "darwin") {
+				mkdirSync(join(h.project, "upper"), { recursive: true });
+				writeFileSync(join(h.project, "upper/.ENV"), `TOKEN=${FAKE_MARK}-late-upper\n`);
+				await expect(call(h, "read", { path: "upper/.ENV" })).rejects.toThrow(/ikeda refused/);
+				await expect(call(h, "read", { path: "upper/.env" })).rejects.toThrow(/ikeda refused/);
+				await expect(call(h, "grep", { pattern: "TOKEN", path: "upper/.ENV" })).rejects.toThrow(/ikeda refused/);
+				expect(text(await call(h, "grep", { pattern: "TOKEN", path: "upper" }))).not.toContain(FAKE_MARK);
+				expect(text(await call(h, "find", { pattern: "*", path: "upper" }))).not.toMatch(/\.env/i);
+			}
 		},
 	);
 

@@ -91,6 +91,16 @@ describe("startup in P1", () => {
 		expect(footerOf(h)).toBe("closed: environment: GITHUB_TOKEN is a secret variable outside piEnv");
 	});
 
+	it("closes on IKEDA_TREE_TOKEN in pi's environment, even when piEnv lists it", async () => {
+		const h = await start({
+			env: { PATH: "/bin", IKEDA_TREE_TOKEN: "host-tree-token" },
+			homeFiles: { ".config/ikeda/policy.jsonc": '{ "piEnv": ["IKEDA_TREE_TOKEN"] }' },
+		});
+		expect(h.runtime.state().status).toBe("closed");
+		const { reasons } = await h.runtime.ready;
+		expect(reasons).toContain("environment: IKEDA_TREE_TOKEN is reserved for ikeda and may not be in pi's environment");
+	});
+
 	it("keeps a secret-pattern variable named in piEnv", async () => {
 		const h = await start({
 			env: { PATH: "/bin", OPENROUTER_API_KEY: "k" },

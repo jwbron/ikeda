@@ -60,8 +60,10 @@ export function hostedTools(
 			detectImageMimeType: async (path) => {
 				const fd = await vfs.open(path, "read", "open");
 				try {
-					// The magic link reopens the verified descriptor's own file, whatever the path now names.
-					return await detectSupportedImageMimeTypeFromFile(`/proc/self/fd/${fd}`);
+					// The magic link reopens the verified descriptor's own file, whatever the path now names. macos has no
+					// /proc/self/fd, and its /dev/fd/<fd> duplicates the descriptor.
+					const self = process.platform === "darwin" ? `/dev/fd/${fd}` : `/proc/self/fd/${fd}`;
+					return await detectSupportedImageMimeTypeFromFile(self);
 				} finally {
 					closeSync(fd);
 				}

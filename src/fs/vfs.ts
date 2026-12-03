@@ -11,8 +11,11 @@
 //   walk 1: lstat every component (none may be a symlink), and refuse a final component that is not a regular file
 //   (or a directory where one is expected), so a FIFO or a device is never opened;
 //   open the parent with O_DIRECTORY | O_NOFOLLOW and compare its fstat with walk 1;
-//   open the final component relative to that descriptor (/proc/self/fd/<parent>/<name>, node's openat) with
-//   O_NOFOLLOW | O_NONBLOCK, compare its fstat, and refuse anything but the expected type;
+//   open the final component relative to that descriptor with O_NOFOLLOW | O_NONBLOCK, compare its fstat, and refuse
+//   anything but the expected type. On linux the open goes through /proc/self/fd/<parent>/<name>, node's openat. On
+//   macos, which has no /proc/self/fd, it is openat(2) itself through the addon in `macos-openat.ts`, with
+//   O_NOFOLLOW_ANY in place of O_NOFOLLOW (macos refuses the two together with EINVAL, and O_NOFOLLOW_ANY also refuses
+//   a symlink as the final component);
 //   walk 2: lstat every component again and compare;
 //   only then create, truncate, read, or write. A new file or directory is created after walk 2, relative to the
 //   verified parent, with O_CREAT | O_EXCL | O_NOFOLLOW. An existing file is never opened with O_TRUNC.
@@ -21,6 +24,7 @@
 // i-1 and i in walk 1, "open" between walk 1 and the opens, "post" between the opens and walk 2, "w2:<i>" in walk 2.
 import fs from "node:fs";
 import path from "node:path";
+import { macosOpenAt } from "./macos-openat.ts";
 import { type FsPolicy, Refused, readDenial, writeDenial } from "./names.ts";
 
 const { O_RDONLY, O_WRONLY, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_CREAT, O_EXCL } = fs.constants;
@@ -31,6 +35,28 @@ type Id = { dev: bigint; ino: bigint };
 
 const split = (abs: string): string[] => abs.split("/").filter((c) => c.length > 0);
 const join = (comps: readonly string[], n: number): string => `/${comps.slice(0, n).join("/")}`;
+
+/** Opens `name` relative to the directory open at `pfd`, never through a symlink. */
+function openIn(pfd: number, name: string, flags: number, mode?: number): number {
+	if (process.platform !== "darwin")
+		return fs.openSync(`/proc/self/fd/${pfd}/${name}`, flags | O_NOFOLLOW | O_NONBLOCK, mode);
+	// macos refuses O_NOFOLLOW with O_NOFOLLOW_ANY (EINVAL), and O_NOFOLLOW_ANY covers the final component as well.
+	const addon = macosOpenAt();
+	return addon.openAt(pfd, name, flags | O_NONBLOCK | addon.O_NOFOLLOW_ANY, mode);
+}
+
+/** Creates the directory `name` relative to the directory open at `pfd`. */
+function mkdirIn(pfd: number, name: string): void {
+	if (process.platform !== "darwin") fs.mkdirSync(`/proc/self/fd/${pfd}/${name}`);
+	else macosOpenAt().mkdirAt(pfd, name, 0o777);
+}
+
+/** The entry names of the directory open at `fd`. */
+function readdirOf(fd: number): string[] {
+	if (process.platform !== "darwin") return fs.readdirSync(`/proc/self/fd/${fd}`);
+	return macosOpenAt().readdirAt(fd);
+}
+
 const sameId = (a: Id | undefined, b: Id | undefined): boolean =>
 	a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
 
@@ -210,11 +236,10 @@ export class Vfs {
 			const pst = fs.fstatSync(pfd, { bigint: true });
 			if (!sameId({ dev: pst.dev, ino: pst.ino }, ids1[parentComps.length - 1]))
 				throw new Refused(`the parent of ${abs} changed between the check and the open`);
-			const rel = `/proc/self/fd/${pfd}/${name}`;
 			if (r.exists) {
 				const flags = mode === "write" ? O_WRONLY : mode === "dir" ? O_RDONLY | O_DIRECTORY : O_RDONLY;
 				try {
-					fd = fs.openSync(rel, flags | O_NOFOLLOW | O_NONBLOCK);
+					fd = openIn(pfd, name, flags);
 				} catch (error) {
 					const code = (error as NodeJS.ErrnoException).code;
 					if (code === "ELOOP" || (mode === "dir" && code === "ENOTDIR"))
@@ -233,7 +258,7 @@ export class Vfs {
 				if (!sameId(ids1[i], ids2[i])) throw new Refused(`a component of ${abs} changed during the open`);
 			if (mode === "create") {
 				try {
-					fd = fs.openSync(rel, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK, 0o666);
+					fd = openIn(pfd, name, O_WRONLY | O_CREAT | O_EXCL, 0o666);
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code === "EEXIST")
 						throw new Refused(`${abs} appeared while it was being created`);
@@ -241,7 +266,7 @@ export class Vfs {
 				}
 			} else if (mode === "mkdir") {
 				try {
-					fs.mkdirSync(rel);
+					mkdirIn(pfd, name);
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code === "EEXIST")
 						throw new Refused(`${abs} appeared while it was being created`);
@@ -318,7 +343,7 @@ export class Vfs {
 	async readdir(abs: string): Promise<string[]> {
 		const fd = await this.open(abs, "dir", "scandir");
 		try {
-			return fs.readdirSync(`/proc/self/fd/${fd}`);
+			return readdirOf(fd);
 		} finally {
 			fs.closeSync(fd);
 		}

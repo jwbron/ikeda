@@ -8,7 +8,8 @@
 //   explicit `.env`, a credential directory, a symlink to one) is refused, and a root that is a file must be a regular
 //   file, so rg never blocks on a FIFO;
 //   every read pattern is excluded by name inside the walk (rg `--glob '!<name>'` after the caller's glob, which rg
-//   gives precedence to the later glob; fd `--exclude <name>`, which overrides every other rule);
+//   gives precedence to the later glob; fd `--exclude <name>`, which overrides every other rule), in any case when the
+//   policy folds case (macos), since `.ENV` opens `.env` there;
 //   every result whose canonical path the policy denies is dropped, for denies created after the worker started.
 //
 // rg and fd run with the search root's canonical path, so a symlinked root is followed once, by the worker's check.
@@ -18,7 +19,7 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { posix } from "node:path";
 import { createInterface } from "node:readline";
-import { type FsPolicy, hiddenFromWalk, WALK_EXCLUDES } from "./names.ts";
+import { type FsPolicy, hiddenFromWalk, walkExcludes } from "./names.ts";
 import type { Resolved } from "./vfs.ts";
 
 /** pi's truncation helpers and limits, passed in from `src/pi`, which alone imports pi. */
@@ -140,7 +141,7 @@ export function grep(
 			if (params.literal) args.push("--fixed-strings");
 			if (params.glob) args.push("--glob", params.glob.replace(/^(!?)(?:\.\/)+/, "$1"));
 			// After the caller's glob, so these win (rg: a later glob takes precedence over an earlier one).
-			for (const name of WALK_EXCLUDES) args.push("--glob", `!${name}`);
+			for (const name of walkExcludes(deps.policy)) args.push("--glob", `!${name}`);
 			if (contextValue > 0) args.push("--context", String(contextValue));
 			args.push("--", params.pattern, isDirectory ? "." : root.canon);
 			const child = deps.spawn(deps.rg, args, {
@@ -359,7 +360,7 @@ export function find(
 				effectivePattern = `${escapedRoot}/${effectivePattern}`;
 				if (ignoreCase) args.push("--ignore-case");
 			}
-			for (const name of WALK_EXCLUDES) args.push("--exclude", name);
+			for (const name of walkExcludes(deps.policy)) args.push("--exclude", name);
 			args.push("--", effectivePattern, searchPath);
 			if (signal?.aborted) return;
 			const fd = deps.fd;

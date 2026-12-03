@@ -4,7 +4,8 @@
 import { posix } from "node:path";
 import type { Static, TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { BROKER_OWNED_NAMES } from "../startup/secret-names.ts";
+import { expandPath } from "../paths/lists.ts";
+import { BROKER_OWNED_NAMES, IKEDA_RESERVED_NAMES } from "../startup/secret-names.ts";
 import { parseJsonc } from "./jsonc.ts";
 import {
 	type Credentials,
@@ -48,9 +49,6 @@ export const policyPaths = (home: string, projectRoot: string): PolicyPaths => (
 	project: posix.join(projectRoot, PROJECT_POLICY),
 });
 
-const expandHome = (path: string, home: string): string =>
-	path === "~" ? home : path.startsWith("~/") ? posix.join(home, path.slice(2)) : posix.normalize(path);
-
 const within = (path: string, root: string): boolean =>
 	path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
 
@@ -69,7 +67,7 @@ function ancestors(dir: string): string[] {
 export function findProjectRoot(cwd: string, home: string, workspaces: readonly string[], exists: Exists): string {
 	const candidates = ancestors(cwd);
 	const gitRoot = candidates.find((dir) => exists(posix.join(dir, ".git")));
-	const workspaceRoots = workspaces.map((w) => expandHome(w, home)).filter((w) => within(cwd, w));
+	const workspaceRoots = workspaces.map((w) => expandPath(home, w)).filter((w) => within(cwd, w));
 	const roots = [...(gitRoot ? [gitRoot] : []), ...workspaceRoots];
 	return roots.length === 0 ? posix.normalize(cwd) : roots.reduce((a, b) => (a.length >= b.length ? a : b));
 }
@@ -167,6 +165,11 @@ export function brokerOwnedPiEnv(user: UserPolicy, _credentials: Credentials): s
 	return user.piEnv.filter((name) => BROKER_OWNED_NAMES.includes(name));
 }
 
+/** The piEnv names ikeda reserves for its own child-spawn path, which piEnv may not keep either. */
+export function reservedPiEnv(user: UserPolicy): string[] {
+	return user.piEnv.filter((name) => IKEDA_RESERVED_NAMES.includes(name));
+}
+
 export function loadPolicy(read: ReadText, exists: Exists, home: string, cwd: string): LoadedPolicy {
 	const homePaths = policyPaths(home, cwd);
 	const userText = read(homePaths.user);
@@ -177,12 +180,11 @@ export function loadPolicy(read: ReadText, exists: Exists, home: string, cwd: st
 		credentialsText === undefined
 			? validate(CredentialsSchema, {}, homePaths.credentials)
 			: parseCredentials(credentialsText, homePaths.credentials);
-	const owned = brokerOwnedPiEnv(user, credentials);
-	if (owned.length > 0)
-		throw new PolicyError(
-			homePaths.user,
-			owned.map((name) => `piEnv may not keep ${name}, which a broker owns`),
-		);
+	const kept = [
+		...brokerOwnedPiEnv(user, credentials).map((name) => `piEnv may not keep ${name}, which a broker owns`),
+		...reservedPiEnv(user).map((name) => `piEnv may not keep ${name}, which ikeda reserves`),
+	];
+	if (kept.length > 0) throw new PolicyError(homePaths.user, kept);
 
 	const projectRoot = findProjectRoot(cwd, home, user.workspaces, exists);
 	const paths = policyPaths(home, projectRoot);

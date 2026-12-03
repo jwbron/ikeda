@@ -168,6 +168,19 @@ describe("project root", () => {
 		expect(findProjectRoot("/h/src/app/lib", "/h", ["~/src/app/lib"], tree(["/h/.git"]))).toBe("/h/src/app/lib");
 	});
 
+	it("matches a workspace written with a trailing slash and loads its project policy", () => {
+		const files: Record<string, string> = { "/h/work/.ikeda/policy.jsonc": '{ "denyRead": ["secrets"] }' };
+		const policy = loadPolicy(
+			(p) => (p === "/h/.config/ikeda/policy.jsonc" ? '{ "workspaces": ["~/work/"] }' : files[p]),
+			tree(Object.keys(files)),
+			"/h",
+			"/h/work/sub",
+		);
+		expect(policy.projectRoot).toBe("/h/work");
+		expect(policy.paths.project).toBe("/h/work/.ikeda/policy.jsonc");
+		expect(policy.effective.denyRead).toContain("/h/work/secrets");
+	});
+
 	it("is the launch directory when there is neither", () => {
 		expect(findProjectRoot("/x/y", "/h", [], tree([]))).toBe("/x/y");
 	});
@@ -204,4 +217,18 @@ describe("piEnv and brokers", () => {
 			).toContain(`piEnv may not keep ${name}`);
 		},
 	);
+
+	it.each(["IKEDA_TREE_TOKEN", "IKEDA_BROKER_TOKEN"])("rejects %s in piEnv, since ikeda reserves it", (name) => {
+		const files: Record<string, string> = { "/h/.config/ikeda/policy.jsonc": `{ "piEnv": ["${name}"] }` };
+		expect(
+			problems(() =>
+				loadPolicy(
+					(p) => files[p],
+					() => false,
+					"/h",
+					"/p",
+				),
+			).join(),
+		).toContain(`piEnv may not keep ${name}, which ikeda reserves`);
+	});
 });

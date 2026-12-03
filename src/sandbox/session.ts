@@ -25,8 +25,12 @@ import {
 } from "node:fs";
 import { posix } from "node:path";
 import type { Json } from "../audit/log.ts";
+import { caKeyPath, loadOrCreateCa } from "../broker/ca.ts";
+import { BrokerChannel } from "../broker/channel.ts";
+import { type TrustStore, trustCa } from "../broker/trust.ts";
 import { type FileCanaryHost, runFileCanary } from "../fs/canary.ts";
 import { FileWorker, type FileWorkerDeps } from "../fs/client.ts";
+import { ADDON_DIR } from "../fs/macos-openat.ts";
 import type { FsPolicy } from "../fs/protocol.ts";
 import { computeDenies } from "../paths/denies.ts";
 import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
@@ -43,9 +47,12 @@ import {
 	unique,
 	within,
 } from "../paths/lists.ts";
+import { nodeStateFs, type StateFs } from "../state/files.ts";
+import { TreeService } from "../state/tree.ts";
 import { type LocalExec, type RunnerDeps, SandboxRunner, sandboxEnv, sessionRuntimeDir } from "./bash.ts";
 import { type CanaryHost, nodeCanaryHost, runCanary } from "./canary.ts";
 import { createCleanupLedger, type KillRecord, killCommandTree, type ProcessTable } from "./cleanup.ts";
+import { brokerDomains } from "./network.ts";
 import {
 	type AnchorFs,
 	prepareAnchor,
@@ -137,7 +144,22 @@ export interface SandboxSessionDeps {
 	fileCanaryHost?: FileCanaryHost;
 	/** How often to check that srt was not reset outside ikeda. Default `LOST_CHECK_MS`. */
 	lostCheckMs?: number;
+	/** The state directory's records: the broker CA and the session record. Default: node's file system. */
+	stateFs?: StateFs;
+	/** pi's process trust, where the broker CA goes. Default: node's default CA set. */
+	trust?: TrustStore;
+	/** Whether a process is alive, for the tree service. Default: signal 0. */
+	alive?: (pid: number) => boolean;
 }
+
+const processAlive = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+};
 
 /**
  * How often the session checks that srt's SandboxManager is still alive. srt can be reset outside ikeda (its own
@@ -314,27 +336,51 @@ export class SandboxSession {
 	readonly ledger: ReturnType<typeof createCleanupLedger>;
 	/** The file worker every file tool goes through. */
 	readonly files: FileWorker;
+	/** The session-tree service, held by this root (`state/tree.ts`). */
+	readonly tree: TreeService;
+	/** This process's broker channel (`broker/channel.ts`), once started. */
+	channel: BrokerChannel | undefined;
+	readonly sessionId: string;
 	private readonly deps: SandboxSessionDeps;
 	private readonly lists: ListContext;
 	private readonly exists: (path: string) => boolean;
 	/** The project's own git directories, whose hooks and config srt denied at its old anchor. */
 	private readonly gitDirs: string[];
 	private readonly cwd: () => string;
+	/** macos's default APFS volume is case-insensitive: `.ENV` opens `.env` there, and `.GIT` is a `.git`. */
+	private readonly caseInsensitive: boolean;
+	/** The macos openat addon directory, canonical, write-denied in every profile (`DenyContext.addonDir`). */
+	private readonly addonDir = canonicalPath(ADDON_DIR);
 	private anchored = false;
 	private lostTimer: NodeJS.Timeout | undefined;
 	/** Whether this session made its session directory, which its stop removes. */
 	private madeSessionDir = false;
+	/** The channels' teardown while it runs (`closeChannels`). */
+	private closingChannels: Promise<void> | undefined;
 
 	constructor(deps: SandboxSessionDeps) {
 		this.deps = deps;
 		this.exists = deps.exists ?? nodeExists;
-		this.paths = sandboxPaths(deps.home, deps.sessionId ?? randomBytes(8).toString("hex"));
+		this.sessionId = deps.sessionId ?? randomBytes(8).toString("hex");
+		this.paths = sandboxPaths(deps.home, this.sessionId);
+		this.tree = new TreeService({
+			stateDir: deps.stateDir,
+			socketParent: deps.piTmpDir,
+			sessionId: this.sessionId,
+			fs: deps.stateFs ?? nodeStateFs,
+			alive: deps.alive ?? processAlive,
+			platform: deps.platform,
+			onRequest: (entry) => {
+				if (entry.refused) deps.audit("tree_refused", { ...entry });
+			},
+		});
 		const { policy } = deps;
 		const isGit = this.exists(posix.join(policy.projectRoot, ".git"));
 		const common = isGit ? commonGitDir(policy.projectRoot, readMaybe) : undefined;
 		const dotGit = posix.join(policy.projectRoot, ".git");
 		this.gitDirs = [...(isGit && isDirectory(dotGit) ? [dotGit] : []), ...(common ? [common] : [])];
 		this.cwd = deps.cwd ?? (() => process.cwd());
+		this.caseInsensitive = deps.platform === "darwin";
 		const isWorkspace = policy.workspaces
 			.map((w) => (w.startsWith("~/") ? posix.join(deps.home, w.slice(2)) : w))
 			.some((w) => within(policy.projectRoot, w));
@@ -347,6 +393,7 @@ export class SandboxSession {
 			userCache: this.paths.userCache,
 			userState: this.paths.userState,
 			allowWrite: policy.allowWrite,
+			caseInsensitive: this.caseInsensitive,
 		});
 		this.lists = {
 			home: deps.home,
@@ -359,7 +406,12 @@ export class SandboxSession {
 			uid: deps.uid,
 		};
 		this.index = new SecretIndex({
-			input: () => ({ home: deps.home, writableRoots: this.roots, pruned: [this.paths.userCache] }),
+			input: () => ({
+				home: deps.home,
+				writableRoots: this.roots,
+				pruned: [this.paths.userCache],
+				caseInsensitive: this.caseInsensitive,
+			}),
 			run: deps.walk ?? walkInWorker,
 			onError: (error) => deps.close(`the secret-file index failed: ${error instanceof Error ? error.message : error}`),
 			onRebuild: () => {
@@ -373,7 +425,14 @@ export class SandboxSession {
 			ledger: this.ledger,
 			localExec: deps.localExec,
 			profile: (kind, widen) => this.profile(kind, widen),
-			env: (marker) => sandboxEnv(deps.env, { envAllow: policy.envAllow, paths: this.paths, marker }),
+			// The broker capability goes to bash commands only, never to the file worker, which has no use for it.
+			env: (marker) =>
+				sandboxEnv(deps.env, {
+					envAllow: policy.envAllow,
+					paths: this.paths,
+					marker,
+					...(this.channel ? { broker: { token: this.channel.token, url: this.channel.url() } } : {}),
+				}),
 			killTree: (record: KillRecord) => killCommandTree(record, table),
 			close: deps.close,
 			audit: deps.audit,
@@ -471,6 +530,7 @@ export class SandboxSession {
 			writeRoots: canon(this.roots),
 			writeDeny: canon([...denies.denyWrite, ...denies.writeList]),
 			gitDirs: canon([...this.gitDirs, ...index.gitDirs]),
+			caseInsensitive: this.caseInsensitive,
 		};
 	}
 
@@ -484,15 +544,20 @@ export class SandboxSession {
 			throw new Error(`pi's working directory moved from ikeda's anchor ${this.paths.anchor} to ${this.cwd()}`);
 		const index = await this.index.current();
 		if (kind !== "widened") return this.build(kind, index, this.roots, []);
-		const extra = widenPaths(this.deps.home, widen ?? []);
+		const extra = widenPaths(this.deps.home, widen ?? [], this.caseInsensitive);
 		const guard = this.denies(index, this.roots).writeList;
 		for (const path of extra) {
-			const entry = overlapsWriteList(path, guard);
+			const entry = overlapsWriteList(path, guard, this.caseInsensitive);
 			if (entry !== undefined)
 				throw new ProfileError(`a widened profile may not add ${path}, which overlaps the write-list entry ${entry}`);
 		}
 		const run = this.deps.walk ?? walkInWorker;
-		const walked = await run({ home: this.deps.home, writableRoots: extra, pruned: [this.paths.userCache] });
+		const walked = await run({
+			home: this.deps.home,
+			writableRoots: extra,
+			pruned: [this.paths.userCache],
+			caseInsensitive: this.caseInsensitive,
+		});
 		const merged: WalkResult = {
 			...index,
 			secrets: unique([...index.secrets, ...walked.secrets]),
@@ -518,9 +583,44 @@ export class SandboxSession {
 			exists: this.exists,
 			sandbox: this.paths,
 			gitDirs: this.gitDirs,
+			addonDir: this.addonDir,
 		});
 		// ikeda's own directories: other sessions' and the anchor. A widening may not reach them either.
 		return { ...denies, writeList: unique([...denies.writeList, this.paths.sessions, this.paths.anchors]) };
+	}
+
+	/** The broker channel's names on its port, once it listens. */
+	private brokerDomains(): string[] {
+		return this.channel ? brokerDomains(this.channel.hosts(), this.channel.port) : [];
+	}
+
+	/**
+	 * The per-install broker CA, trusted in pi's process, then the broker channel and the tree service. Returns every
+	 * problem found.
+	 */
+	private async startChannels(): Promise<string[]> {
+		const { deps } = this;
+		const now = deps.now ?? Date.now;
+		try {
+			const ca = loadOrCreateCa(deps.stateDir, deps.stateFs ?? nodeStateFs, new Date(now()), deps.uid);
+			if (ca.replaced) deps.audit("broker_ca_replaced", { reason: ca.replaced });
+			trustCa(ca.certPem, deps.trust);
+			const channel = new BrokerChannel({
+				ca,
+				now,
+				onRefused: (refusal) => deps.audit("broker_refused", { ...refusal }),
+			});
+			await channel.start();
+			this.channel = channel;
+		} catch (error) {
+			return [`the broker channel did not start: ${error instanceof Error ? error.message : String(error)}`];
+		}
+		try {
+			await this.tree.start();
+		} catch (error) {
+			return [`the session-tree service did not start: ${error instanceof Error ? error.message : String(error)}`];
+		}
+		return [];
 	}
 
 	private build(kind: ProfileKind, index: WalkResult, roots: string[], widen: readonly string[]): Profile {
@@ -531,9 +631,11 @@ export class SandboxSession {
 			denyRead: denies.denyRead,
 			allowRead: denies.allowRead,
 			denyWrite: denies.denyWrite,
-			allowedDomains: [...this.deps.policy.registries, ...this.deps.policy.gitHosts],
+			allowedDomains: [...this.deps.policy.registries, ...this.deps.policy.gitHosts, ...this.brokerDomains()],
+			deniedDomains: [...this.deps.policy.deniedDomains],
 			gitConfigs: index.gitConfigs,
 			writeList: denies.writeList,
+			caseInsensitive: this.caseInsensitive,
 		};
 		if (kind === "background") return backgroundProfile(ctx);
 		if (kind === "widened") return widenedProfile(ctx, widen);
@@ -591,9 +693,29 @@ export class SandboxSession {
 		chmodSync(this.paths.sessionTmp, 0o700);
 		chmodSync(runtimeDir, 0o700);
 		Object.assign(deps.srtEnv, srtTmpEnvironment(this.paths.sessionTmp));
+		const channels = await this.startChannels();
+		if (channels.length > 0) {
+			await this.closeChannels();
+			return channels;
+		}
+		// A start that fails from here on closes the session, so the listener and the socket close with it.
+		try {
+			const problems = await this.startSandbox(this.channel as BrokerChannel);
+			if (problems.length > 0) await this.closeChannels();
+			return problems;
+		} catch (error) {
+			await this.closeChannels();
+			throw error;
+		}
+	}
+
+	/** srt, the index, the flag probe, the canary, and the file worker, once the channels listen. */
+	private async startSandbox(channel: BrokerChannel): Promise<string[]> {
+		const { deps } = this;
 		await deps.backend.start({
 			allowedDomains: [...deps.policy.registries, ...deps.policy.gitHosts],
 			deniedDomains: [...deps.policy.deniedDomains],
+			brokers: { hosts: channel.hosts(), port: channel.port },
 		});
 		this.watchForLoss();
 		this.index.start().catch(() => undefined);
@@ -614,6 +736,28 @@ export class SandboxSession {
 			stateDir: deps.stateDir,
 			sessionTmp: this.paths.sessionTmp,
 		});
+	}
+
+	/**
+	 * Closes the broker channel's listener and the tree service's socket, for a session that closed. srt's proxy stops
+	 * resolving and forwarding to the channel first, so its loopback port is never released while the proxy would
+	 * still forward to it. Callers that overlap (a close and the shutdown) join one teardown, and a call after it ends
+	 * runs another, which finds both closed. The channel object stays until `stop`, so the audit log keeps dropping its
+	 * token. Rejects with the first failure, once both have settled.
+	 */
+	closeChannels(): Promise<void> {
+		this.deps.backend.revokeBrokers();
+		if (!this.closingChannels) {
+			const closing = Promise.allSettled([this.channel?.close(), this.tree.stop()]).then((results) => {
+				for (const result of results) if (result.status === "rejected") throw result.reason;
+			});
+			this.closingChannels = closing;
+			const clear = () => {
+				if (this.closingChannels === closing) this.closingChannels = undefined;
+			};
+			closing.then(clear, clear);
+		}
+		return this.closingChannels;
 	}
 
 	/** Closes the session when srt is found reset by anything but `stop`, until `stop`. */
@@ -651,6 +795,16 @@ export class SandboxSession {
 			caKeyPath: deps.backend.caDir() ? posix.join(deps.backend.caDir() as string, "ca.key") : undefined,
 			dbusPath: /^unix:path=([^,;]+)/.exec(deps.env.DBUS_SESSION_BUS_ADDRESS ?? "")?.[1],
 			envAllow: deps.policy.envAllow,
+			...(this.channel
+				? {
+						broker: {
+							url: this.channel.url(),
+							treeUrl: `https://tree.ikeda.internal:${this.channel.port}`,
+							treeSocket: this.tree.socketPath,
+							caKeyPath: caKeyPath(deps.stateDir),
+						},
+					}
+				: {}),
 		});
 	}
 
@@ -671,8 +825,14 @@ export class SandboxSession {
 		clearInterval(this.lostTimer);
 		this.lostTimer = undefined;
 		this.index.stop();
-		await this.files.stop();
-		await this.deps.backend.stop();
+		try {
+			await this.files.stop();
+			await this.deps.backend.stop();
+		} finally {
+			// Also when the worker or srt failed to stop: the listener and the socket close either way.
+			await this.closeChannels();
+			this.channel = undefined;
+		}
 		const fs = this.deps.residueFs ?? nodeResidueFs;
 		if (this.madeSessionDir) {
 			this.madeSessionDir = false;

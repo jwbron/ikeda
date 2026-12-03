@@ -57,6 +57,11 @@ export class FakeBackend implements SandboxBackend {
 	caDir(): string | undefined {
 		return undefined;
 	}
+	/** How many times the broker channel was revoked. */
+	revocations = 0;
+	revokeBrokers(): void {
+		this.revocations++;
+	}
 	async stop(): Promise<void> {}
 }
 

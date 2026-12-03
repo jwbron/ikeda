@@ -1,6 +1,8 @@
 // The pure parts of P2a: deny lists, profiles, network rules, srt checks, the environment, prewrap, and the cleanup
 // ledger (docs/plan.md P2a).
+import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ADDON_DIR } from "../../src/fs/macos-openat.ts";
 import { assertNoGlobs, computeDenies, type DenyContext } from "../../src/paths/denies.ts";
 import type { WalkResult } from "../../src/paths/index.ts";
 import type { ListContext } from "../../src/paths/lists.ts";
@@ -60,6 +62,7 @@ const denyContext = (exists: (path: string) => boolean, over: Partial<DenyContex
 	exists,
 	sandbox: sandboxPaths(home, "s"),
 	gitDirs: [],
+	addonDir: "/opt/ikeda/src/fs/addon",
 	...over,
 });
 
@@ -154,6 +157,63 @@ describe("deny lists", () => {
 		expect(denyWrite).toEqual(expect.arrayContaining([`${home}/repo/.git/hooks`, `${home}/repo/.git/config`]));
 	});
 
+	it("write-denies the macos openat addon directory when the ikeda checkout itself is the project, and refuses to widen to it", {
+		tags: ["conformance"],
+	}, () => {
+		const addonDir = posix.resolve(ADDON_DIR);
+		const checkout = posix.resolve(addonDir, "../../..");
+		const denies = computeDenies(denyContext(() => true, { writableRoots: [checkout], addonDir }));
+		expect(denies.denyWrite).toContain(addonDir);
+		expect(denies.writeList).toContain(addonDir);
+		const ctx: ProfileContext = {
+			home,
+			roots: [checkout],
+			denyRead: denies.denyRead,
+			allowRead: denies.allowRead,
+			denyWrite: denies.denyWrite,
+			allowedDomains: [],
+			deniedDomains: [],
+			gitConfigs: [],
+			writeList: denies.writeList,
+			caseInsensitive: false,
+		};
+		for (const profile of [narrowProfile(ctx), backgroundProfile(ctx)]) expect(profile.denyWrite).toContain(addonDir);
+		for (const path of [addonDir, posix.join(addonDir, "hashes.json"), posix.dirname(addonDir)])
+			expect(() => widenedProfile(ctx, [path])).toThrow(/write-list entry/);
+		// A trailing slash names the same directory, so it overlaps the addon directory just the same.
+		for (const path of [`${checkout}/`, `${checkout}///`, `${addonDir}/`, `${posix.dirname(addonDir)}//`])
+			expect(() => widenedProfile(ctx, [path])).toThrow(/write-list entry/);
+	});
+
+	it("keeps protected names and git directories under a writable root configured in another case on macos", {
+		tags: ["conformance"],
+	}, () => {
+		const over: Partial<DenyContext> = {
+			writableRoots: [`${home}/REPO/`],
+			index: { ...index, protectedNames: [`${home}/repo/AGENTS.md`], gitDirs: [`${home}/repo/.git`] },
+		};
+		const darwin = computeDenies(denyContext(() => true, { ...over, lists: { ...lists, platform: "darwin" } }));
+		expect(darwin.denyWrite).toEqual(
+			expect.arrayContaining([`${home}/repo/AGENTS.md`, `${home}/repo/.git/hooks`, `${home}/repo/.git/config`]),
+		);
+		const linux = computeDenies(denyContext(() => true, over));
+		expect(linux.denyWrite).not.toContain(`${home}/repo/AGENTS.md`);
+	});
+
+	it("reads a policy deny with a trailing slash as the directory itself", () => {
+		const { denyWrite, denyRead } = computeDenies(
+			denyContext(() => true, { denyWrite: ["~/repo/secret-dir/"], denyRead: ["/srv/keys//"] }),
+		);
+		expect(denyWrite).toContain(`${home}/repo/secret-dir`);
+		expect(denyRead).toContain("/srv/keys");
+	});
+
+	it("keeps the addon directory out of denyWrite when no writable root holds it, but in the write list", () => {
+		const denies = computeDenies(denyContext(() => true));
+		expect(denies.denyWrite).not.toContain("/opt/ikeda/src/fs/addon");
+		expect(denies.writeList).toContain("/opt/ikeda/src/fs/addon");
+	});
+
 	it("refuses a glob in any list, since srt would walk its base at every wrap (G-0.13)", () => {
 		expect(() => computeDenies(denyContext(() => true, { denyRead: ["~/**/.env"] }))).toThrow(/glob characters/);
 		expect(() => assertNoGlobs({ allowRead: ["/a/*.txt"] })).toThrow(/allowRead holds glob/);
@@ -171,6 +231,7 @@ describe("profiles", () => {
 			commonGitDir: undefined,
 			...paths,
 			allowWrite: [],
+			caseInsensitive: false,
 			...over,
 		});
 
@@ -192,6 +253,25 @@ describe("profiles", () => {
 		expect(() => roots({ allowWrite: ["/"] })).toThrow(/may not name/);
 	});
 
+	it("refuses / or the home directory with trailing slashes, and in another case on macos", {
+		tags: ["conformance"],
+	}, () => {
+		for (const path of ["~/", "~//", `${home}/`, `${home}///`, "//", "/home/"])
+			expect(() => roots({ allowWrite: [path] })).toThrow(/may not name/);
+		expect(() => roots({ allowWrite: ["/HOME/U"], caseInsensitive: true })).toThrow(/may not name/);
+		expect(roots({ allowWrite: ["/HOME/U"] })).toContain("/HOME/U");
+	});
+
+	it("writes every writable root without a trailing slash", () => {
+		expect(roots({ projectRoot: `${home}/repo/`, allowWrite: ["/srv/out/"] })).toEqual([
+			`${home}/repo`,
+			paths.sessionTmp,
+			paths.userCache,
+			paths.userState,
+			"/srv/out",
+		]);
+	});
+
 	const ctx: ProfileContext = {
 		home,
 		roots: [`${home}/repo`],
@@ -199,8 +279,10 @@ describe("profiles", () => {
 		allowRead: [],
 		denyWrite: ["/w"],
 		allowedDomains: ["registry.npmjs.org"],
+		deniedDomains: ["registry.npmjs.org"],
 		gitConfigs: [`${home}/repo/.git/config`],
 		writeList: [],
+		caseInsensitive: false,
 	};
 
 	it("gives every profile the full lists", () => {
@@ -209,6 +291,15 @@ describe("profiles", () => {
 			expect(profile.denyWrite).toContain("/w");
 			expect(profile.allowedDomains).toEqual(["registry.npmjs.org"]);
 		}
+	});
+
+	it("carries the policy's denied hosts in every profile, also a host the allow list names", {
+		tags: ["conformance"],
+	}, () => {
+		for (const profile of [narrowProfile(ctx), backgroundProfile(ctx), widenedProfile(ctx, ["/extra"])])
+			expect(profile.deniedDomains).toEqual(["registry.npmjs.org"]);
+		const open = narrowProfile({ ...ctx, deniedDomains: [] });
+		expect(profileHash(open)).not.toBe(profileHash(narrowProfile(ctx)));
 	});
 
 	it("denies every .git/config to the background profile only", () => {
@@ -221,6 +312,29 @@ describe("profiles", () => {
 		for (const path of ["~/.config", "~/.config/git", "~/.config/git/sub", "~/.bashrc", "~/.config/systemd"])
 			expect(() => widenedProfile(guarded, [path])).toThrow(/write-list entry|may not add/);
 		expect(widenedProfile(guarded, ["~/.config/nvim"]).allowWrite).toContain(`${home}/.config/nvim`);
+	});
+
+	it("refuses a widened path with trailing slashes that overlaps the write list or is home", {
+		tags: ["conformance"],
+	}, () => {
+		const guarded = { ...ctx, writeList: ["/h/ikeda/src/fs/addon", `${home}/.config/git`] };
+		for (const path of ["/h/ikeda/", "/h/ikeda///", "/h/ikeda/src/fs/addon/", "~/.config/", "~/.config/git//"])
+			expect(() => widenedProfile(guarded, [path])).toThrow(/write-list entry/);
+		for (const path of ["~/", "~//", `${home}/`, "//"])
+			expect(() => widenedProfile(guarded, [path])).toThrow(/may not add/);
+		expect(widenedProfile(guarded, ["/extra/"]).allowWrite).toEqual([`${home}/repo`, "/extra"]);
+	});
+
+	it("on macos, refuses a widened path that overlaps the write list or is home in another case", {
+		tags: ["conformance"],
+	}, () => {
+		const guarded = { ...ctx, writeList: [`${home}/.config/git`], caseInsensitive: true };
+		for (const path of ["~/.CONFIG", "~/.Config/Git/hooks"])
+			expect(() => widenedProfile(guarded, [path])).toThrow(/write-list entry/);
+		expect(() => widenedProfile(guarded, ["/HOME/U/"])).toThrow(/may not add/);
+		expect(widenedProfile({ ...guarded, caseInsensitive: false }, ["~/.CONFIG"]).allowWrite).toContain(
+			`${home}/.CONFIG`,
+		);
 	});
 
 	it("widens by specific paths only, never / or home", () => {

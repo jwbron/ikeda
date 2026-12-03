@@ -45,8 +45,17 @@ export const CACHE_DIRS: Readonly<Record<string, string>> = {
 /** The sandbox's XDG_RUNTIME_DIR: a mode 0700 directory under the session temp directory. */
 export const sessionRuntimeDir = (sessionTmp: string): string => posix.join(sessionTmp, "runtime");
 
+/**
+ * The broker variables (docs/plan.md P2c `broker/channel.ts`): this pi process's capability for its broker channel and
+ * the channel's URL. ikeda sets them itself in bash commands' environment, so the token never comes from the host
+ * environment (a host variable of the same name is not passed), and the token's secret-looking name is allowed here
+ * by exact name only. The file worker does not get them.
+ */
+export const BROKER_ENV_NAMES = ["IKEDA_BROKER_TOKEN", "IKEDA_BROKER_URL"] as const;
+
 /** Names ikeda itself sets in the sandbox environment. */
 export const SET_NAMES = [
+	...BROKER_ENV_NAMES,
 	MARKER_NAME,
 	"NODE_USE_ENV_PROXY",
 	"TMPDIR",
@@ -70,12 +79,18 @@ export const passableEnvAllow = (envAllow: readonly string[]): string[] =>
 /** The sandbox environment: exactly the allowlist, the marker, and ikeda's settings. */
 export function sandboxEnv(
 	host: Readonly<Record<string, string | undefined>>,
-	options: { envAllow: readonly string[]; paths: SandboxPaths; marker: string },
+	options: {
+		envAllow: readonly string[];
+		paths: SandboxPaths;
+		marker: string;
+		/** The broker channel's token and URL, for bash commands. */
+		broker?: { token: string; url: string };
+	},
 ): Record<string, string> {
 	const env: Record<string, string> = {};
 	const pass = new Set<string>([...PASSED_NAMES, ...passableEnvAllow(options.envAllow)]);
 	for (const [name, value] of Object.entries(host)) {
-		if (value === undefined) continue;
+		if (value === undefined || (BROKER_ENV_NAMES as readonly string[]).includes(name)) continue;
 		if (pass.has(name) || (name.startsWith("LC_") && !isSecretName(name))) env[name] = value;
 	}
 	const { sessionTmp, userCache, userState } = options.paths;
@@ -92,6 +107,10 @@ export function sandboxEnv(
 	for (const [name, dir] of Object.entries(CACHE_DIRS)) env[name] = posix.join(userCache, dir);
 	env.MAVEN_OPTS = `-Dmaven.repo.local=${posix.join(userCache, "m2")}`;
 	env.GOTELEMETRY = "off";
+	if (options.broker) {
+		env.IKEDA_BROKER_TOKEN = options.broker.token;
+		env.IKEDA_BROKER_URL = options.broker.url;
+	}
 	return env;
 }
 

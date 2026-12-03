@@ -5,8 +5,10 @@
 // every running sandboxed command. The logic lives in pure modules and `src/sandbox`, this file only connects them to
 // pi's events.
 
+import { realpathSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Json } from "../audit/log.ts";
+import { builtinProblems, decideToolCall, type IsOwn } from "../gate/ownership.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
 import { takeNonce } from "../startup/ready.ts";
 import type { Mode } from "../state/modes.ts";
@@ -38,6 +40,20 @@ export interface Runtime {
 	shutdown(reason?: string): Promise<void>;
 }
 
+/** Whether a tool's source path is ikeda's own extension: the same path, or the same file once resolved. */
+export function ownExtension(extensionPath: string): IsOwn {
+	const resolve = (path: string): string | undefined => {
+		if (path.startsWith("<") || path.startsWith("builtin:")) return undefined;
+		try {
+			return realpathSync(path);
+		} catch {
+			return undefined;
+		}
+	};
+	const own = resolve(extensionPath);
+	return (path) => path === extensionPath || (own !== undefined && resolve(path) === own);
+}
+
 export const blockReason = (state: SessionState): string =>
 	`ikeda blocked this tool call because the session is ${state.status}: ${"reason" in state ? state.reason : ""}. ` +
 	"Report this to the human word for word and do not try to work around it.";
@@ -62,6 +78,12 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		}
 	};
 
+	const closeChannels = () => {
+		sandbox?.closeChannels().catch((error: unknown) => {
+			audit("channels_close_failed", { error: error instanceof Error ? error.message : String(error) });
+		});
+	};
+
 	const close = (reason: string) => {
 		if (!started) {
 			early.push(reason);
@@ -75,6 +97,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		sandbox?.files.close();
 		// No more rebuilds at user turns or on the timer: nothing will wrap again.
 		sandbox?.index.stop();
+		// Nothing will reach the broker channel or the tree service again either, so neither waits for the shutdown.
+		closeChannels();
 		try {
 			lastCtx?.ui.setStatus(STATUS_KEY, footer(state));
 		} catch {
@@ -86,7 +110,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	const ready = Promise.resolve()
 		.then(() =>
 			runStartup(
-				deps,
+				// The broker channel's token never reaches the audit log, even if a command spells it out.
+				{ ...deps, auditSecrets: () => (sandbox?.channel ? [sandbox.channel.token] : []) },
 				nonce,
 				deps.sandbox &&
 					(async (checks) => {
@@ -121,6 +146,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 				sandbox?.runner.close();
 				sandbox?.files.close();
 				sandbox?.index.stop();
+				closeChannels();
 				done.state = state;
 			}
 			return done;
@@ -174,8 +200,19 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		ctx.ui.setStatus(STATUS_KEY, footer(runtime.state()));
 	};
 
+	const isOwn = ownExtension(deps.extensionPath);
+
+	/** Closes the session when a built-in tool name belongs to anything but ikeda (`gate/ownership.ts`). */
+	const checkBuiltins = (): void => {
+		const problems = builtinProblems(pi.getAllTools(), isOwn);
+		if (problems.length > 0) close(`tool ownership: ${problems.join("; ")}`);
+	};
+
 	pi.on("session_start", async (_event, ctx) => {
 		guard?.setMode(ctx.mode);
+		await ready;
+		// Startup's ownership check: every extension has registered its tools by now.
+		checkBuiltins();
 		await showFooter(ctx);
 	});
 
@@ -204,9 +241,24 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	pi.on("tool_call", async (event, ctx) => {
 		lastCtx = ctx;
 		await ready;
+		if (runtime.state().status !== "closed") {
+			const verdict = decideToolCall({
+				toolName: event.toolName,
+				tools: pi.getAllTools(),
+				isOwn,
+				declared: result?.policy?.effective.tools ?? {},
+				mode,
+			});
+			if (verdict.action === "allow") return undefined;
+			if (verdict.action === "refuse") {
+				audit("tool_refused", { tool: event.toolName, toolCallId: event.toolCallId, reason: verdict.reason });
+				return { block: true, reason: verdict.reason };
+			}
+			close(`tool ownership: ${verdict.reason}`);
+		}
 		const current = runtime.state();
-		if (current.status !== "closed") return undefined;
-		audit("tool_blocked", { tool: event.toolName, toolCallId: event.toolCallId, reason: current.reason });
+		const reason = "reason" in current ? current.reason : "";
+		audit("tool_blocked", { tool: event.toolName, toolCallId: event.toolCallId, reason });
 		try {
 			ctx.ui.setStatus(STATUS_KEY, footer(current));
 		} catch {

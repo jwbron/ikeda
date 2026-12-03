@@ -31,15 +31,15 @@ A builder writes the code and tests (no commits). An independent reviewer reruns
 
 ## Current state (2026-12-03)
 
-Committed through the P2b real pi evidence (after `0d318cd`, the ledger). Not pushed. The GitHub About was updated with `gh repo edit`.
+Committed through `27976fb` (P0 linux, P1, P2a, P2b, the real pi fixes, the ledger, docs passes). Not pushed.
 
-In the working tree, uncommitted: nothing after this commit.
+In the working tree, uncommitted: P2c (src/gate, src/broker, src/state tree, branches and files, sandbox and pi changes, tests), 549 tests in check, 119 srt and rpc, and ledger entries L-083 to L-090.
 
-Running: nothing. The L-076 and L-077 fixes were reviewed independently (one problem and one gap found and fixed, then a SIGINT gap after session_start fixed), 483 tests in check, 96 srt and rpc.
+Running: two P2c reviewers (security, which re-verifies every network refusal now that the proxy works per L-083, and correctness), and the pi 1.8.0 pin bump in an isolated git worktree off 27976fb, approved by the human on 2026-12-03. The P2c builder is the agent to send findings back to.
 
 ## Next steps
 
-Next: a docs pass to fold the ledger's pending entries (L-076 to L-080), then P2c.
+Next: P2c fix loop and commit, then merge the pi 1.8.0 bump branch onto main (rerun everything after the merge), then the G-2c.1 plan verifier, a real pi test on 1.8.0, and a docs pass. Then P3a.
 
 Then P2b (file worker, with the G-0.8 review conditions: nonblocking regular-file opens, denied names in grep and find, a fixed soak harness), then P2c.
 

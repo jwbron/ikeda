@@ -407,7 +407,10 @@ describe("residue", () => {
 describe("the index worker", () => {
 	it("is terminated when its walk is aborted", async () => {
 		const controller = new AbortController();
-		const walking = walkInWorker({ home: "/usr", writableRoots: [], pruned: [] }, controller.signal);
+		const walking = walkInWorker(
+			{ home: "/usr", writableRoots: [], pruned: [], caseInsensitive: false },
+			controller.signal,
+		);
 		controller.abort();
 		await expect(walking).rejects.toThrow(/aborted/);
 	});

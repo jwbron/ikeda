@@ -19,6 +19,11 @@ export const FsPolicySchema = Type.Object({
 	writeDeny: strings,
 	/** Git directories under the writable roots that are not named `.git` (bare, dotfiles, submodule modules). */
 	gitDirs: strings,
+	/**
+	 * Whether the deny checks compare names case-insensitively, as macos's default APFS volume resolves them. Unset means
+	 * this process's platform decides (`darwin`). The allow lists (`readAllow`, `writeRoots`) always match exactly.
+	 */
+	caseInsensitive: Type.Optional(Type.Boolean()),
 });
 export type FsPolicy = Static<typeof FsPolicySchema>;
 

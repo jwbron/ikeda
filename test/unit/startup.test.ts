@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { pinnedPiPath, piTmpRoot, stateDir } from "../../src/paths/state.ts";
 import { environmentProblems, isSecretName, isSecretVariable } from "../../src/startup/env.ts";
 import { NONCE_NAME, type ReadyFs, takeNonce, writeReady } from "../../src/startup/ready.ts";
-import { BROKER_OWNED_NAMES, namesToStrip } from "../../src/startup/secret-names.ts";
+import { BROKER_OWNED_NAMES, IKEDA_RESERVED_NAMES, namesToStrip } from "../../src/startup/secret-names.ts";
 import { pinnedPiVersion, versionProblem } from "../../src/startup/version.ts";
 import { repoRoot } from "./cli.ts";
 
@@ -62,6 +62,20 @@ describe("environment", () => {
 		]);
 		for (const name of BROKER_OWNED_NAMES) expect(namesToStrip({ [name]: "t" }, [name])).toEqual([name]);
 	});
+
+	it.each(["IKEDA_TREE_TOKEN", "IKEDA_BROKER_TOKEN"])(
+		"always strips %s and closes on it, even when piEnv lists it",
+		{ tags: ["conformance"] },
+		(name) => {
+			expect(IKEDA_RESERVED_NAMES).toContain(name);
+			const env = { PATH: "/bin", [name]: "host-token" };
+			expect(namesToStrip(env, [name])).toEqual([name]);
+			expect(namesToStrip({ [name]: "" }, [])).toEqual([name]);
+			expect(environmentProblems(env, [name])).toEqual([
+				`${name} is reserved for ikeda and may not be in pi's environment`,
+			]);
+		},
+	);
 
 	it("the launcher takes its list from the same module as the startup check", () => {
 		const launcher = readFileSync(join(repoRoot, "launcher/ikeda-pi.sh"), "utf8");

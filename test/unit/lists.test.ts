@@ -21,7 +21,10 @@ import {
 	SHARED_TMP,
 	SHELL_HISTORIES,
 	sandboxPaths,
+	trimTrailingSlashes,
 	WORKING_TREE_NAMES,
+	within,
+	withinDeny,
 } from "../../src/paths/lists.ts";
 
 const home = "/home/u";
@@ -85,6 +88,38 @@ describe("app data", () => {
 	it("re-allows appDataAllow entries inside a denied tree, and nothing outside one", () => {
 		const { allow } = appData(ctx(), ["~/.config/Code/User/globalStorage/ext", "~/.config/other", "~/.config/Slack"]);
 		expect(allow).toEqual([`${home}/.config/Code/User/globalStorage/ext`]);
+	});
+	it("never re-allows a whole denied tree written with a trailing slash", { tags: ["conformance"] }, () => {
+		const { allow } = appData(ctx(), [
+			"~/.config/Slack/",
+			"~/.config/Slack//",
+			"~/.config/Code/User/globalStorage/ext/",
+		]);
+		expect(allow).toEqual([`${home}/.config/Code/User/globalStorage/ext`]);
+	});
+});
+
+describe("path containment", () => {
+	it("drops trailing slashes but keeps /", () => {
+		expect(["/h/ikeda/", "/h/ikeda///", "/h/ikeda", "/", "///", ""].map(trimTrailingSlashes)).toEqual([
+			"/h/ikeda",
+			"/h/ikeda",
+			"/h/ikeda",
+			"/",
+			"/",
+			"",
+		]);
+	});
+	it("treats a root or path with trailing slashes as the same directory", { tags: ["conformance"] }, () => {
+		expect(within("/h/ikeda/src/fs/addon", "/h/ikeda/")).toBe(true);
+		expect(within("/h/ikeda/", "/h/ikeda")).toBe(true);
+		expect(within("/h/ikeda", "/h/ikeda///")).toBe(true);
+		expect(within("/h/ikedax", "/h/ikeda/")).toBe(false);
+		expect(within("/h", "/")).toBe(true);
+	});
+	it("folds case for a deny check only on a case-insensitive volume", () => {
+		expect(withinDeny("/h/repo/AGENTS.md", "/h/REPO/", true)).toBe(true);
+		expect(withinDeny("/h/repo/AGENTS.md", "/h/REPO", false)).toBe(false);
 	});
 });
 

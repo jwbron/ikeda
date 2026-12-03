@@ -18,9 +18,11 @@ import {
 	GIT_WORKTREE_NAMES,
 	matchesReadPattern,
 	PRUNED_DIRS,
+	trimTrailingSlashes,
 	unique,
 	WORKING_TREE_NAMES,
 	within,
+	withinDeny,
 } from "./lists.ts";
 
 export type EntryType = "file" | "dir" | "symlink" | "other" | "unknown";
@@ -42,6 +44,12 @@ export interface WalkInput {
 	writableRoots: string[];
 	/** Directories under a writable root where protected names are not collected (ikeda's toolchain caches). */
 	pruned: string[];
+	/**
+	 * Whether the volume resolves names case-insensitively (macos's default APFS), where `.ENV` opens `.env` and `.GIT`
+	 * is a `.git`. Read patterns, protected names, and git markers then match in any case. Pruning stays exact, since a
+	 * folded prune would skip more.
+	 */
+	caseInsensitive: boolean;
 }
 
 export interface WalkResult {
@@ -61,9 +69,21 @@ export interface WalkResult {
 
 const ABSENT = new Set(["ENOENT", "ENOTDIR"]);
 const WORKING_TREE = new Set<string>(WORKING_TREE_NAMES);
+const WORKING_TREE_FOLDED = new Set<string>(WORKING_TREE_NAMES.map((name) => name.toLowerCase()));
 const PRUNED = new Set<string>(PRUNED_DIRS);
 
 const join = (dir: string, name: string): string => (dir === "/" ? `/${name}` : `${dir}/${name}`);
+
+/** The entry names of a listing that are `wanted`, in their case on disk. With `caseInsensitive`, in any case. */
+function namesMatching(names: readonly string[], wanted: readonly string[], caseInsensitive: boolean): string[] {
+	if (!caseInsensitive) return names.filter((name) => wanted.includes(name));
+	const folded = wanted.map((name) => name.toLowerCase());
+	return names.filter((name) => folded.includes(name.toLowerCase()));
+}
+
+/** Whether a listing holds an entry named `wanted`, in any case with `caseInsensitive`. */
+const hasName = (names: readonly string[], wanted: string, caseInsensitive: boolean): boolean =>
+	namesMatching(names, [wanted], caseInsensitive).length > 0;
 
 interface Frame {
 	path: string;
@@ -81,16 +101,28 @@ export function walk(input: WalkInput, fs: WalkFs, now: () => number = Date.now)
 	const gitDirs = new Set<string>();
 	const visitedReal = new Set<string>();
 	let entries = 0;
+	const ci = input.caseInsensitive;
+	const isWorkingTreeName = (name: string) =>
+		ci ? WORKING_TREE_FOLDED.has(name.toLowerCase()) : WORKING_TREE.has(name);
+	const isDotGit = (name: string) => (ci ? name.toLowerCase() : name) === ".git";
 
-	const roots = [input.home, ...input.writableRoots.filter((root) => !within(root, input.home))];
+	const home = trimTrailingSlashes(input.home);
+	const writableRoots = input.writableRoots.map(trimTrailingSlashes);
+	// A root is written as configured and the walk meets it as spelled on disk. On a case-insensitive volume `/h/REPO`
+	// is the directory `/h/repo`, so a root matches in any case there, which only collects more names.
+	const sameDir = (a: string, b: string) => withinDeny(a, b, ci) && withinDeny(b, a, ci);
+	const isWritableRoot = (path: string) => writableRoots.some((root) => sameDir(path, root));
+	// Skipping a root's own walk needs it inside home exactly: on a case-sensitive volume `/Users/ME/repo` is not under
+	// `/Users/me`, so a folded match here would leave it unwalked.
+	const roots = [home, ...writableRoots.filter((root) => !within(root, home))];
 	const inWalkedTree = (path: string) => roots.some((root) => within(path, root));
 	const namesAt = (path: string, parentNames: boolean, name: string): boolean => {
 		if (input.pruned.some((dir) => within(path, dir))) return false;
 		if (PRUNED.has(name)) return false;
-		return parentNames || input.writableRoots.includes(path);
+		return parentNames || isWritableRoot(path);
 	};
 
-	const stack: Frame[] = roots.map((root) => ({ path: root, names: input.writableRoots.includes(root) }));
+	const stack: Frame[] = roots.map((root) => ({ path: root, names: isWritableRoot(root) }));
 	while (stack.length > 0) {
 		const frame = stack.pop() as Frame;
 		let listing: Array<{ name: string; type: EntryType }>;
@@ -101,11 +133,11 @@ export function walk(input: WalkInput, fs: WalkFs, now: () => number = Date.now)
 			if (!ABSENT.has(code)) unlistable.add(frame.path);
 			continue;
 		}
-		const names = new Set(listing.map((entry) => entry.name));
-		if (frame.names && names.has("HEAD") && names.has("objects") && names.has("refs")) {
+		const names = listing.map((entry) => entry.name);
+		if (frame.names && ["HEAD", "objects", "refs"].every((marker) => hasName(names, marker, ci))) {
 			gitDirs.add(frame.path);
-			collectGitDir(frame.path, names, fs, protectedNames);
-			if (names.has("config")) gitConfigs.add(join(frame.path, "config"));
+			collectGitDir(frame.path, names, fs, protectedNames, ci);
+			for (const config of namesMatching(names, ["config"], ci)) gitConfigs.add(join(frame.path, config));
 		}
 		for (const entry of listing) {
 			entries++;
@@ -118,7 +150,7 @@ export function walk(input: WalkInput, fs: WalkFs, now: () => number = Date.now)
 					continue;
 				}
 			}
-			if (matchesReadPattern(entry.name)) {
+			if (matchesReadPattern(entry.name, ci)) {
 				secrets.add(path);
 				if (type === "symlink") {
 					try {
@@ -128,7 +160,7 @@ export function walk(input: WalkInput, fs: WalkFs, now: () => number = Date.now)
 					}
 				}
 			}
-			if (frame.names && (WORKING_TREE.has(entry.name) || (entry.name === ".git" && type !== "dir")))
+			if (frame.names && (isWorkingTreeName(entry.name) || (isDotGit(entry.name) && type !== "dir")))
 				protectedNames.add(path);
 			if (type === "dir") {
 				stack.push({ path, names: namesAt(path, frame.names, entry.name) });
@@ -158,30 +190,37 @@ export function walk(input: WalkInput, fs: WalkFs, now: () => number = Date.now)
 	};
 }
 
-/** The protected entries of one git directory that exist. */
-function collectGitDir(gitDir: string, names: Set<string>, fs: WalkFs, out: Set<string>): void {
-	for (const name of GIT_DIR_NAMES) if (names.has(name)) out.add(join(gitDir, name));
+/** The protected entries of one git directory that exist, in their case on disk. */
+function collectGitDir(
+	gitDir: string,
+	names: readonly string[],
+	fs: WalkFs,
+	out: Set<string>,
+	caseInsensitive: boolean,
+): void {
+	for (const name of namesMatching(names, GIT_DIR_NAMES, caseInsensitive)) out.add(join(gitDir, name));
 	for (const [sub, inner] of [
 		["worktrees", GIT_WORKTREE_NAMES],
 		["modules", GIT_MODULE_NAMES],
 	] as const) {
-		if (!names.has(sub)) continue;
-		let children: Array<{ name: string; type: EntryType }>;
-		try {
-			children = fs.readdir(join(gitDir, sub));
-		} catch {
-			continue;
-		}
-		for (const child of children) {
-			const dir = join(join(gitDir, sub), child.name);
-			let entries: Array<{ name: string; type: EntryType }>;
+		for (const subName of namesMatching(names, [sub], caseInsensitive)) {
+			let children: Array<{ name: string; type: EntryType }>;
 			try {
-				entries = fs.readdir(dir);
+				children = fs.readdir(join(gitDir, subName));
 			} catch {
 				continue;
 			}
-			for (const entry of entries)
-				if ((inner as readonly string[]).includes(entry.name)) out.add(join(dir, entry.name));
+			for (const child of children) {
+				const dir = join(join(gitDir, subName), child.name);
+				let entries: Array<{ name: string; type: EntryType }>;
+				try {
+					entries = fs.readdir(dir);
+				} catch {
+					continue;
+				}
+				const entryNames = entries.map((entry) => entry.name);
+				for (const name of namesMatching(entryNames, inner, caseInsensitive)) out.add(join(dir, name));
+			}
 		}
 	}
 }

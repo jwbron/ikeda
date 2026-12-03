@@ -61,8 +61,12 @@ function memoryFs(nodes: Record<string, Node>): WalkFs {
 }
 
 const H = "/h";
-const run = (nodes: Record<string, Node>, writableRoots: string[] = [], pruned: string[] = []) =>
-	walk({ home: H, writableRoots, pruned }, memoryFs(nodes), () => 0);
+const run = (
+	nodes: Record<string, Node>,
+	writableRoots: string[] = [],
+	pruned: string[] = [],
+	caseInsensitive = false,
+) => walk({ home: H, writableRoots, pruned, caseInsensitive }, memoryFs(nodes), () => 0);
 
 describe("the index walk", () => {
 	it("finds pattern matches at any depth, hidden directories included, and skips exempt names", () => {
@@ -153,6 +157,92 @@ describe("the index walk", () => {
 		expect(result.gitConfigs).toEqual(["/h/repo/.git/config"]);
 	});
 
+	it("on a case-insensitive volume, denies a mixed-case secret symlink and its readable target", {
+		tags: ["conformance"],
+	}, () => {
+		const nodes: Record<string, Node> = {
+			"/h/repo/.ENV": { type: "link", to: "/h/plain/notes.txt" },
+			"/h/plain/notes.txt": { type: "file" },
+			"/h/repo/ID_RSA": { type: "file" },
+			"/h/repo/.ENV.EXAMPLE": { type: "file" },
+		};
+		expect(run(nodes, ["/h/repo"], [], true).secrets).toEqual(["/h/plain/notes.txt", "/h/repo/.ENV", "/h/repo/ID_RSA"]);
+		expect(run(nodes, ["/h/repo"], [], false).secrets).toEqual([]);
+	});
+
+	it("on a case-insensitive volume, protects a mixed-case .GIT redirect file and working-tree names", {
+		tags: ["conformance"],
+	}, () => {
+		const nodes: Record<string, Node> = {
+			"/h/repo/lib/.GIT": { type: "file" },
+			"/h/repo/agents.MD": { type: "file" },
+			"/h/repo/.EnvRc": { type: "file" },
+		};
+		expect(run(nodes, ["/h/repo"], [], true).protectedNames).toEqual([
+			"/h/repo/.EnvRc",
+			"/h/repo/agents.MD",
+			"/h/repo/lib/.GIT",
+		]);
+		expect(run(nodes, ["/h/repo"], [], false).protectedNames).toEqual([]);
+	});
+
+	it("on a case-insensitive volume, finds a git directory by mixed-case markers and protects its entries", {
+		tags: ["conformance"],
+	}, () => {
+		const nodes: Record<string, Node> = {
+			"/h/repo/.GIT/head": { type: "file" },
+			"/h/repo/.GIT/Objects/x": { type: "file" },
+			"/h/repo/.GIT/REFS/heads/main": { type: "file" },
+			"/h/repo/.GIT/Config": { type: "file" },
+			"/h/repo/.GIT/HOOKS/pre-commit": { type: "file" },
+			"/h/repo/.GIT/Worktrees/w1/GITDIR": { type: "file" },
+		};
+		const folded = run(nodes, ["/h/repo"], [], true);
+		expect(folded.gitDirs).toEqual(["/h/repo/.GIT"]);
+		expect(folded.gitConfigs).toEqual(["/h/repo/.GIT/Config"]);
+		expect(folded.protectedNames).toEqual(["/h/repo/.GIT/HOOKS", "/h/repo/.GIT/Worktrees/w1/GITDIR"]);
+		const exact = run(nodes, ["/h/repo"], [], false);
+		expect([exact.gitDirs, exact.gitConfigs, exact.protectedNames]).toEqual([[], [], []]);
+	});
+
+	it("on a case-insensitive volume, collects under a writable root configured in another case than on disk", {
+		tags: ["conformance"],
+	}, () => {
+		const nodes: Record<string, Node> = {
+			"/h/repo/AGENTS.md": { type: "file" },
+			"/h/repo/.git/HEAD": { type: "file" },
+			"/h/repo/.git/objects/x": { type: "file" },
+			"/h/repo/.git/refs/heads/main": { type: "file" },
+			"/h/repo/.git/config": { type: "file" },
+			"/h/repo/.git/hooks/pre-commit": { type: "file" },
+		};
+		for (const root of ["/h/REPO", "/h/REPO/", "/H/Repo"]) {
+			const folded = run(nodes, [root], [], true);
+			expect(folded.protectedNames).toEqual(["/h/repo/.git/hooks", "/h/repo/AGENTS.md"]);
+			expect(folded.gitDirs).toEqual(["/h/repo/.git"]);
+			expect(folded.gitConfigs).toEqual(["/h/repo/.git/config"]);
+		}
+		const exact = run(nodes, ["/h/REPO"], [], false);
+		expect([exact.protectedNames, exact.gitDirs]).toEqual([[], []]);
+	});
+
+	it("walks a writable root outside the exact home in another case, which a case-sensitive volume keeps apart", () => {
+		const nodes: Record<string, Node> = { "/H/repo/.envrc": { type: "file" }, "/H/repo/.env": { type: "file" } };
+		const result = run(nodes, ["/H/repo"], [], true);
+		expect(result.protectedNames).toEqual(["/H/repo/.envrc"]);
+		expect(result.secrets).toEqual(["/H/repo/.env"]);
+	});
+
+	it("matches a writable root written with trailing slashes", () => {
+		const nodes: Record<string, Node> = { "/h/repo/.envrc": { type: "file" }, "/work/repo/.envrc": { type: "file" } };
+		expect(run(nodes, ["/h/repo/", "/work/repo//"]).protectedNames).toEqual(["/h/repo/.envrc", "/work/repo/.envrc"]);
+	});
+
+	it("keeps pruning exact on a case-insensitive volume, so a folded name never skips more", () => {
+		const result = run({ "/h/repo/Node_Modules/.envrc": { type: "file" } }, ["/h/repo"], [], true);
+		expect(result.protectedNames).toEqual(["/h/repo/Node_Modules/.envrc"]);
+	});
+
 	it("walks a writable root outside home too", () => {
 		const result = run({ "/work/repo/.envrc": { type: "file" }, "/work/repo/.env": { type: "file" } }, ["/work/repo"]);
 		expect(result.protectedNames).toEqual(["/work/repo/.envrc"]);
@@ -176,7 +266,7 @@ describe("the index schedule", () => {
 		let tick: (() => void) | undefined;
 		let interval = 0;
 		const index = new SecretIndex({
-			input: () => ({ home: H, writableRoots: [], pruned: [] }),
+			input: () => ({ home: H, writableRoots: [], pruned: [], caseInsensitive: false }),
 			run: async () => ({ ...empty, entries: ++builds }),
 			onError: () => undefined,
 			setInterval: (fn, ms) => {
@@ -199,7 +289,7 @@ describe("the index schedule", () => {
 	it("reports a failed build, and rejects callers waiting for the first", async () => {
 		const errors: unknown[] = [];
 		const index = new SecretIndex({
-			input: () => ({ home: H, writableRoots: [], pruned: [] }),
+			input: () => ({ home: H, writableRoots: [], pruned: [], caseInsensitive: false }),
 			run: async () => {
 				throw new Error("walk failed");
 			},
@@ -217,7 +307,7 @@ describe("the index schedule", () => {
 		let runs = 0;
 		let finish: (() => void) | undefined;
 		const index = new SecretIndex({
-			input: () => ({ home: H, writableRoots: [], pruned: [] }),
+			input: () => ({ home: H, writableRoots: [], pruned: [], caseInsensitive: false }),
 			run: (_input, signal) => {
 				runs++;
 				if (signal) signals.push(signal);
@@ -249,7 +339,7 @@ describe("the index schedule", () => {
 		const errors: unknown[] = [];
 		let tick: (() => void) | undefined;
 		const index = new SecretIndex({
-			input: () => ({ home: H, writableRoots: [], pruned: [] }),
+			input: () => ({ home: H, writableRoots: [], pruned: [], caseInsensitive: false }),
 			run: (_input, signal) =>
 				new Promise<WalkResult>((resolve, reject) => {
 					const n = walks.length + 1;

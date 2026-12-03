@@ -2,7 +2,16 @@
 // resolution as the worker repeats it (`fs/paths.ts`), and the protocol (`fs/protocol.ts`).
 import { describe, expect, it } from "vitest";
 import { runFileCanary } from "../../src/fs/canary.ts";
-import { type FsPolicy, hiddenFromWalk, readDenial, WALK_EXCLUDES, writeDenial } from "../../src/fs/names.ts";
+import {
+	anyCaseGlob,
+	type FsPolicy,
+	foldsCase,
+	hiddenFromWalk,
+	readDenial,
+	WALK_EXCLUDES,
+	walkExcludes,
+	writeDenial,
+} from "../../src/fs/names.ts";
 import { resolveToCwd } from "../../src/fs/paths.ts";
 import { encode, isHostMessage, isWorkerMessage, LineSplitter, parseLine } from "../../src/fs/protocol.ts";
 import { GREP_MAX_LINE_LENGTH, relativizeFindResultPath } from "../../src/fs/search.ts";
@@ -78,6 +87,53 @@ describe("writeDenial", () => {
 describe("walk exclusions", () => {
 	it("are every read pattern", () => {
 		expect(WALK_EXCLUDES).toEqual(READ_PATTERNS);
+	});
+	it("match every case when the policy folds case, and exactly when it does not", () => {
+		expect(anyCaseGlob(".env.*.local")).toBe(".[eE][nN][vV].*.[lL][oO][cC][aA][lL]");
+		expect(walkExcludes({ ...policy, caseInsensitive: true })).toEqual(READ_PATTERNS.map(anyCaseGlob));
+		expect(walkExcludes({ ...policy, caseInsensitive: false })).toEqual(READ_PATTERNS);
+	});
+});
+
+describe("case-insensitive deny checks (macos APFS)", () => {
+	const darwin: FsPolicy = { ...policy, caseInsensitive: true };
+	const linux: FsPolicy = { ...policy, caseInsensitive: false };
+
+	it("an unset policy folds case on darwin only", () => {
+		expect(foldsCase(policy)).toBe(process.platform === "darwin");
+	});
+	it("refuse a secret name in any case on darwin, and only the exact name on linux", () => {
+		for (const path of ["/h/p/.ENV", "/h/p/.Env.Local", "/h/p/app/.ENV.prod.LOCAL", "/h/p/ID_RSA", "/h/p/c.P12"]) {
+			expect(readDenial(path, darwin)).toMatch(/secret by name/);
+			expect(writeDenial(path, darwin)).toMatch(/secret by name/);
+			expect(readDenial(path, linux)).toBeUndefined();
+			expect(hiddenFromWalk(path, darwin)).toBe(true);
+			expect(hiddenFromWalk(path, linux)).toBe(false);
+		}
+		expect(readDenial("/h/p/.ENV.EXAMPLE", darwin)).toBeUndefined();
+	});
+	it("refuse a protected working-tree name in any case on darwin only", () => {
+		for (const path of ["/h/p/agents.md", "/h/p/sub/Claude.md", "/h/p/.VSCODE/settings.json", "/h/p/.Husky/x"]) {
+			expect(writeDenial(path, darwin)).toMatch(/protected name/);
+			expect(writeDenial(path, linux)).toBeUndefined();
+		}
+	});
+	it("refuse a read or write deny and a git directory in any case on darwin only", () => {
+		expect(readDenial("/h/.SSH/config", darwin)).toMatch(/read list/);
+		expect(readDenial("/h/.SSH/config", linux)).toBeUndefined();
+		expect(readDenial("/h/p/Secret-Dir/a", darwin)).toMatch(/read list/);
+		expect(readDenial("/h/p/Secret-Dir/a", linux)).toBeUndefined();
+		expect(writeDenial("/h/p/.GIT/CONFIG", darwin)).toMatch(/write-protected|git directory/);
+		expect(writeDenial("/h/p/.Git/Hooks/pre-commit", darwin)).toMatch(/git directory/);
+		expect(writeDenial("/h/p/Bare.git/HOOKS/post-merge", darwin)).toMatch(/git directory/);
+		expect(writeDenial("/h/p/.Git/Hooks/pre-commit", linux)).toBeUndefined();
+		expect(writeDenial("/h/p/Bare.git/HOOKS/post-merge", linux)).toBeUndefined();
+	});
+	it("never widen an allow: a write root or a re-allow in another case stays outside", () => {
+		expect(writeDenial("/h/P/src/a.ts", darwin)).toMatch(/outside the writable directories/);
+		expect(readDenial("/h/.ikeda-sandbox/sessions/ME/tmp/x", darwin)).toMatch(/read list/);
+		expect(readDenial("/h/.ikeda-sandbox/sessions/me/tmp/x", darwin)).toBeUndefined();
+		expect(writeDenial("/h/p/src/a.ts", darwin)).toBeUndefined();
 	});
 });
 

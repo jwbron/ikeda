@@ -7,8 +7,7 @@
 // are fixed in `sandbox/srt.ts`. `allowLocalBinding` is ignored on linux (G-0.15) and stays off on macos until the human
 // decides loopback parity.
 import { createHash } from "node:crypto";
-import { posix } from "node:path";
-import { unique, within } from "../paths/lists.ts";
+import { expandPath, trimTrailingSlashes, unique, withinDeny } from "../paths/lists.ts";
 
 export type ProfileKind = "narrow" | "background" | "widened";
 
@@ -19,6 +18,11 @@ export interface Profile {
 	denyRead: string[];
 	allowRead: string[];
 	allowedDomains: string[];
+	/**
+	 * The policy's denied hosts, on every wrap so no wrap names an empty list. srt 0.0.83's proxy checks only the
+	 * session's list, which `SrtBackend.start` sets from the same policy.
+	 */
+	deniedDomains: string[];
 }
 
 export interface ProfileContext {
@@ -29,10 +33,13 @@ export interface ProfileContext {
 	allowRead: string[];
 	denyWrite: string[];
 	allowedDomains: string[];
+	deniedDomains: string[];
 	/** Every existing `.git/config` under the writable roots, denied to the background profile. */
 	gitConfigs: string[];
 	/** Every write-list entry and ikeda's own directories, from `computeDenies`: what a widening may not overlap. */
 	writeList: string[];
+	/** Whether the volume resolves names case-insensitively (macos), where `~/.CONFIG/git` is `~/.config/git`. */
+	caseInsensitive: boolean;
 }
 
 export interface RootsInput {
@@ -47,15 +54,18 @@ export interface RootsInput {
 	userCache: string;
 	userState: string;
 	allowWrite: readonly string[];
+	/** Whether the volume resolves names case-insensitively (macos), where `/USERS/u` is the home directory `/Users/u`. */
+	caseInsensitive: boolean;
 }
 
 export class ProfileError extends Error {}
 
-const expand = (home: string, path: string): string =>
-	path === "~" ? home : path.startsWith("~/") ? posix.join(home, path.slice(2)) : posix.normalize(path);
-
-/** A path a profile may never make writable: the root, the home directory, or an ancestor of it. */
-export const tooBroad = (path: string, home: string): boolean => path === "/" || within(home, path);
+/**
+ * A path a profile may never make writable: the root, the home directory, or an ancestor of it. A trailing slash
+ * changes nothing, and with `caseInsensitive` neither does case.
+ */
+export const tooBroad = (path: string, home: string, caseInsensitive: boolean): boolean =>
+	trimTrailingSlashes(path) === "/" || withinDeny(home, path, caseInsensitive);
 
 /**
  * The writable roots: the project root when it is a git repository or a workspace, the common git directory of a
@@ -63,10 +73,13 @@ export const tooBroad = (path: string, home: string): boolean => path === "/" ||
  * root is never `/` or the home directory: launched there, writes go through widening.
  */
 export function writableRoots(input: RootsInput): string[] {
-	const project = input.projectKind !== "none" && !tooBroad(input.projectRoot, input.home) ? [input.projectRoot] : [];
-	const common = input.commonGitDir && !tooBroad(input.commonGitDir, input.home) ? [input.commonGitDir] : [];
-	const extra = input.allowWrite.map((path) => expand(input.home, path));
-	const broad = extra.filter((path) => tooBroad(path, input.home));
+	const ci = input.caseInsensitive;
+	const projectRoot = trimTrailingSlashes(input.projectRoot);
+	const commonGitDir = input.commonGitDir && trimTrailingSlashes(input.commonGitDir);
+	const project = input.projectKind !== "none" && !tooBroad(projectRoot, input.home, ci) ? [projectRoot] : [];
+	const common = commonGitDir && !tooBroad(commonGitDir, input.home, ci) ? [commonGitDir] : [];
+	const extra = input.allowWrite.map((path) => expandPath(input.home, path));
+	const broad = extra.filter((path) => tooBroad(path, input.home, ci));
 	if (broad.length > 0) throw new ProfileError(`allowWrite may not name / or the home directory: ${broad.join(", ")}`);
 	return unique([...project, ...common, input.sessionTmp, input.userCache, input.userState, ...extra]);
 }
@@ -78,6 +91,7 @@ const base = (ctx: ProfileContext, kind: ProfileKind, allowWrite: string[], deny
 	denyRead: unique(ctx.denyRead),
 	allowRead: unique(ctx.allowRead),
 	allowedDomains: unique(ctx.allowedDomains),
+	deniedDomains: unique(ctx.deniedDomains),
 });
 
 /** Foreground commands: write only the writable roots, read everything but the read list. */
@@ -87,17 +101,27 @@ export const narrowProfile = (ctx: ProfileContext): Profile => base(ctx, "narrow
 export const backgroundProfile = (ctx: ProfileContext): Profile =>
 	base(ctx, "background", ctx.roots, [...ctx.denyWrite, ...ctx.gitConfigs]);
 
-/** The paths of a widening, absolute, after the checks: never `/`, home or its ancestors, or relative. */
-export function widenPaths(home: string, paths: readonly string[]): string[] {
-	const extra = paths.map((path) => expand(home, path));
-	const broad = extra.filter((path) => tooBroad(path, home) || !path.startsWith("/"));
+/**
+ * The paths of a widening, absolute and without trailing slashes, after the checks: never `/`, home or its ancestors,
+ * or relative.
+ */
+export function widenPaths(home: string, paths: readonly string[], caseInsensitive: boolean): string[] {
+	const extra = paths.map((path) => expandPath(home, path));
+	const broad = extra.filter((path) => tooBroad(path, home, caseInsensitive) || !path.startsWith("/"));
 	if (broad.length > 0) throw new ProfileError(`a widened profile may not add ${broad.join(", ")}`);
 	return extra;
 }
 
-/** The first write-list entry a widened path is, holds, or lies in, or undefined. */
-export const overlapsWriteList = (path: string, writeList: readonly string[]): string | undefined =>
-	writeList.find((entry) => within(entry, path) || within(path, entry));
+/**
+ * The first write-list entry a widened path is, holds, or lies in, or undefined. A trailing slash changes nothing, and
+ * with `caseInsensitive` neither does case.
+ */
+export const overlapsWriteList = (
+	path: string,
+	writeList: readonly string[],
+	caseInsensitive: boolean,
+): string | undefined =>
+	writeList.find((entry) => withinDeny(entry, path, caseInsensitive) || withinDeny(path, entry, caseInsensitive));
 
 /**
  * One approved command: the narrow profile plus specific paths. Never `/`, the home directory, or an ancestor of it,
@@ -106,9 +130,9 @@ export const overlapsWriteList = (path: string, writeList: readonly string[]): s
  * keep widening from opening a protected path.
  */
 export function widenedProfile(ctx: ProfileContext, paths: readonly string[]): Profile {
-	const extra = widenPaths(ctx.home, paths);
+	const extra = widenPaths(ctx.home, paths, ctx.caseInsensitive);
 	for (const path of extra) {
-		const entry = overlapsWriteList(path, ctx.writeList);
+		const entry = overlapsWriteList(path, ctx.writeList, ctx.caseInsensitive);
 		if (entry !== undefined)
 			throw new ProfileError(`a widened profile may not add ${path}, which overlaps the write-list entry ${entry}`);
 	}
@@ -124,6 +148,7 @@ export function profileHash(profile: Profile): string {
 		denyRead: [...profile.denyRead].sort(),
 		allowRead: [...profile.allowRead].sort(),
 		allowedDomains: [...profile.allowedDomains].sort(),
+		deniedDomains: [...profile.deniedDomains].sort(),
 	});
 	return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }

@@ -14,14 +14,15 @@
 // the home directory for as long as any sandbox runs, the file worker's included (G-0.13 review, P2b review). P3a's
 // scan catches a new protected file instead.
 //
-// Also: other sessions' directories (read), the configuration inside the shared toolchain caches (`CACHE_CONFIG`), and
-// every git directory's hooks (absent included) and config, which
-// srt used to deny at its anchor (`sandbox/prewrap.ts`).
+// Also: other sessions' directories (read), the configuration inside the shared toolchain caches (`CACHE_CONFIG`),
+// ikeda's macos openat addon directory (write, `fs/macos-openat.ts`), and every git directory's hooks (absent included)
+// and config, which srt used to deny at its anchor (`sandbox/prewrap.ts`).
 import { posix } from "node:path";
 import type { WalkResult } from "./index.ts";
 import {
 	appData,
 	CACHE_CONFIG,
+	expandPath,
 	hasGlob,
 	homeWriteLane,
 	homeWriteNoLane,
@@ -30,6 +31,7 @@ import {
 	type SandboxPaths,
 	unique,
 	within,
+	withinDeny,
 } from "./lists.ts";
 
 export const SRT_CONVENIENCE_DIRS = [".npm/_logs", ".claude/debug"] as const;
@@ -54,6 +56,12 @@ export interface DenyContext {
 	 * (`SandboxPaths.anchor`). `.git/config` stays read-only to every profile until P3a's scan can revert a change.
 	 */
 	gitDirs: readonly string[];
+	/**
+	 * ikeda's macos openat addon directory (`src/fs/addon`, canonical), whose binary and hashes.json the file worker
+	 * loads on the host. A write list entry in every profile, so it stays write-denied when the ikeda checkout itself
+	 * is the writable project, and no widening can reach it.
+	 */
+	addonDir: string;
 }
 
 export interface Denies {
@@ -79,13 +87,10 @@ export function assertNoGlobs(lists: Record<string, readonly string[]>): void {
 	}
 }
 
-const expand = (home: string, path: string): string =>
-	path === "~" ? home : path.startsWith("~/") ? posix.join(home, path.slice(2)) : posix.normalize(path);
-
 export function computeDenies(ctx: DenyContext): Denies {
 	const { home } = ctx.lists;
-	const policyRead = ctx.denyRead.map((path) => expand(home, path));
-	const policyWrite = ctx.denyWrite.map((path) => expand(home, path));
+	const policyRead = ctx.denyRead.map((path) => expandPath(home, path));
+	const policyWrite = ctx.denyWrite.map((path) => expandPath(home, path));
 	assertNoGlobs({ denyRead: policyRead, denyWrite: policyWrite, appDataAllow: [...ctx.appDataAllow] });
 
 	const apps = appData(ctx.lists, ctx.appDataAllow);
@@ -108,10 +113,14 @@ export function computeDenies(ctx: DenyContext): Denies {
 	// the denied sessions directory. Re-allowing it as a read would bind it read-only over that.
 	const allowRead = apps.allow.filter(ctx.exists);
 
-	const underWritable = (path: string) => ctx.writableRoots.some((root) => within(path, root));
+	// A root is written as configured, a protected name as the walk found it on disk. On macos's case-insensitive volume
+	// `/h/REPO` is the directory `/h/repo`, so the comparison folds case there: it only keeps more denies.
+	const caseInsensitive = ctx.lists.platform === "darwin";
+	const underWritable = (path: string) => ctx.writableRoots.some((root) => withinDeny(path, root, caseInsensitive));
 	const writeList = unique([
 		...homeWriteLane(ctx.lists),
 		...homeWriteNoLane(ctx.lists, ctx.credentialFiles),
+		ctx.addonDir,
 		...policyWrite,
 		...CACHE_CONFIG.map((path) => posix.join(ctx.sandbox.userCache, path)),
 	]);

@@ -15,6 +15,7 @@ const profile: Profile = {
 	denyRead: [],
 	allowRead: [],
 	allowedDomains: [],
+	deniedDomains: [],
 };
 
 interface Fixture {
@@ -48,6 +49,7 @@ function fixture(
 		},
 		alive: () => over.alive ?? true,
 		caDir: () => undefined,
+		revokeBrokers: () => undefined,
 		stop: async () => undefined,
 	};
 	const ledger = createCleanupLedger(() => backend.cleanup());

@@ -9,6 +9,7 @@ import {
 	type AgentSession,
 	createAgentSession,
 	DefaultResourceLoader,
+	type ExtensionFactory,
 	type ExtensionUIContext,
 	ModelRuntime,
 	SessionManager,
@@ -81,7 +82,10 @@ function recordingUi(record: UiRecord, inputs: string[]): ExtensionUIContext {
 export interface HarnessOptions {
 	/** The running pi's version as ikeda sees it. Default: the pin. */
 	piVersion?: string;
-	/** pi's environment as ikeda sees it. Default: a plain PATH and HOME. */
+	/**
+	 * pi's environment as ikeda sees it. Default: a plain PATH (with Homebrew's bin directories on macos), HOME, and
+	 * TMPDIR (the temp root).
+	 */
 	env?: Record<string, string | undefined>;
 	/** Files written under the temp home, by path relative to it (for example `.config/ikeda/policy.jsonc`). */
 	homeFiles?: Record<string, string>;
@@ -97,7 +101,10 @@ export interface HarnessOptions {
 	home?: string;
 	/** An existing project directory to use instead of a fresh one. Not removed by dispose. */
 	project?: string;
-	/** Where the temp root is made. Default: the temp directory. */
+	/**
+	 * Where the temp root is made. Default: the temp directory, or `/private/tmp` on macos, whose per-user temp directory
+	 * is long enough to push srt's sockets and the tree socket under the root past the 103-byte unix socket limit.
+	 */
 	base?: string;
 	/** Builds the sandbox. Without one the session closes with "sandbox not built". */
 	sandbox?: (request: SandboxRequest, where: SandboxWhere) => SandboxSession;
@@ -105,6 +112,8 @@ export interface HarnessOptions {
 	tools?: string[];
 	/** Answers for `ctx.ui.input`, in order. */
 	inputs?: string[];
+	/** Other extensions, loaded ahead of ikeda as top-level extensions load ahead of a package. */
+	extensions?: ExtensionFactory[];
 }
 
 /** Where the harness put things, for a sandbox factory. */
@@ -139,7 +148,9 @@ function writeTree(root: string, files: Record<string, string>): void {
 }
 
 export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
-	const root = mkdtempSync(join(options.base ?? tmpdir(), "ikeda-plugin-"));
+	const root = mkdtempSync(
+		join(options.base ?? (process.platform === "darwin" ? "/private/tmp" : tmpdir()), "ikeda-plugin-"),
+	);
 	const home = options.home ?? join(root, "home");
 	const project = options.project ?? join(root, "project");
 	const cwd = join(project, options.launchDir ?? "");
@@ -153,7 +164,9 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 	}
 	writeTree(project, options.projectFiles ?? {});
 
-	const env = options.env ?? { PATH: "/usr/bin:/bin", HOME: home };
+	// Homebrew puts rg and fd under /opt/homebrew/bin (arm64) or /usr/local/bin (intel), outside a plain PATH.
+	const plainPath = process.platform === "darwin" ? "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" : "/usr/bin:/bin";
+	const env = options.env ?? { PATH: plainPath, HOME: home, TMPDIR: root };
 	const sandbox = options.sandbox;
 	const deps: IkedaDeps = {
 		piVersion: options.piVersion ?? PINNED,
@@ -170,6 +183,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		auditFs: nodeAuditFs,
 		now: Date.now,
 		launcherPath: join(repoRoot, "launcher/ikeda-pi.sh"),
+		// pi names an unnamed inline extension by its place in the list, from 1.
+		extensionPath: `<inline:${(options.extensions?.length ?? 0) + 1}>`,
 		findOnPath: (name) => findOnPath(name, "/usr/bin:/bin"),
 		isExecutable,
 		...(sandbox
@@ -193,6 +208,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		agentDir,
 		settingsManager,
 		extensionFactories: [
+			...(options.extensions ?? []),
 			(pi) => {
 				runtime = installIkeda(pi, deps);
 			},

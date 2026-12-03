@@ -60,6 +60,11 @@ export interface IkedaDeps extends StartupDeps {
 	platform: string;
 	/** The launcher script, for the alias line doctor prints. */
 	launcherPath: string;
+	/**
+	 * ikeda's own extension path as pi records it in a tool's `sourceInfo.path`, for the ownership gate
+	 * (`gate/ownership.ts`). `extensions/ikeda.ts` on the host, `<inline:N>` for the in-memory test harness.
+	 */
+	extensionPath: string;
 	/** Every executable named `name` on PATH, resolved. */
 	findOnPath: (name: string) => string[];
 	/** Whether a path exists and is executable. */
@@ -153,6 +158,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 		auditFs: nodeAuditFs,
 		now: Date.now,
 		launcherPath: repoFile("launcher/ikeda-pi.sh"),
+		extensionPath: repoFile("extensions/ikeda.ts"),
 		findOnPath: (name) => findOnPath(name),
 		isExecutable,
 		signals: processSignals,

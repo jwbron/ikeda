@@ -8,9 +8,10 @@
 // (`network.ts`). After start a probe wrap asserts that srt still adds the pid namespace, die-with-parent, the network
 // namespace, and the seccomp helper, since each is needed on some path and a future srt could make them optional
 // (G-0.9, G-0.10).
+import { lookup as dnsLookup } from "node:dns";
 import { dirname } from "node:path";
 import { type SandboxAskCallback, SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
-import { askHost, fetchOnly } from "./network.ts";
+import { askHost, BrokerAccess, brokerDomains, brokerResolve, decideRequest, type Lookup } from "./network.ts";
 import type { Profile } from "./profiles.ts";
 
 /** What the rest of ikeda needs from a sandbox. The plugin tests substitute a fake. */
@@ -25,6 +26,11 @@ export interface SandboxBackend {
 	alive(): boolean;
 	/** srt's ephemeral CA directory (its private key lives there), once started. */
 	caDir(): string | undefined;
+	/**
+	 * Stops srt's proxy from resolving or forwarding to the broker channel, at once and for good. Called before the
+	 * channel releases its loopback port.
+	 */
+	revokeBrokers(): void;
 	stop(): Promise<void>;
 }
 
@@ -32,7 +38,29 @@ export interface NetworkSettings {
 	/** Hosts reachable for reads: the registries and git hosts. */
 	allowedDomains: string[];
 	deniedDomains: string[];
+	/**
+	 * The broker channel (`broker/channel.ts`): its reserved names, resolved to host loopback through srt's
+	 * `network.resolve` seam, and its port. Its names on that port join `allowedDomains`, and `127.0.0.1:<port>` joins
+	 * them too, since srt's resolved-address check refuses loopback unless an IP-literal entry allows it (G-0.7). A
+	 * request that names the IP literal itself is refused by the request decider (`decideRequest`).
+	 */
+	brokers?: { hosts: string[]; port: number };
 }
+
+/** The allow list srt starts with: the policy's hosts, and the broker channel's names and loopback port. */
+export function startDomains(network: NetworkSettings): string[] {
+	const { brokers } = network;
+	return [
+		...network.allowedDomains,
+		...(brokers ? [...brokerDomains(brokers.hosts, brokers.port), `127.0.0.1:${brokers.port}`] : []),
+	];
+}
+
+const hostLookup: Lookup = (hostname, options, callback) => {
+	const family = options.family ?? 0;
+	if (options.all) dnsLookup(hostname, { family, all: true }, (error, addresses) => callback(error, addresses));
+	else dnsLookup(hostname, { family, all: false }, (error, address, found) => callback(error, address, found));
+};
 
 /** The flags every linux wrap must carry, with why. */
 export const REQUIRED_WRAP_PARTS: ReadonlyArray<[string, string]> = [
@@ -85,6 +113,23 @@ export function detachSrtSignals(termBefore: ReadonlySet<unknown>, intBefore: Re
 	return removed;
 }
 
+/**
+ * srt's host ends of its proxy bridges on linux (`<tmpdir>/claude-http-<id>.sock`, and the SOCKS one when separate).
+ * srt binds them into the sandbox before its filesystem section (srt dist/sandbox/linux-sandbox-utils.js:2979), so a
+ * read deny on srt's temp directory (`/tmp`, or pi's private TMPDIR, both on ikeda's read list) mounts a tmpfs over
+ * them and no command reaches the proxy. Re-allowed by name, srt binds them back read-only after the tmpfs (:1664),
+ * and a unix socket on a read-only mount still accepts connections. Nothing else in that directory is re-allowed.
+ */
+export function bridgeSockets(): string[] {
+	return [
+		...new Set(
+			[SandboxManager.getLinuxHttpSocketPath(), SandboxManager.getLinuxSocksSocketPath()].filter(
+				(path): path is string => typeof path === "string" && path.length > 0,
+			),
+		),
+	];
+}
+
 let owner: SrtBackend | undefined;
 
 export interface SrtBackendOptions {
@@ -96,6 +141,7 @@ export interface SrtBackendOptions {
 export class SrtBackend implements SandboxBackend {
 	private readonly options: SrtBackendOptions;
 	private started = false;
+	private brokers: BrokerAccess | undefined;
 
 	constructor(options: SrtBackendOptions) {
 		this.options = options;
@@ -111,16 +157,22 @@ export class SrtBackend implements SandboxBackend {
 			if (answer === true) return true;
 			return SandboxManager.askCallbackDenyReason === true ? answer : false;
 		};
+		this.brokers?.revoke();
+		const brokers = network.brokers ? new BrokerAccess(network.brokers.hosts, network.brokers.port) : undefined;
+		this.brokers = brokers;
 		const config = {
 			network: {
-				allowedDomains: network.allowedDomains,
+				allowedDomains: startDomains(network),
 				deniedDomains: network.deniedDomains,
 				allowAllUnixSockets: false,
 				allowLocalBinding: false,
 				tlsTerminate: {},
 				refuseOpaqueTunnels: true,
 				requireHostMatch: true,
-				filterRequest: async (request: Request) => fetchOnly(request.method, request.url),
+				filterRequest: async (request: Request) =>
+					decideRequest(request.method, request.url, brokers?.listeners() ?? []),
+				// Not in srt's published types (G-0.7 review): srt 0.0.83 hands it to its resolved-address guard.
+				resolve: brokerResolve(() => brokers?.hosts() ?? [], hostLookup),
 				...this.options.testOverride?.network,
 			},
 			filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
@@ -145,9 +197,9 @@ export class SrtBackend implements SandboxBackend {
 				allowWrite: profile.allowWrite,
 				denyWrite: profile.denyWrite,
 				denyRead: profile.denyRead,
-				allowRead: profile.allowRead,
+				allowRead: [...profile.allowRead, ...bridgeSockets()],
 			},
-			network: { allowedDomains: profile.allowedDomains, deniedDomains: [] },
+			network: { allowedDomains: profile.allowedDomains, deniedDomains: profile.deniedDomains },
 		} as Partial<SandboxRuntimeConfig>;
 		return SandboxManager.wrapWithSandbox(command, undefined, custom, signal, { commandId });
 	}
@@ -171,7 +223,12 @@ export class SrtBackend implements SandboxBackend {
 		return key ? dirname(key) : undefined;
 	}
 
+	revokeBrokers(): void {
+		this.brokers?.revoke();
+	}
+
 	async stop(): Promise<void> {
+		this.revokeBrokers();
 		if (owner === this) {
 			owner = undefined;
 			await SandboxManager.reset();

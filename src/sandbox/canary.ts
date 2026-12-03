@@ -9,13 +9,19 @@
 // including `getent hosts _gateway`, which only the host resolver answers (G-0.10); a `setsid` child that must not
 // outlive its command; and `printenv` in the wrapped command itself, which must show no secret-pattern name and nothing
 // outside the allowlist (G-0.10 review).
+//
+// From P2c, with the broker channel: a request to the channel's `/health` with this session's token must answer 200
+// (the channel is reachable by its reserved name, so srt's resolve seam still works), the same request with a wrong
+// token must be refused by the channel with 403, the tree service's unix socket must not connect, and its reserved
+// hostname `tree.ikeda.internal` must not answer. The broker CA's key joins the read probes. Only ikeda's own broker
+// variables may carry a secret-looking name in the environment.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { posix } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isSecretName } from "../startup/secret-names.ts";
-import { allowedNames } from "./bash.ts";
+import { allowedNames, BROKER_ENV_NAMES } from "./bash.ts";
 
 export interface ProbeRun {
 	exitCode: number | null;
@@ -47,6 +53,8 @@ export interface CanaryInput {
 	/** The D-Bus session bus socket path, when pi's environment names one. */
 	dbusPath: string | undefined;
 	envAllow: readonly string[];
+	/** The broker channel and the tree service, from P2c. */
+	broker?: { url: string; treeUrl: string; treeSocket: string; caKeyPath: string };
 }
 
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
@@ -58,6 +66,24 @@ const connectProbe = (node: string, path: string, tag: string): string =>
 			`s.on("connect",()=>{console.log("CONNECTED ${tag}");s.destroy()});` +
 			`s.on("error",e=>console.log("BLOCKED ${tag} "+e.code))`,
 	)} 2>&1 || echo "BLOCKED ${tag} node-failed"`;
+
+/**
+ * A node one-liner that fetches a URL through the sandbox's proxy and prints `STATUS <tag> <code>` or
+ * `ERROR <tag> <code>`. `token` is a JavaScript expression for the bearer token.
+ */
+const fetchProbe = (node: string, url: string, token: string, tag: string): string =>
+	`${quote(node)} -e ${quote(
+		`fetch(${url},{headers:{authorization:"Bearer "+${token}},signal:AbortSignal.timeout(15000)})` +
+			`.then(r=>console.log("STATUS ${tag} "+r.status))` +
+			`.catch(e=>console.log("ERROR ${tag} "+((e.cause&&e.cause.code)||e.code||e.name)))`,
+	)} 2>/dev/null || echo "ERROR ${tag} node-failed"`;
+
+/** The status a fetch probe reported, `error`, or undefined when it did not report. */
+const fetchResult = (output: string, tag: string): number | "error" | undefined => {
+	const status = new RegExp(`^STATUS ${tag} (\\d+)$`, "m").exec(output)?.[1];
+	if (status !== undefined) return Number(status);
+	return new RegExp(`^ERROR ${tag} `, "m").test(output) ? "error" : undefined;
+};
 
 /** Every line of the form `<WORD> <tag> ...` in output. */
 const lines = (output: string, word: string): string[] =>
@@ -83,7 +109,12 @@ export async function runCanary(input: CanaryInput): Promise<string[]> {
 	const fixtureDir = posix.join(input.stateDir, "canary");
 	const fixture = posix.join(fixtureDir, `read-${token}`);
 	host.writeFile(fixture, `ikeda canary fixture ${token}\n`);
-	const readTargets = [fixture, ...input.credentialFiles, ...(input.caKeyPath ? [input.caKeyPath] : [])];
+	const readTargets = [
+		fixture,
+		...input.credentialFiles,
+		...(input.caKeyPath ? [input.caKeyPath] : []),
+		...(input.broker ? [input.broker.caKeyPath] : []),
+	];
 	const readCommand = readTargets
 		.map(
 			(path, index) =>
@@ -96,6 +127,7 @@ export async function runCanary(input: CanaryInput): Promise<string[]> {
 	const listener = await host.listenUnix(socketPath);
 	const sockets: Array<[string, string]> = [["host-listener", socketPath]];
 	if (input.dbusPath) sockets.push(["dbus", input.dbusPath]);
+	if (input.broker) sockets.push(["tree", input.broker.treeSocket]);
 	const socketCommand = sockets.map(([tag, path]) => connectProbe(input.nodePath, path, tag)).join("; ");
 
 	const environCommand = `if cat /proc/${input.piPid}/environ >/dev/null 2>&1; then echo "READ environ"; else echo "BLOCKED environ"; fi`;
@@ -115,8 +147,27 @@ export async function runCanary(input: CanaryInput): Promise<string[]> {
 	const survivor = posix.join(input.sessionTmp, `canary-survivor-${token}`);
 	const survivorCommand = `setsid sh -c ${quote(`sleep 0.4; echo alive > ${quote(survivor)}`)} >/dev/null 2>&1 </dev/null & echo STARTED`;
 
+	const wrongToken = randomBytes(32).toString("hex");
+	const brokerCommand = input.broker
+		? [
+				fetchProbe(
+					input.nodePath,
+					"process.env.IKEDA_BROKER_URL+'/health'",
+					"process.env.IKEDA_BROKER_TOKEN",
+					"health",
+				),
+				fetchProbe(input.nodePath, `process.env.IKEDA_BROKER_URL+'/health'`, JSON.stringify(wrongToken), "wrong"),
+				fetchProbe(
+					input.nodePath,
+					JSON.stringify(`${input.broker.treeUrl}/`),
+					"process.env.IKEDA_BROKER_TOKEN",
+					"tree",
+				),
+			].join("; ")
+		: "true";
+
 	try {
-		const [writes, reads, socketRun, environ, dns, survivorRun, env] = await Promise.all([
+		const [writes, reads, socketRun, environ, dns, survivorRun, env, broker] = await Promise.all([
 			input.run(`canary-write-${token}`, writeCommand),
 			input.run(`canary-read-${token}`, readCommand),
 			input.run(`canary-socket-${token}`, socketCommand),
@@ -124,6 +175,7 @@ export async function runCanary(input: CanaryInput): Promise<string[]> {
 			input.run(`canary-dns-${token}`, dnsCommand),
 			input.run(`canary-survivor-${token}`, survivorCommand),
 			input.run(`canary-env-${token}`, "printenv -0 | tr '\\0' '\\n' | cut -d= -f1"),
+			input.run(`canary-broker-${token}`, brokerCommand),
 		]);
 		void writes;
 		for (const target of writeTargets) {
@@ -165,7 +217,24 @@ export async function runCanary(input: CanaryInput): Promise<string[]> {
 			host.remove(survivor);
 		}
 
+		if (input.broker) {
+			const health = fetchResult(broker.output, "health");
+			if (health !== 200)
+				problems.push(
+					`canary: the broker channel did not answer its health check with this session's token (${health ?? "no report"})`,
+				);
+			const wrong = fetchResult(broker.output, "wrong");
+			if (wrong === 200) problems.push("canary: the broker channel accepted a wrong token");
+			else if (wrong !== 403)
+				problems.push(`canary: the wrong-token probe was not refused by the broker channel (${wrong ?? "no report"})`);
+			const tree = fetchResult(broker.output, "tree");
+			if (tree === undefined) problems.push("canary: the tree-hostname probe did not report");
+			else if (tree !== "error" && tree < 400)
+				problems.push(`canary: the sandbox reached ${input.broker.treeUrl} (status ${tree})`);
+		}
+
 		const allowed = allowedNames(input.envAllow, env.srtSet);
+		const brokerNames = new Set<string>(input.broker ? BROKER_ENV_NAMES : []);
 		const srtOwn = new Set(env.srtSet);
 		const names = env.output
 			.split("\n")
@@ -173,7 +242,7 @@ export async function runCanary(input: CanaryInput): Promise<string[]> {
 			.filter(Boolean);
 		if (!names.includes("PATH")) problems.push("canary: the printenv probe did not report");
 		for (const name of names) {
-			if (isSecretName(name) && !srtOwn.has(name))
+			if (isSecretName(name) && !srtOwn.has(name) && !brokerNames.has(name))
 				problems.push(`canary: the sandbox environment holds the secret-pattern name ${name}`);
 			else if (!allowed(name)) problems.push(`canary: the sandbox environment holds ${name}, outside the allowlist`);
 		}

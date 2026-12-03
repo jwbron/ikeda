@@ -85,6 +85,32 @@ describe("file tools through the worker", () => {
 		expect(found).not.toContain(".env");
 	});
 
+	test("denied names are refused in any case on darwin, and match exactly on linux", async () => {
+		const h = await start({
+			projectFiles: {
+				"app.txt": "TOKEN here\n",
+				".ENV": "TOKEN=IKEDA-FAKE-FIXTURE-upper\n",
+				".Env.Local": "TOKEN=IKEDA-FAKE-FIXTURE-mixed\n",
+			},
+		});
+		const grep = JSON.stringify(await call(h, "grep", { pattern: "TOKEN" }));
+		const found = JSON.stringify(await call(h, "find", { pattern: "*" }));
+		expect(grep).toContain("app.txt");
+		if (process.platform === "darwin") {
+			await expect(call(h, "read", { path: ".ENV" })).rejects.toThrow(/ikeda refused: .*secret by name/);
+			await expect(call(h, "read", { path: ".Env.Local" })).rejects.toThrow(/ikeda refused: .*secret by name/);
+			await expect(call(h, "grep", { pattern: "TOKEN", path: ".ENV" })).rejects.toThrow(/ikeda refused/);
+			await expect(call(h, "write", { path: "agents.md", content: "x" })).rejects.toThrow(/protected name/);
+			expect(grep).not.toContain("IKEDA-FAKE-FIXTURE");
+			expect(found).not.toMatch(/\.env/i);
+		} else {
+			expect(JSON.stringify(await call(h, "read", { path: ".ENV" }))).toContain("IKEDA-FAKE-FIXTURE-upper");
+			await expect(call(h, "write", { path: "agents.md", content: "x" })).resolves.toBeDefined();
+			expect(grep).toContain("IKEDA-FAKE-FIXTURE-mixed");
+			expect(found).toContain(".Env.Local");
+		}
+	});
+
 	test("a write outside the writable roots fails", { tags: ["conformance"] }, async () => {
 		const h = await start();
 		const outside = join(h.home, "outside.txt");
