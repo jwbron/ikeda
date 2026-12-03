@@ -1,6 +1,6 @@
 ---
 title: "ikeda: status"
-status: updated 2026-12-03, after P0 on linux, P1, P2a on linux, and P2b on linux
+status: updated 2026-12-03, after P0 on linux, P1, P2a on linux, P2b on linux, and the fixes from the P2b real pi test, with P2c in progress
 ---
 
 # ikeda: status
@@ -11,9 +11,9 @@ A gate is a test with a pass condition, and a gate passes only when its evidence
 
 ## Where the plan is
 
-P0, the throwaway experiments (spikes) that check pi and srt (the sandbox) behave as the design assumes, is complete on linux. P1, the project skeleton and test tooling, is complete. P2a, every shell command inside srt, passed its gate on linux. P2b, the file tools (read, write, edit, grep, find, ls) inside a worker in srt, passed its gate on linux, so no tool ikeda owns runs outside the sandbox now.
+P0, the throwaway experiments (spikes) that check pi and srt (the sandbox) behave as the design assumes, is complete on linux. P1, the project skeleton and test tooling, is complete. P2a, every shell command inside srt, passed its gate on linux. P2b, the file tools (read, write, edit, grep, find, ls) inside a worker in srt, passed its gate on linux, so no tool ikeda owns runs outside the sandbox now. A test with the real pi then found two bugs, and both are fixed: the first shell command of a turn could read a secret file created since the previous turn, and in print mode a stop signal could leave pi running with the sandbox torn down.
 
-Next is P2c: the check that ikeda owns every built-in tool name, the modes, the channel brokers will use, and the service that holds state for a tree of sessions.
+P2c is in progress: the check that ikeda owns every built-in tool name, the modes, the channel brokers will use, and the service that holds state for a tree of sessions.
 
 Linux goes first. macos does not hold up linux (the human's call): the macos gates run whenever the human runs `spikes/macos-p0a` on the work Mac, and macos must pass them by P9, before ikeda replaces the old setup on that machine.
 
@@ -41,13 +41,13 @@ P1, skeleton: the launcher, policy files, session states, audit log, extension s
 
 G-2a.1, bash in the sandbox: passed on linux. Every `bash` call and `!` command runs inside srt, writes outside the project fail, credential files are unreadable, the environment holds only allowed names, npm, go, and cargo builds work, and a broken sandbox closes the session. A real pi run through the launcher confirmed it. Independent reviews found 22 problems, all fixed, most of them tightenings now in the design. [Evidence](evidence/G-2a.1.md), [real pi test](evidence/P2a-real-pi.md).
 
-G-2b.1, file tools in the sandbox: passed on linux with deviations. The six file tools run in a worker inside srt with pi's own results, every one of 66,800 scripted symlink swaps was refused, a 10,000-run random soak found no escape, a `.env` created mid-session is refused by every tool, and a crashed or hung worker restarts once and then closes the session. A correctness review found six problems, all fixed. [Evidence](evidence/G-2b.1.md).
+G-2b.1, file tools in the sandbox: passed on linux with deviations. The six file tools run in a worker inside srt with pi's own results, every one of 66,800 scripted symlink swaps was refused, a 10,000-run random soak found no escape, a `.env` created mid-session is refused by every tool, and a crashed or hung worker restarts once and then closes the session. A correctness review found six problems, all fixed. A real pi run through the launcher then found the two bugs named above, both fixed in ebd3f1e. [Evidence](evidence/G-2b.1.md), [real pi test](evidence/P2b-real-pi.md).
 
 ## Fallbacks taken
 
 G-0.15 on linux: each sandboxed command gets its own private network, so a later command cannot reach a server an earlier one started. The background tool runs a server and its client in one command instead. [Evidence](evidence/G-0.15.md).
 
-G-0.13 on linux: letting srt search the whole home directory for secret files took 17 s per command. ikeda keeps its own list of those files instead, rebuilt at session start, at each message the human types, and every 5 minutes. A secret file created elsewhere in the home directory is readable to the sandbox until the next rebuild. [Evidence](evidence/G-0.13.md).
+G-0.13 on linux: letting srt search the whole home directory for secret files took 17 s per command. ikeda keeps its own list of those files instead, rebuilt at session start, at each message the human types, and every 5 minutes. Each turn's first command and every file tool wait for that turn's rebuild, so a secret file created elsewhere in the home directory is readable only until the turn begins, or for up to 5 minutes when it is created during a turn. A rebuild that fails or takes over 60 s closes the session. [Evidence](evidence/G-0.13.md), [real pi test](evidence/P2b-real-pi.md).
 
 G-0.14 on linux: comparing the whole repository before and after each command took up to 2.1 s. The scan now checks only changed directories, with a full pass every 20 commands, run between commands. [Evidence](evidence/G-0.14.md).
 
@@ -66,6 +66,8 @@ Until P3a, a policy `denyWrite` entry on a path that does not exist yet does not
 grep and find need `rg` and `fd` (or `fdfind`) on pi's `PATH`. pi cannot download them inside the sandbox, so without them grep and find fail with pi's "not available" message.
 
 An edit no longer shows its diff preview while the call is pending, because pi would read the file outside the sandbox to draw it. The diff still shows in the result.
+
+ikeda now handles SIGINT, SIGTERM, and SIGHUP whenever pi does not, so a signal to a print or rpc pi resets the sandbox and cleans up before pi exits. One side effect is open ([ledger](ledger.md) L-081): `kill -INT` sent to an interactive pi is now ignored, where plain pi would have died without cleanup. Ctrl-C in the terminal and SIGTERM work as before.
 
 The long-`HOME` failure found by the P2a real pi test is fixed: pi's private temp folder now lives under `/var/tmp/ikeda-<uid>`, and leftover temp folders from earlier runs are removed at startup.
 
@@ -103,6 +105,7 @@ By the orchestrator, 2026-12-02 and 2026-12-03, each resting on evidence:
 - Each session gets its own runtime folder, pnpm's store is set by `pnpm_config_store_dir`, and tool data that would go to `~/.local/share` goes under ikeda's sandbox folder ([G-0.11](evidence/G-0.11.md), [G-0.12](evidence/G-0.12.md)).
 - From the P2a reviews ([G-2a.1](evidence/G-2a.1.md)): a relative `PATH` entry stops startup, each session runs from its own anchor folder, pi's whole agent folder is hidden from the sandbox, toolchain caches stay shared between sessions with their settings files locked, widening never opens a protected path, `.git/config` is read-only until P3a, and a process that cannot be killed closes the session and keeps srt's count held.
 - From P2b ([G-2b.1](evidence/G-2b.1.md)): tool calls run in a separate thread so a long edit never looks like a hung worker, the worker holds srt's count for the whole session, so absent write denies reach srt only inside git folders (the loosening above, until P3a), the worker's own deny list is refreshed whenever the secret-file index is rebuilt, grep and find are rewritten from pi's code with denied files skipped and a notice, and the macos worker waits for P3b.
+- From the P2b real pi test ([P2b-real-pi](evidence/P2b-real-pi.md)): each turn's first command and every file tool wait for the turn's index rebuild, a failed or slow rebuild closes the session, ikeda removes srt's own signal listener and owns the stop signals when pi has none, and a check once a second closes the session if srt was reset behind ikeda's back.
 
 ## Open questions for the human
 

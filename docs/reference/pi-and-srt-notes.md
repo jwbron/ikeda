@@ -1,6 +1,6 @@
 ---
 title: "pi and srt notes"
-status: reference, updated 2026-12-03 with the srt facts from G-0.11, G-0.12, G-2a.1, the P2a real pi test and its follow-up, and the pi and srt facts from G-2b.1. Facts carried over from the previous setup and earlier research, each to be rechecked against the pins before a phase relies on it
+status: reference, updated 2026-12-03 with the srt facts from G-0.11, G-0.12, G-2a.1, the P2a real pi test and its follow-up, and the pi and srt facts from G-2b.1 and the P2b real pi test. Facts carried over from the previous setup and earlier research, each to be rechecked against the pins before a phase relies on it
 ---
 
 # pi and srt notes
@@ -53,6 +53,8 @@ verified (srt 0.0.83, docs/evidence/G-2b.1.md): inside srt, rg prints `Permissio
 
 verified (srt 0.0.83, docs/evidence/G-2a.1.md): srt binds a deny on a symlink at the link's target, not at the link, so a command inside the sandbox can replace the link itself. A write-denied file that a tool reaches through a link must be the real file, with the link restored from the host, which is how cargo's `config.toml` and `credentials.toml` are handled.
 
+verified (srt 0.0.83, docs/evidence/P2b-real-pi.md): srt's `registerCleanup` adds one `cleanupHandler` with `process.once('SIGINT', ...)` and `process.once('SIGTERM', ...)` (srt dist/sandbox/sandbox-manager.js:294-295), called during the first `initialize` (srt dist/sandbox/sandbox-manager.js:980). The handler resets srt and does not exit, and its presence stops node's default exit on either signal, so a pi with no handler of its own for the signal keeps running with srt's bridge gone (a launcher-started print-mode pi with an open stdin pipe outlived one SIGTERM by more than 2 minutes 40 seconds). ikeda removes it after `initialize`, telling it apart as the one new function on both signals (`detachSrtSignals` in src/sandbox/srt.ts).
+
 ## pi
 
 verified (pi 1.7.0 / srt 0.0.83, docs/evidence/F-0.1.md): any extension can change a `tool_call` event's `input` after ikeda's handler has run: the input is mutable, later handlers see earlier mutations, and the same object is passed to `execute` (pi-coding-agent dist/core/extensions/types.d.ts:1009-1010, pi-agent-core dist/agent-loop.js:574). A handler that keeps the reference can even change it during execution, so ikeda copies the arguments on entry to its own tool's `execute` and decides on the copy. Tested in P2c.
@@ -76,6 +78,10 @@ verified (pi 1.7.0, docs/evidence/G-2b.1.md): pi's find takes only `exists` and 
 verified (pi 1.7.0, docs/evidence/G-2b.1.md): pi's edit call renderer computes a diff preview by reading the file from pi's own process once the call's arguments are complete (pi-coding-agent dist/core/tools/renderers/edit.js:125-128, `computeEditsDiff`), so a renderer run with arguments still streaming skips it. pi's edit computes its diff synchronously, which on a large file took longer than ikeda's 15 s hang deadline in a single-threaded worker.
 
 verified (pi 1.7.0, docs/evidence/G-2b.1.md): when rg or fd is not on `PATH`, pi downloads it into `<agent dir>/bin` (pi-coding-agent dist/utils/tools-manager.js:68, :216, pi-coding-agent dist/config.js:552-553) unless `PI_OFFLINE` is `1`, `true`, or `yes` (pi-coding-agent dist/utils/tools-manager.js:12-16). Without either, grep and find fail with pi's "not available" text.
+
+verified (pi 1.7.0, docs/evidence/P2b-real-pi.md): in print mode pi reads piped stdin to its end before it starts the mode (`stdinContent = await readPipedStdin()`, pi-coding-agent dist/main.js:819), and print mode registers its SIGTERM and SIGHUP handlers only when it starts (pi-coding-agent dist/modes/print-mode.js:35-52). So with a stdin pipe that never closes pi has no SIGTERM handler of its own. rpc mode registers its handlers at start (pi-coding-agent dist/modes/rpc/rpc-mode.js:286-307), and interactive mode in `init` (pi-coding-agent dist/modes/interactive/interactive-mode.js:761). No mode registers a SIGINT handler that exits (interactive mode adds an empty SIGINT listener only while suspended, pi-coding-agent dist/modes/interactive/interactive-mode.js:3828), and in the TUI Ctrl-C arrives as a key from the raw terminal, not as SIGINT (unverified: from source, ledger L-081 checked only that Ctrl-C works in tmux).
+
+verified from source (pi 1.7.0): pi loads `signal-exit` 3.0.7 through `proper-lockfile` 4.1.2, whose `lockfile.js` calls `onExit` at module load (proper-lockfile lib/lockfile.js:6, :331), and pi's settings manager imports it (pi-coding-agent dist/core/settings-manager.js:4). signal-exit's listener re-raises the signal only when its own listeners are all the signal's listeners (signal-exit index.js:120-133), so any other listener, srt's or ikeda's, switches it off. Its list includes SIGHUP, SIGINT, and SIGTERM (signal-exit signals.js). ikeda cannot rely on it to end the process.
 
 ## Brokers
 
