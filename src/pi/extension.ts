@@ -13,6 +13,7 @@ import type { Mode } from "../state/modes.ts";
 import { footer, reduceSession, type SessionState } from "../state/session.ts";
 import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
+import { registerFileTools } from "./fs-tools.ts";
 import { registerSandboxTools } from "./sandbox.ts";
 import { runStartup, type StartupResult } from "./startup.ts";
 
@@ -70,6 +71,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		if (before.status === "closed") return;
 		audit("session_closed", { reason });
 		sandbox?.runner.close();
+		sandbox?.files.close();
 		// No more rebuilds at user turns or on the timer: nothing will wrap again.
 		sandbox?.index.stop();
 		try {
@@ -116,6 +118,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			for (const reason of early) close(reason);
 			if (state.status === "closed") {
 				sandbox?.runner.close();
+				sandbox?.files.close();
 				sandbox?.index.stop();
 				done.state = state;
 			}
@@ -192,6 +195,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	});
 
 	registerSandboxTools(pi, runtime, deps.cwd);
+	registerFileTools(pi, runtime, deps.cwd);
 	registerCommands(pi, runtime);
 	return runtime;
 }

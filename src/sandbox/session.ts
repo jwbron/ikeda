@@ -2,8 +2,10 @@
 // profiles, the runner every shell command goes through, and the startup checks (the flag probe and the canary). The
 // pi wiring lives in `src/pi/sandbox.ts`. A startup problem is returned, never swallowed, and closes the session.
 
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+	accessSync,
 	chmodSync,
 	constants,
 	copyFileSync,
@@ -13,6 +15,7 @@ import {
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	rmdirSync,
 	rmSync,
 	statSync,
@@ -22,13 +25,19 @@ import {
 } from "node:fs";
 import { posix } from "node:path";
 import type { Json } from "../audit/log.ts";
+import { type FileCanaryHost, runFileCanary } from "../fs/canary.ts";
+import { FileWorker, type FileWorkerDeps } from "../fs/client.ts";
+import type { FsPolicy } from "../fs/protocol.ts";
 import { computeDenies } from "../paths/denies.ts";
 import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
 import {
+	appData,
 	CACHE_CONFIG,
 	CACHE_LINKS,
 	type ListContext,
+	pathDirectories,
 	pathProblems,
+	readList,
 	type SandboxPaths,
 	sandboxPaths,
 	unique,
@@ -120,7 +129,64 @@ export interface SandboxSessionDeps {
 	sessionId?: string;
 	/** Skips the canary. Plugin tests with a fake backend only, never production. */
 	skipCanary?: boolean;
+	/** Skips the file worker: file tools then refuse. Plugin tests that never call one, never production. */
+	skipFileWorker?: boolean;
+	/** Changes to the file worker's settings (its timings, test mode). Tests only. */
+	fileWorker?: Partial<Pick<FileWorkerDeps, "pingMs" | "hangMs" | "startMs" | "test" | "spawn">>;
+	/** What the file worker's canary writes and checks on the host. Default: node's file system. */
+	fileCanaryHost?: FileCanaryHost;
 }
+
+/** The first executable of `names` in a PATH value's absolute directories, resolved, or undefined. */
+export function toolOnPath(names: readonly string[], dirs: readonly string[]): string | undefined {
+	for (const dir of dirs) {
+		if (!dir.startsWith("/")) continue;
+		for (const name of names) {
+			const candidate = posix.join(dir, name);
+			try {
+				accessSync(candidate, constants.X_OK);
+				if (!statSync(candidate).isFile()) continue;
+				return realpathSync(candidate);
+			} catch {
+				// Not here.
+			}
+		}
+	}
+	return undefined;
+}
+
+/** A path with its existing part's symlinks resolved, as the worker's canonical paths are. */
+export function canonicalPath(path: string): string {
+	const missing: string[] = [];
+	let current = posix.normalize(path);
+	for (;;) {
+		try {
+			return posix.join(realpathSync(current), ...missing.reverse());
+		} catch {
+			const parent = posix.dirname(current);
+			if (parent === current) return posix.normalize(path);
+			missing.push(posix.basename(current));
+			current = parent;
+		}
+	}
+}
+
+export const nodeFileCanaryHost: FileCanaryHost = {
+	writeFile: (path, text) => {
+		mkdirSync(posix.dirname(path), { recursive: true, mode: 0o700 });
+		writeFileSync(path, text, { mode: 0o600 });
+	},
+	symlink: (target, path) => symlinkSync(target, path),
+	exists: (path) => {
+		try {
+			lstatSync(path);
+			return true;
+		} catch {
+			return false;
+		}
+	},
+	remove: (path) => rmSync(path, { force: true }),
+};
 
 const nodeExists = (path: string): boolean => {
 	try {
@@ -228,12 +294,17 @@ const readMaybe = (path: string): string | undefined => {
 	}
 };
 
+const optional = <K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> =>
+	(value === undefined ? {} : { [key]: value }) as Partial<Record<K, string>>;
+
 export class SandboxSession {
 	readonly paths: SandboxPaths;
 	readonly roots: string[];
 	readonly index: SecretIndex;
 	readonly runner: SandboxRunner;
 	readonly ledger: ReturnType<typeof createCleanupLedger>;
+	/** The file worker every file tool goes through. */
+	readonly files: FileWorker;
 	private readonly deps: SandboxSessionDeps;
 	private readonly lists: ListContext;
 	private readonly exists: (path: string) => boolean;
@@ -281,6 +352,9 @@ export class SandboxSession {
 			input: () => ({ home: deps.home, writableRoots: this.roots, pruned: [this.paths.userCache] }),
 			run: deps.walk ?? walkInWorker,
 			onError: (error) => deps.close(`the secret-file index failed: ${error instanceof Error ? error.message : error}`),
+			onRebuild: () => {
+				this.filePolicyUpdate = this.filePolicyUpdate.then(() => this.sendFilePolicy());
+			},
 		});
 		this.ledger = createCleanupLedger(() => deps.backend.cleanup());
 		const table = deps.processTable ?? linuxProcessTable();
@@ -296,6 +370,88 @@ export class SandboxSession {
 			srtSetNames,
 		};
 		this.runner = new SandboxRunner(runnerDeps);
+		const pathDirs = pathDirectories(deps.env);
+		this.files = new FileWorker({
+			backend: deps.backend,
+			ledger: this.ledger,
+			profile: () => this.profile("narrow"),
+			config: async () => ({
+				policy: await this.startPolicy(),
+				home: deps.home,
+				...optional("rg", toolOnPath(["rg"], pathDirs)),
+				...optional("fd", toolOnPath(["fd", "fdfind"], pathDirs)),
+				...(deps.fileWorker?.test ? { test: true } : {}),
+			}),
+			env: (marker) => sandboxEnv(deps.env, { envAllow: policy.envAllow, paths: this.paths, marker }),
+			agentDir: posix.join(this.paths.sessionTmp, "file-worker-agent"),
+			killTree: (record: KillRecord) => killCommandTree(record, table),
+			close: deps.close,
+			audit: deps.audit,
+			nodePath: deps.nodePath,
+			spawn,
+			...deps.fileWorker,
+		});
+	}
+
+	/**
+	 * The file worker's policy as of the latest index rebuild. bash takes each rebuild at its next wrap. The worker
+	 * is told here, since its policy would otherwise stay as it was at its start (P2b review). Settled when the worker
+	 * has applied it, or the session is closing.
+	 */
+	filePolicyUpdate: Promise<void> = Promise.resolve();
+	private sentPolicy: string | undefined;
+
+	private async startPolicy(): Promise<FsPolicy> {
+		const policy = await this.fsPolicy();
+		this.sentPolicy = JSON.stringify(policy);
+		return policy;
+	}
+
+	private async sendFilePolicy(): Promise<void> {
+		try {
+			const policy = await this.fsPolicy();
+			const text = JSON.stringify(policy);
+			if (text === this.sentPolicy) return;
+			this.sentPolicy = text;
+			await this.files.updatePolicy(policy);
+		} catch (error) {
+			this.files.close();
+			this.deps.close(
+				`the file worker's policy could not be updated: ${error instanceof Error ? error.message : error}`,
+			);
+		}
+	}
+
+	/**
+	 * The file worker's policy: the read list whether or not each entry exists, the app data trees, the credential
+	 * files, the index's matches, and the policy's denies, re-allowed where srt binds a path back (the writable roots and
+	 * `appDataAllow`); the writable roots; and every write deny and write-list entry. Paths are canonical, as the
+	 * worker's are.
+	 */
+	async fsPolicy(): Promise<FsPolicy> {
+		const index = await this.index.current();
+		const denies = this.denies(index, this.roots);
+		const { policy } = this.deps;
+		const apps = appData(this.lists, policy.appDataAllow);
+		const expand = (path: string) =>
+			path === "~" ? this.deps.home : path.startsWith("~/") ? posix.join(this.deps.home, path.slice(2)) : path;
+		// Both as written and canonical: the worker checks a path as given before it resolves it, and canonical after.
+		const canon = (paths: readonly string[]) => unique([...paths, ...paths.map(canonicalPath)]);
+		return {
+			readDeny: canon([
+				...readList(this.lists),
+				...apps.deny,
+				...policy.credentialFiles,
+				...index.secrets,
+				...index.unlistable,
+				...policy.denyRead.map(expand),
+				...denies.denyRead,
+			]),
+			readAllow: canon([...this.roots, ...apps.allow, ...denies.allowRead]),
+			writeRoots: canon(this.roots),
+			writeDeny: canon([...denies.denyWrite, ...denies.writeList]),
+			gitDirs: canon([...this.gitDirs, ...index.gitDirs]),
+		};
 	}
 
 	/**
@@ -421,7 +577,26 @@ export class SandboxSession {
 		});
 		this.index.start().catch(() => undefined);
 		const problems = await this.probeFlags();
-		if (problems.length > 0 || deps.skipCanary) return problems;
+		if (problems.length > 0) return problems;
+		const canary = deps.skipCanary ? [] : await this.bashCanary();
+		if (canary.length > 0 || deps.skipFileWorker) return canary;
+		try {
+			await this.files.start();
+		} catch (error) {
+			return [`the file worker did not start: ${error instanceof Error ? error.message : String(error)}`];
+		}
+		if (deps.skipCanary) return [];
+		return runFileCanary({
+			call: (tool, params) => this.files.call(tool, params, this.paths.sessionTmp),
+			host: deps.fileCanaryHost ?? nodeFileCanaryHost,
+			home: deps.home,
+			stateDir: deps.stateDir,
+			sessionTmp: this.paths.sessionTmp,
+		});
+	}
+
+	private async bashCanary(): Promise<string[]> {
+		const { deps } = this;
 		return runCanary({
 			run: async (id, command) => {
 				let output = "";
@@ -461,6 +636,7 @@ export class SandboxSession {
 	 */
 	async stop(options: { quit?: boolean } = {}): Promise<Settled | undefined> {
 		this.index.stop();
+		await this.files.stop();
 		await this.deps.backend.stop();
 		const fs = this.deps.residueFs ?? nodeResidueFs;
 		if (this.madeSessionDir) {

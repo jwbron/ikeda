@@ -9,10 +9,10 @@
 //
 // Write denies: the home write lists, the existing at-any-depth protected names, the user's and project's `denyWrite`,
 // and `/tmp/claude` (srt always binds it writable when it exists, "never left out", srt dist/sandbox/sandbox-utils.js:533).
-// Only paths inside a writable root matter, since srt already makes everything else read-only. Absent paths among the
-// home write lists and the policy's denies are passed (srt stubs them for the command's duration), but never absent
-// working-tree names, whose stubs would be empty files in the human's working tree (G-0.13 review). P3a's scan catches
-// a new one instead.
+// Only paths inside a writable root matter, since srt already makes everything else read-only. An absent path is passed
+// only inside a git directory (an absent `hooks`): srt's placeholder for any other would sit in the working tree or
+// the home directory for as long as any sandbox runs, the file worker's included (G-0.13 review, P2b review). P3a's
+// scan catches a new protected file instead.
 //
 // Also: other sessions' directories (read), the configuration inside the shared toolchain caches (`CACHE_CONFIG`), and
 // every git directory's hooks (absent included) and config, which
@@ -116,7 +116,15 @@ export function computeDenies(ctx: DenyContext): Denies {
 		...CACHE_CONFIG.map((path) => posix.join(ctx.sandbox.userCache, path)),
 	]);
 	const gitDirs = unique([...ctx.gitDirs, ...ctx.index.gitDirs]);
-	const writeAnyway = unique([...writeList, ...gitDirs.map((dir) => posix.join(dir, "hooks"))]).filter(underWritable);
+	// An absent deny makes srt place a placeholder at the path, which stays until no sandbox runs, so for the whole
+	// session while the file worker lives. Only placeholders inside a git directory, which git ignores, are acceptable:
+	// an absent `hooks` there is still denied, since a command must not create it. Every other absent write deny is
+	// left to P3a's scan (and the file worker's own check, which refuses it for file tools).
+	const inGitDir = (path: string) =>
+		path.split("/").includes(".git") || gitDirs.some((dir) => within(path, dir) && path !== dir);
+	const writeAnyway = unique([...writeList, ...gitDirs.map((dir) => posix.join(dir, "hooks"))])
+		.filter(underWritable)
+		.filter((path) => ctx.exists(path) || inGitDir(path));
 	const denyWrite = unique([
 		...writeAnyway,
 		...ctx.index.protectedNames.filter((path) => underWritable(path) && ctx.exists(path)),

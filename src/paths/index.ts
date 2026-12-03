@@ -232,6 +232,8 @@ export interface SecretIndexOptions {
 	run: (input: WalkInput, signal?: AbortSignal) => Promise<WalkResult>;
 	/** Called when a rebuild fails. The caller closes the session. */
 	onError: (error: unknown) => void;
+	/** Called after each rebuild after the first, with the new result. */
+	onRebuild?: (result: WalkResult) => void;
 	intervalMs?: number;
 	setInterval?: (fn: () => void, ms: number) => { unref?: () => void };
 	clearInterval?: (handle: unknown) => void;
@@ -302,7 +304,9 @@ export class SecretIndex {
 			.then((result) => {
 				if (this.stopped) return;
 				this.builds++;
+				const rebuilt = this.latest !== undefined;
 				this.latest = { ...result, secrets: unique(result.secrets) };
+				if (rebuilt) this.options.onRebuild?.(this.latest);
 			})
 			.catch((error: unknown) => {
 				if (!this.stopped) this.options.onError(error);

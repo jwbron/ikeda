@@ -75,7 +75,7 @@ describe("deny lists", () => {
 		expect(denyRead).toEqual(expect.arrayContaining(["/tmp/srt-ca-x", `${home}/.npm/_logs`, `${home}/.claude/debug`]));
 	});
 
-	it("passes write denies only inside a writable root, and existing working-tree names only", () => {
+	it("passes write denies only inside a writable root, and only ones that exist", () => {
 		const present = new Set([`${home}/repo/AGENTS.md`, `${home}/other/AGENTS.md`]);
 		const { denyWrite } = computeDenies(
 			denyContext((path) => present.has(path), {
@@ -83,7 +83,15 @@ describe("deny lists", () => {
 				denyWrite: ["~/repo/policy-denied"],
 			}),
 		);
-		expect(denyWrite.sort()).toEqual([`${home}/repo/AGENTS.md`, `${home}/repo/policy-denied`]);
+		// An absent policy deny would get a placeholder in the working tree (P2b review): P3a's scan covers it.
+		expect(denyWrite.sort()).toEqual([`${home}/repo/AGENTS.md`]);
+	});
+
+	it("passes an absent deny only inside a git directory, where git ignores the placeholder", () => {
+		const { denyWrite } = computeDenies(
+			denyContext(() => false, { gitDirs: [`${home}/repo/.git`, `${home}/repo/bare.git`] }),
+		);
+		expect(denyWrite.sort()).toEqual([`${home}/repo/.git/hooks`, `${home}/repo/bare.git/hooks`]);
 	});
 
 	it("write-denies /tmp/claude when it exists, since srt always binds it writable", () => {
@@ -103,7 +111,8 @@ describe("deny lists", () => {
 		tags: ["conformance"],
 	}, () => {
 		const sandbox = sandboxPaths(home, "s");
-		const { denyWrite } = computeDenies(denyContext(() => false, { sandbox, writableRoots: [sandbox.userCache] }));
+		// The session creates each of them at start, so they exist when a wrap computes its denies.
+		const { denyWrite } = computeDenies(denyContext(() => true, { sandbox, writableRoots: [sandbox.userCache] }));
 		const c = sandbox.userCache;
 		expect(denyWrite).toEqual(
 			expect.arrayContaining([

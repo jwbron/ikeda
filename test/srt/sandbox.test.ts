@@ -1,7 +1,7 @@
 // P2a's conformance tests against a real srt (docs/plan.md P2a, G-2a.1), with pi in memory, ikeda loaded, and the faux
 // model issuing the bash calls, under a fake home outside `/tmp`. Every outcome is checked on the host where it can be.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
@@ -305,6 +305,8 @@ describe("cleanup", () => {
 		const session = h.runtime.sandbox();
 		if (!session) throw new Error("no sandbox");
 		const issued = session.ledger.issued;
+		// The file worker holds one count for its life.
+		const outstanding = session.ledger.outstanding;
 		await run(h, "exit 3");
 		const [timedOut] = await modelBash(h, { command: "sleep 5", timeout: 1 });
 		expect(timedOut?.text).toMatch(/timed out/i);
@@ -313,22 +315,43 @@ describe("cleanup", () => {
 		await expect(run(h, "sleep 5", controller.signal)).rejects.toThrow();
 		await expect(run(h, "echo NEVER_SPAWN")).rejects.toThrow("not spawned");
 		expect(session.ledger.issued - issued).toBe(4);
-		expect(session.ledger.outstanding).toBe(0);
+		expect(session.ledger.outstanding).toBe(outstanding);
 	});
 
 	it("keeps a running command's deny when another command ends (G-0.9 S5 and S6)", conformance, async () => {
-		const h = await active({
-			policy: (home) => `{ "denyWrite": [${JSON.stringify(join(home, "proj", "denied-stub"))}] }`,
-		});
-		const stub = join(h.project, "denied-stub");
-		const long = run(h, `sleep 1.5; echo escaped > ${stub}; echo wrote=$?`);
+		// The one absent deny still passed: a git directory's hooks, whose placeholder git ignores.
+		const h = await active();
+		const hook = join(h.project, ".git/hooks/pre-commit");
+		const long = run(
+			h,
+			`sleep 1.5; mkdir -p ${join(h.project, ".git/hooks")} 2>&1; echo escaped > ${hook}; echo wrote=$?`,
+		);
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		await run(h, "true");
 		const { output } = await long;
 		expect(output).not.toContain("wrote=0");
-		expect(existsSync(stub) ? readFileSync(stub, "utf8") : "").not.toContain("escaped");
-		expect(existsSync(stub)).toBe(false);
+		expect(existsSync(hook) ? readFileSync(hook, "utf8") : "").not.toContain("escaped");
 	});
+
+	it(
+		"puts no placeholder in the working tree, during or after a command, while the file worker runs",
+		conformance,
+		async () => {
+			const h = await active({
+				policy: (home) => `{ "denyWrite": [${JSON.stringify(join(home, "proj", "denied-stub"))}] }`,
+			});
+			const stub = join(h.project, "denied-stub");
+			expect(h.runtime.sandbox()?.files.running).toBeDefined();
+			const before = readdirSync(h.project).sort();
+			const long = run(h, "sleep 1");
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(existsSync(stub)).toBe(false);
+			await long;
+			await run(h, "true");
+			expect(existsSync(stub)).toBe(false);
+			expect(readdirSync(h.project).sort()).toEqual(before);
+		},
+	);
 
 	it("leaves no surviving process after an abort", conformance, async () => {
 		const h = await active();

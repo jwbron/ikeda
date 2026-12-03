@@ -5,7 +5,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { sandboxPolicy } from "../../src/pi/deps.ts";
 import { localExec } from "../../src/pi/sandbox.ts";
-import { SandboxSession } from "../../src/sandbox/session.ts";
+import { SandboxSession, type SandboxSessionDeps } from "../../src/sandbox/session.ts";
 import type { NetworkSettings, SandboxBackend } from "../../src/sandbox/srt.ts";
 import type { HarnessOptions } from "./harness.ts";
 
@@ -61,7 +61,12 @@ export class FakeBackend implements SandboxBackend {
 }
 
 /** A harness sandbox option with a fake backend. The backend is returned for assertions. */
-export function fakeSandbox(): { backend: FakeBackend; sandbox: NonNullable<HarnessOptions["sandbox"]> } {
+export function fakeSandbox(
+	options: { fileWorker?: boolean; workerSettings?: SandboxSessionDeps["fileWorker"] } = {},
+): {
+	backend: FakeBackend;
+	sandbox: NonNullable<HarnessOptions["sandbox"]>;
+} {
 	const backend = new FakeBackend();
 	return {
 		backend,
@@ -92,6 +97,10 @@ export function fakeSandbox(): { backend: FakeBackend; sandbox: NonNullable<Harn
 				audit: request.audit,
 				processTable: { withMarker: () => [], kill: () => undefined, pause: async () => undefined },
 				skipCanary: true,
+				// The worker runs unsandboxed here (the fake wrap returns the command as is). Tests that call a file tool
+				// ask for it.
+				skipFileWorker: !options.fileWorker,
+				...(options.workerSettings ? { fileWorker: options.workerSettings } : {}),
 			});
 		},
 	};
