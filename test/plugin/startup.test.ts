@@ -6,8 +6,8 @@ import { STATUS_KEY } from "../../src/pi/extension.ts";
 import { type Harness, type HarnessOptions, startHarness, toolResults } from "./harness.ts";
 
 let harness: Harness | undefined;
-afterEach(() => {
-	harness?.dispose();
+afterEach(async () => {
+	await harness?.dispose();
 	harness = undefined;
 });
 

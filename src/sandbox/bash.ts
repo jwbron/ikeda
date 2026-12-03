@@ -1,0 +1,286 @@
+// Every shell command inside srt (docs/plan.md P2a `sandbox/bash.ts`, design "Shell commands inside srt", G-0.6).
+//
+// pi's bash tool is rebuilt per call in `src/pi/sandbox.ts` with `exposeSessionEnvironment: false` and operations
+// whose `exec` is `SandboxRunner.exec`, bound to that call's id. The wrap happens there because pi's spawn hook is
+// synchronous and srt's wrap is not (G-0.6). Each wrap passes the full profile, since srt's per-wrap configuration
+// replaces its settings field by field, and is recorded as `{ toolCallId, profileHash }`. A bash result with no record
+// closes the session (`src/pi/sandbox.ts`).
+//
+// srt's cleanup runs exactly once for each wrap that counted, in a `finally` around the exec, also when the command
+// is never spawned, never for a wrap that threw, and never an extra time (G-0.9, `cleanup.ts`).
+//
+// srt hands the command pi's whole environment unless given one (G-0.10 review), so the exec always passes exactly
+// the allowlist below. srt adds its own proxy and trust variables inside the sandbox with bwrap's `--setenv`.
+
+import { randomBytes } from "node:crypto";
+import { posix } from "node:path";
+import type { Json } from "../audit/log.ts";
+import type { SandboxPaths } from "../paths/lists.ts";
+import { isSecretName } from "../startup/secret-names.ts";
+import { type CleanupLedger, type KillRecord, MARKER_NAME } from "./cleanup.ts";
+import { type Profile, ProfileError, type ProfileKind, profileHash } from "./profiles.ts";
+import type { SandboxBackend } from "./srt.ts";
+
+/** Names passed through from pi's environment when set, besides `LC_*` and the policy's `envAllow`. */
+export const PASSED_NAMES = ["PATH", "HOME", "USER", "LANG", "TERM", "SHELL", "TZ", "EDITOR", "PAGER"] as const;
+
+/** Toolchain cache variables, each a directory under `${userCache}`. */
+export const CACHE_DIRS: Readonly<Record<string, string>> = {
+	XDG_CACHE_HOME: "xdg",
+	npm_config_cache: "npm",
+	pnpm_config_store_dir: "pnpm-store",
+	YARN_CACHE_FOLDER: "yarn",
+	GOMODCACHE: "go/mod",
+	GOCACHE: "go/build",
+	CARGO_HOME: "cargo",
+	PIP_CACHE_DIR: "pip",
+	UV_CACHE_DIR: "uv",
+	GRADLE_USER_HOME: "gradle",
+	// go's default GOPATH is ~/go, and its env file is under ~/.config/go, both outside the writable roots. GOENV is
+	// a file, write-denied (`CACHE_CONFIG` in `paths/lists.ts`), so `go env -w` cannot change later builds.
+	GOPATH: "go/path",
+	GOENV: "go/env",
+};
+
+/** The sandbox's XDG_RUNTIME_DIR: a mode 0700 directory under the session temp directory. */
+export const sessionRuntimeDir = (sessionTmp: string): string => posix.join(sessionTmp, "runtime");
+
+/** Names ikeda itself sets in the sandbox environment. */
+export const SET_NAMES = [
+	MARKER_NAME,
+	"NODE_USE_ENV_PROXY",
+	"TMPDIR",
+	"TMP",
+	"TEMP",
+	"XDG_STATE_HOME",
+	"XDG_DATA_HOME",
+	"XDG_RUNTIME_DIR",
+	"MAVEN_OPTS",
+	"GOTELEMETRY",
+	...Object.keys(CACHE_DIRS),
+] as const;
+
+/**
+ * The names of `envAllow` that may pass. A secret-pattern name never enters the sandbox, whatever the policy says
+ * (a tightening over the plan's list: R-5 keeps credentials out of the sandbox).
+ */
+export const passableEnvAllow = (envAllow: readonly string[]): string[] =>
+	envAllow.filter((name) => !isSecretName(name));
+
+/** The sandbox environment: exactly the allowlist, the marker, and ikeda's settings. */
+export function sandboxEnv(
+	host: Readonly<Record<string, string | undefined>>,
+	options: { envAllow: readonly string[]; paths: SandboxPaths; marker: string },
+): Record<string, string> {
+	const env: Record<string, string> = {};
+	const pass = new Set<string>([...PASSED_NAMES, ...passableEnvAllow(options.envAllow)]);
+	for (const [name, value] of Object.entries(host)) {
+		if (value === undefined) continue;
+		if (pass.has(name) || (name.startsWith("LC_") && !isSecretName(name))) env[name] = value;
+	}
+	const { sessionTmp, userCache, userState } = options.paths;
+	env[MARKER_NAME] = options.marker;
+	// node's fetch ignores the proxy variables without it (G-0.7), and srt sets it on windows only.
+	env.NODE_USE_ENV_PROXY = "1";
+	env.TMPDIR = sessionTmp;
+	env.TMP = sessionTmp;
+	env.TEMP = sessionTmp;
+	env.XDG_STATE_HOME = userState;
+	env.XDG_DATA_HOME = posix.join(userState, "data");
+	// Per session, never the host's or another session's (G-0.11, G-0.12 orchestrator decision).
+	env.XDG_RUNTIME_DIR = sessionRuntimeDir(sessionTmp);
+	for (const [name, dir] of Object.entries(CACHE_DIRS)) env[name] = posix.join(userCache, dir);
+	env.MAVEN_OPTS = `-Dmaven.repo.local=${posix.join(userCache, "m2")}`;
+	env.GOTELEMETRY = "off";
+	return env;
+}
+
+/** The names the sandbox may show: what `sandboxEnv` can produce, plus what srt sets and what a shell sets itself. */
+export const SHELL_SET_NAMES = ["PWD", "OLDPWD", "SHLVL", "_"] as const;
+
+export function allowedNames(envAllow: readonly string[], srtSet: readonly string[]): (name: string) => boolean {
+	const fixed = new Set<string>([
+		...PASSED_NAMES,
+		...passableEnvAllow(envAllow),
+		...SET_NAMES,
+		...srtSet,
+		...SHELL_SET_NAMES,
+	]);
+	return (name) => fixed.has(name) || name.startsWith("LC_");
+}
+
+export interface ExecOptions {
+	onData: (data: Buffer) => void;
+	signal?: AbortSignal;
+	timeout?: number;
+	env?: NodeJS.ProcessEnv;
+}
+
+/** pi's local shell execution (`createLocalBashOperations().exec`), injected from `src/pi`. */
+export type LocalExec = (command: string, cwd: string, options: ExecOptions) => Promise<{ exitCode: number | null }>;
+
+export interface WrapRecord {
+	toolCallId: string;
+	profileHash: string;
+	kind: ProfileKind;
+	/** srt's names for the variables it set in this wrap (`--setenv`). */
+	srtSet: string[];
+	exitCode?: number | null;
+}
+
+export interface RunnerDeps {
+	backend: SandboxBackend;
+	ledger: CleanupLedger;
+	localExec: LocalExec;
+	/** The current profile of a kind. Waits for the first index build. Runs the host-side prewrap. */
+	profile: (kind: ProfileKind, widen?: readonly string[]) => Promise<Profile>;
+	env: (marker: string) => Record<string, string>;
+	killTree: (record: KillRecord) => Promise<boolean>;
+	/** Closes the session. */
+	close: (reason: string) => void;
+	audit: (kind: string, data: Record<string, Json>) => void;
+	/** srt's names for its own variables, read from a wrapped command. */
+	srtSetNames: (wrapped: string) => string[];
+	newMarker?: () => string;
+}
+
+const isAbort = (error: unknown, signal: AbortSignal | undefined): boolean =>
+	signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+
+export const CLOSED_MESSAGE = "ikeda: the session is closed, so this command did not run";
+
+export class SandboxRunner {
+	readonly records = new Map<string, WrapRecord>();
+	private readonly deps: RunnerDeps;
+	private readonly running = new Set<AbortController>();
+	private closed = false;
+
+	constructor(deps: RunnerDeps) {
+		this.deps = deps;
+	}
+
+	/** Commands started and not finished, queued ones included. */
+	get active(): number {
+		return this.running.size;
+	}
+
+	/** Aborts every command, running or queued, which kills its tree (G-0.9). Used when the session closes. */
+	abortAll(): void {
+		for (const controller of this.running) controller.abort();
+	}
+
+	/** Refuses every later command and aborts every started one. A command queued at the close never runs. */
+	close(): void {
+		this.closed = true;
+		this.abortAll();
+	}
+
+	private refuseIfClosed(): void {
+		if (this.closed) throw new Error(CLOSED_MESSAGE);
+	}
+
+	/** Runs one command in a fresh wrap. `id` is the tool call id, or a generated one for `!` commands. */
+	async exec(
+		id: string,
+		command: string,
+		cwd: string,
+		options: ExecOptions,
+		kind: ProfileKind = "narrow",
+		widen?: readonly string[],
+	): Promise<{ exitCode: number | null }> {
+		const { deps } = this;
+		this.refuseIfClosed();
+		// Registered before the first await, so a close while the command waits for its profile or wrap aborts it.
+		const own = new AbortController();
+		this.running.add(own);
+		const signal = options.signal ? AbortSignal.any([options.signal, own.signal]) : own.signal;
+		let release: ReturnType<CleanupLedger["counted"]> | undefined;
+		let marker: string | undefined;
+		let record: WrapRecord | undefined;
+		try {
+			let profile: Profile;
+			try {
+				profile = await deps.profile(kind, widen);
+			} catch (error) {
+				// A refused widening is the caller's mistake, not a broken sandbox.
+				if (!(error instanceof ProfileError))
+					deps.close(`sandbox profile unavailable: ${error instanceof Error ? error.message : String(error)}`);
+				throw error;
+			}
+			this.refuseIfClosed();
+			if (!deps.backend.alive()) {
+				deps.close("the srt SandboxManager was lost");
+				throw new Error("ikeda: the sandbox is gone, so the session is closed");
+			}
+			let wrapped: string;
+			try {
+				wrapped = await deps.backend.wrap(command, profile, signal, id);
+			} catch (error) {
+				// A wrap that threw gave its count back itself (G-0.9 S3), so there is nothing to clean up.
+				if (!isAbort(error, signal) && !this.closed)
+					deps.close(`srt could not wrap a command: ${error instanceof Error ? error.message : String(error)}`);
+				if (this.closed) throw new Error(CLOSED_MESSAGE);
+				throw error;
+			}
+			// From here the wrap counts, and the finally below gives the count back exactly once (or holds it).
+			release = deps.ledger.counted(id);
+			// A wrap that finished after the close is never run. Its count goes back like any never-run wrap's.
+			this.refuseIfClosed();
+			signal.throwIfAborted();
+			record = { toolCallId: id, profileHash: profileHash(profile), kind, srtSet: deps.srtSetNames(wrapped) };
+			this.records.set(id, record);
+			marker = (deps.newMarker ?? (() => randomBytes(16).toString("hex")))();
+			const result = await deps.localExec(wrapped, cwd, { ...options, signal, env: deps.env(marker) });
+			record.exitCode = result.exitCode;
+			return result;
+		} finally {
+			this.running.delete(own);
+			if (release) await this.finish(id, release, marker, record, kind);
+		}
+	}
+
+	/**
+	 * After a counted wrap: kill what is left of the command, then give the count back. When the kill fails or throws,
+	 * the count is held for good (srt's cleanup would remove mount points a survivor may still use) and the session
+	 * closes. The wrap is audited either way.
+	 */
+	private async finish(
+		id: string,
+		release: ReturnType<CleanupLedger["counted"]>,
+		marker: string | undefined,
+		record: WrapRecord | undefined,
+		kind: ProfileKind,
+	): Promise<void> {
+		const { deps } = this;
+		let failure: string | undefined;
+		if (marker !== undefined) {
+			try {
+				if (!(await deps.killTree({ marker }))) failure = `a sandboxed process of ${id} survived three kill attempts`;
+			} catch (error) {
+				failure = `the process tree of ${id} could not be killed: ${error instanceof Error ? error.message : String(error)}`;
+			}
+		}
+		if (failure === undefined) release.release();
+		else deps.close(failure);
+		if (record)
+			deps.audit("wrap", {
+				toolCallId: id,
+				profileHash: record.profileHash,
+				profile: kind,
+				exitCode: record.exitCode ?? null,
+			});
+	}
+}
+
+/** Output that suggests the sandbox refused something. */
+const REFUSAL =
+	/Read-only file system|Permission denied|Operation not permitted|blocked-by-sandbox-runtime|ikeda refused/;
+
+export const PARTIAL_EFFECTS_HINT =
+	"ikeda: the sandbox refused part of this command, which may have had partial effects before the refusal. " +
+	"Check what it changed before rerunning it. Writes outside the allowed directories need widening, which arrives with the judge.";
+
+/** The hint to append to a failed command's output, or undefined when nothing suggests a refusal. */
+export function refusalHint(output: string, exitCode: number | null): string | undefined {
+	return exitCode !== 0 && REFUSAL.test(output) ? PARTIAL_EFFECTS_HINT : undefined;
+}

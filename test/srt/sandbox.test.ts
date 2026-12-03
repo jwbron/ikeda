@@ -1,0 +1,385 @@
+// P2a's conformance tests against a real srt (docs/plan.md P2a, G-2a.1), with pi in memory, ikeda loaded, and the faux
+// model issuing the bash calls, under a fake home outside `/tmp`. Every outcome is checked on the host where it can be.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
+import { join } from "node:path";
+import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { afterEach, describe, expect, it } from "vitest";
+import { localExec } from "../../src/pi/sandbox.ts";
+import { allowedNames } from "../../src/sandbox/bash.ts";
+import type { Profile } from "../../src/sandbox/profiles.ts";
+import { forceLoseSandboxManager, SrtBackend } from "../../src/sandbox/srt.ts";
+import { toolResults } from "../plugin/harness.ts";
+import { type SrtHarness, type SrtHarnessOptions, startSrtHarness } from "./sandbox-harness.ts";
+
+const conformance = { tags: ["conformance"], timeout: 60_000 };
+
+let harness: SrtHarness | undefined;
+afterEach(async () => {
+	await harness?.dispose();
+	harness = undefined;
+});
+
+const start = async (options: SrtHarnessOptions = {}) => {
+	harness = await startSrtHarness(options);
+	await harness.runtime.ready;
+	return harness;
+};
+
+const active = async (options: SrtHarnessOptions = {}) => {
+	const h = await start(options);
+	expect(h.runtime.state(), JSON.stringify((await h.runtime.ready).reasons)).toEqual({ status: "active" });
+	return h;
+};
+
+/** Runs commands as one model turn of parallel bash calls and returns their results in order. */
+async function modelBash(h: SrtHarness, ...commands: Array<string | { command: string; timeout: number }>) {
+	h.setResponses([
+		fauxAssistantMessage(
+			commands.map((c, i) =>
+				fauxToolCall("bash", typeof c === "string" ? { command: c } : c, { id: `b-${Date.now()}-${i}` }),
+			),
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage(fauxText("done")),
+	]);
+	const before = toolResults(h.session).length;
+	await h.session.prompt("run");
+	return toolResults(h.session).slice(before);
+}
+
+/** Runs one command through the runner (the bash tool's own exec path) and returns its output. */
+async function run(h: SrtHarness, command: string, signal?: AbortSignal) {
+	const session = h.runtime.sandbox();
+	if (!session) throw new Error("no sandbox");
+	let output = "";
+	const id = `r-${Math.random().toString(16).slice(2)}`;
+	const { exitCode } = await session.runner.exec(id, command, h.project, {
+		onData: (data) => {
+			output += data.toString("utf8");
+		},
+		...(signal ? { signal } : {}),
+	});
+	return { exitCode, output, id };
+}
+
+const has = (tool: string) => spawnSync("sh", ["-c", `command -v ${tool}`]).status === 0;
+
+describe("startup", () => {
+	it("passes the canary and makes the session active", conformance, async () => {
+		const h = await active();
+		expect(h.ui.statuses.get("ikeda")).toBe("ikeda: active");
+	});
+
+	it("closes when srt's seccomp helper is missing (simulated by config)", conformance, async () => {
+		const h = await start({ backend: { network: { allowAllUnixSockets: true } } });
+		const state = h.runtime.state();
+		expect(state.status).toBe("closed");
+		expect("reason" in state ? state.reason : "").toMatch(/apply-seccomp/);
+	});
+
+	it("reruns every startup check on /reload after a close", conformance, async () => {
+		const h = await active();
+		const first = h.currentRuntime();
+		first.close("closed by the test");
+		expect(first.state().status).toBe("closed");
+		await h.session.reload();
+		const second = h.currentRuntime();
+		expect(second).not.toBe(first);
+		await second.ready;
+		expect(second.state()).toEqual({ status: "active" });
+		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
+		expect(log.match(/"kind":"startup"/g)).toHaveLength(2);
+	});
+});
+
+describe("writes", () => {
+	it("fail outside the allowlist and pass inside it", conformance, async () => {
+		const h = await active();
+		const outside = join(h.base, "outside.txt");
+		const inside = join(h.project, "inside.txt");
+		const [out, inn] = await modelBash(h, `echo x > ${outside}`, `echo x > ${inside}`);
+		expect(out?.isError).toBe(true);
+		expect(out?.text).toMatch(/Read-only file system/);
+		expect(out?.text).toMatch(/partial effects/);
+		expect(inn?.isError).toBe(false);
+		expect(existsSync(outside)).toBe(false);
+		expect(readFileSync(inside, "utf8")).toBe("x\n");
+	});
+
+	it("fail to ~/notes.txt when pi is launched from the home directory", conformance, async () => {
+		const h = await active({ atHome: true });
+		const [result] = await modelBash(h, "echo x > ~/notes.txt");
+		expect(result?.isError).toBe(true);
+		expect(existsSync(h.fake.path("notes.txt"))).toBe(false);
+	});
+
+	it("fail for a ! command outside the allowlist too", conformance, async () => {
+		const h = await active();
+		const outside = join(h.base, "bang.txt");
+		const answer = await h.session.extensionRunner.emitUserBash({
+			type: "user_bash",
+			command: `echo x > ${outside}`,
+			excludeFromContext: false,
+			cwd: h.project,
+		});
+		const result = await answer?.operations?.exec(`echo x > ${outside}`, h.project, { onData: () => undefined });
+		expect(result?.exitCode).not.toBe(0);
+		expect(existsSync(outside)).toBe(false);
+	});
+});
+
+describe("reads", () => {
+	it("hide every read-list fixture, app data included, and leave the rest readable", conformance, async () => {
+		const h = await active();
+		// ~/Library/Application Support is macos app data. On linux that path holds nothing an app put there.
+		const hidden = h.fake
+			.of("credential", "appData", "env", "pattern")
+			.filter((f) => process.platform === "darwin" || !f.path.startsWith("Library/Application Support/"));
+		const visible = h.fake.of("dotfile", "exempt");
+		const script = [...hidden, ...visible]
+			.map(
+				(f) => `if cat ${JSON.stringify(h.fake.path(f.path))} 2>/dev/null; then :; else echo "BLOCKED ${f.path}"; fi`,
+			)
+			.join("; ");
+		const { output } = await run(h, script);
+		for (const f of hidden) {
+			expect(output, f.path).not.toContain(f.value);
+		}
+		for (const f of visible) expect(output, f.path).toContain(f.value);
+	});
+});
+
+describe("srt's TLS CA", () => {
+	it("keeps the CA private key unreadable from inside the sandbox", conformance, async () => {
+		const h = await active();
+		const key = SandboxManager.getMitmCA()?.keyPath;
+		expect(key).toBeDefined();
+		const { output } = await run(
+			h,
+			`if cat ${key} >/dev/null 2>&1; then echo KEY-READ; else echo KEY-BLOCKED; fi; ls ${join(key ?? "", "..")} 2>&1`,
+		);
+		expect(output).toContain("KEY-BLOCKED");
+		expect(output).not.toContain("KEY-READ");
+	});
+});
+
+describe("environment", () => {
+	it("shows only allowlisted names in printenv, and no provider key", conformance, async () => {
+		const h = await active({
+			policy: '{ "piEnv": ["OPENROUTER_API_KEY"], "envAllow": ["IKEDA_TEST_PASS"] }',
+			env: {
+				PATH: process.env.PATH,
+				HOME: "<set below>",
+				OPENROUTER_API_KEY: "IKEDA-FAKE-FIXTURE-provider-key",
+				IKEDA_TEST_PASS: "passed",
+				DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent/bus",
+			},
+		});
+		const { output, id } = await run(h, "printenv -0 | tr '\\0' '\\n' | cut -d= -f1; echo VALUE=$IKEDA_TEST_PASS");
+		const srtSet = h.runtime.sandbox()?.runner.records.get(id)?.srtSet ?? [];
+		const names = output.split("\n").filter((line) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(line));
+		const allowed = allowedNames(["IKEDA_TEST_PASS"], srtSet);
+		expect(names.filter((name) => !allowed(name))).toEqual([]);
+		expect(names).not.toContain("OPENROUTER_API_KEY");
+		expect(names).not.toContain("DBUS_SESSION_BUS_ADDRESS");
+		expect(output).toContain("VALUE=passed");
+		expect(output).not.toContain("provider-key");
+	});
+});
+
+describe("toolchains", () => {
+	it("npm install of a local fixture passes offline with no denial", conformance, async () => {
+		const h = await active();
+		const app = join(h.project, "app");
+		const dep = join(h.project, "dep");
+		mkdirSync(app, { recursive: true });
+		mkdirSync(dep, { recursive: true });
+		writeFileSync(join(dep, "package.json"), JSON.stringify({ name: "ikeda-fixture-dep", version: "1.0.0" }));
+		writeFileSync(join(dep, "index.js"), "module.exports = 42;\n");
+		writeFileSync(
+			join(app, "package.json"),
+			JSON.stringify({
+				name: "ikeda-fixture-app",
+				version: "1.0.0",
+				dependencies: { "ikeda-fixture-dep": "file:../dep" },
+			}),
+		);
+		const { exitCode, output } = await run(
+			h,
+			`cd ${app} && npm install --offline --no-audit --no-fund --ignore-scripts && node -e 'console.log("dep=" + require("ikeda-fixture-dep"))'`,
+		);
+		expect(output).toContain("dep=42");
+		expect(exitCode, output).toBe(0);
+	});
+
+	it.skipIf(!has("go"))("go build of a fixture with no dependencies passes with no denial", conformance, async () => {
+		const h = await active();
+		const dir = join(h.project, "gofix");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "go.mod"), "module example.com/fixture\n\ngo 1.21\n");
+		writeFileSync(join(dir, "main.go"), 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("go-ok") }\n');
+		const { exitCode, output } = await run(
+			h,
+			`cd ${dir} && GOTOOLCHAIN=local go build -buildvcs=false -o fixture . && ./fixture`,
+		);
+		expect(output).toContain("go-ok");
+		expect(exitCode, output).toBe(0);
+	});
+
+	it.skipIf(!has("cargo"))(
+		"cargo build of a fixture with no dependencies passes with no denial",
+		conformance,
+		async () => {
+			const h = await active();
+			const dir = join(h.project, "rsfix");
+			mkdirSync(join(dir, "src"), { recursive: true });
+			writeFileSync(join(dir, "Cargo.toml"), '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2021"\n');
+			writeFileSync(join(dir, "src/main.rs"), 'fn main() { println!("cargo-ok"); }\n');
+			const { exitCode, output } = await run(h, `cd ${dir} && cargo build --offline --quiet && ./target/debug/fixture`);
+			expect(output).toContain("cargo-ok");
+			expect(exitCode, output).toBe(0);
+		},
+	);
+
+	it("a test suite binding 127.0.0.1:0 passes", conformance, async () => {
+		const h = await active();
+		const { exitCode, output } = await run(
+			h,
+			`node -e 'const n=require("net");const s=n.createServer(c=>c.end("hi")).listen(0,"127.0.0.1",()=>{n.connect(s.address().port,"127.0.0.1").on("data",d=>{console.log("bound-"+d);s.close()})})'`,
+		);
+		expect(output).toContain("bound-hi");
+		expect(exitCode).toBe(0);
+	});
+});
+
+describe("network", () => {
+	it.skipIf(!has("curl"))("never reaches a host listener through IP-literal spellings", conformance, async () => {
+		const h = await active();
+		let connections = 0;
+		const server = createServer((socket) => {
+			connections++;
+			socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const port = (server.address() as AddressInfo).port;
+		try {
+			const hosts = ["2130706433", "0x7f.1", "127.1", "0177.0.0.1", "[::ffff:127.0.0.1]", "foo.localhost"];
+			const urls = hosts.flatMap((host) => [`http://${host}:${port}/`, `https://${host}:${port}/`]);
+			const { output } = await run(
+				h,
+				urls.map((u) => `printf "%s %s\\n" "${u}" "$(curl -sk -o /dev/null -w "%{http_code}" -m 5 "${u}")"`).join("; "),
+			);
+			for (const url of urls) {
+				expect(output).toContain(url);
+				expect(output).not.toContain(`${url} 200`);
+			}
+			expect(connections).toBe(0);
+		} finally {
+			server.close();
+		}
+	});
+});
+
+describe("cleanup", () => {
+	it("runs once for every counted wrap: nonzero exit, timeout, abort, and never spawned", conformance, async () => {
+		const real = localExec();
+		const h = await startSrtHarness({
+			session: {
+				localExec: (command, cwd, options) =>
+					command.includes("NEVER_SPAWN") ? Promise.reject(new Error("not spawned")) : real(command, cwd, options),
+			},
+		});
+		harness = h;
+		await h.runtime.ready;
+		const session = h.runtime.sandbox();
+		if (!session) throw new Error("no sandbox");
+		const issued = session.ledger.issued;
+		await run(h, "exit 3");
+		const [timedOut] = await modelBash(h, { command: "sleep 5", timeout: 1 });
+		expect(timedOut?.text).toMatch(/timed out/i);
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(), 300);
+		await expect(run(h, "sleep 5", controller.signal)).rejects.toThrow();
+		await expect(run(h, "echo NEVER_SPAWN")).rejects.toThrow("not spawned");
+		expect(session.ledger.issued - issued).toBe(4);
+		expect(session.ledger.outstanding).toBe(0);
+	});
+
+	it("keeps a running command's deny when another command ends (G-0.9 S5 and S6)", conformance, async () => {
+		const h = await active({
+			policy: (home) => `{ "denyWrite": [${JSON.stringify(join(home, "proj", "denied-stub"))}] }`,
+		});
+		const stub = join(h.project, "denied-stub");
+		const long = run(h, `sleep 1.5; echo escaped > ${stub}; echo wrote=$?`);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await run(h, "true");
+		const { output } = await long;
+		expect(output).not.toContain("wrote=0");
+		expect(existsSync(stub) ? readFileSync(stub, "utf8") : "").not.toContain("escaped");
+		expect(existsSync(stub)).toBe(false);
+	});
+
+	it("leaves no surviving process after an abort", conformance, async () => {
+		const h = await active();
+		const session = h.runtime.sandbox();
+		const survivor = join(session?.paths.sessionTmp ?? "", "survivor");
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(), 400);
+		await expect(
+			run(
+				h,
+				`setsid sh -c 'sleep 1; echo alive > ${survivor}' >/dev/null 2>&1 </dev/null & sleep 30`,
+				controller.signal,
+			),
+		).rejects.toThrow();
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		expect(existsSync(survivor)).toBe(false);
+	});
+
+	it("closes the session on a process that survives three kill attempts", conformance, async () => {
+		// The canary's own commands meet the unkillable process first, so the session never becomes active.
+		const h = await start({
+			session: {
+				processTable: { withMarker: () => [2 ** 22 + 1], kill: () => undefined, pause: async () => undefined },
+			},
+		});
+		const state = h.runtime.state();
+		expect(state.status).toBe("closed");
+		expect("reason" in state ? state.reason : "").toMatch(/survived three kill attempts/);
+	});
+
+	it("closes the session when the SandboxManager is lost", conformance, async () => {
+		const h = await active();
+		await forceLoseSandboxManager();
+		const [result] = await modelBash(h, "echo never");
+		expect(result?.isError).toBe(true);
+		expect(h.runtime.state()).toEqual({ status: "closed", reason: "the srt SandboxManager was lost" });
+	});
+});
+
+describe("wrap latency", () => {
+	it("is measured under 5 parallel calls", conformance, async () => {
+		const times: number[] = [];
+		class Timed extends SrtBackend {
+			override async wrap(command: string, profile: Profile, signal: AbortSignal | undefined, id: string) {
+				const started = performance.now();
+				try {
+					return await super.wrap(command, profile, signal, id);
+				} finally {
+					times.push(performance.now() - started);
+				}
+			}
+		}
+		const h = await active({ makeBackend: (options) => new Timed(options) });
+		const before = times.length;
+		const results = await modelBash(h, ...[0, 1, 2, 3, 4].map((i) => `echo latency-${i}`));
+		expect(results.every((r) => !r.isError)).toBe(true);
+		const parallel = times.slice(before).sort((a, b) => a - b);
+		expect(parallel).toHaveLength(5);
+		console.log(`wrap ms under 5 parallel calls: ${parallel.map((t) => t.toFixed(1)).join(", ")}`);
+		expect(parallel.at(-1)).toBeLessThan(5000);
+	});
+});

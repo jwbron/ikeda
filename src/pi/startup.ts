@@ -1,6 +1,8 @@
-// The startup checks (docs/design.md "Fail closed"), in P1: the pi version, the policy files, and pi's environment.
-// The sandbox does not exist yet, so the session always ends closed with "sandbox not built". The first reason to
-// close is the one the footer shows, and every reason is logged.
+// The startup checks (docs/design.md "Fail closed"): the pi version, the policy files, and pi's environment, then the
+// sandbox (srt, its helpers, the flag probe, and the canary, `src/sandbox/session.ts`). The sandbox starts only when
+// every earlier check passed. Without a sandbox starter (tests that do not exercise it) the session closes with
+// "sandbox not built". The first reason to close is the one the footer shows, and every reason is logged. The ready
+// file is written after the sandbox phase, so the launcher's 10 s watchdog covers it.
 import { type AuditFs, type AuditLog, createAuditLog } from "../audit/log.ts";
 import { type Exists, type LoadedPolicy, loadPolicy, type ReadText } from "../policy/load.ts";
 import { environmentProblems } from "../startup/env.ts";
@@ -37,7 +39,20 @@ export interface StartupResult {
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export function runStartup(deps: StartupDeps, nonce: string | undefined): StartupResult {
+/** What the earlier checks found, handed to the sandbox phase. */
+export interface Checks {
+	policy: LoadedPolicy;
+	audit: AuditLog | undefined;
+}
+
+/** Starts the sandbox and returns every reason it found to close. A throw counts as one. */
+export type SandboxStarter = (checks: Checks) => Promise<string[]>;
+
+export async function runStartup(
+	deps: StartupDeps,
+	nonce: string | undefined,
+	startSandbox?: SandboxStarter,
+): Promise<StartupResult> {
 	const reasons: string[] = [];
 	const close = (reason: string) => reasons.push(reason);
 
@@ -73,7 +88,16 @@ export function runStartup(deps: StartupDeps, nonce: string | undefined): Startu
 
 	for (const problem of environmentProblems(deps.env, policy?.user.piEnv ?? [])) close(`environment: ${problem}`);
 
-	close(SANDBOX_NOT_BUILT);
+	if (reasons.length === 0 && policy) {
+		if (!startSandbox) close(SANDBOX_NOT_BUILT);
+		else {
+			try {
+				for (const reason of await startSandbox({ policy, audit })) close(reason);
+			} catch (error) {
+				close(`sandbox: ${message(error)}`);
+			}
+		}
+	}
 
 	const state = reasons.reduce<SessionState>(
 		(current, reason) => reduceSession(current, { type: "close", reason }),

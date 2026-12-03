@@ -100,9 +100,18 @@ export interface FakeHome {
 	cleanup(): void;
 }
 
-export function createFakeHome(): FakeHome {
+export interface FakeHomeOptions {
+	/**
+	 * The directory to create the fake home in. Default: the temp directory. srt tests pass one outside `/tmp`, since
+	 * the read list hides the shared `/tmp` from the sandbox and every fixture there would be unreadable for that reason.
+	 */
+	base?: string;
+}
+
+export function createFakeHome(options: FakeHomeOptions = {}): FakeHome {
 	const realHome = userInfo().homedir;
-	const home = realpathSync(mkdtempSync(join(tmpdir(), "ikeda-fake-home-")));
+	const base = realpathSync(options.base ?? tmpdir());
+	const home = realpathSync(mkdtempSync(join(base, "ikeda-fake-home-")));
 	if (!relative(home, realHome).startsWith("..")) {
 		rmSync(home, { recursive: true, force: true });
 		throw new Error(`fake-home: temp directory ${home} contains the real home ${realHome}`);
@@ -150,7 +159,7 @@ export function createFakeHome(): FakeHome {
 		cleanup: () => {
 			if (cleaned) return;
 			cleaned = true;
-			if (!home.startsWith(`${realpathSync(tmpdir())}${sep}ikeda-fake-home-`)) {
+			if (!home.startsWith(`${base}${sep}ikeda-fake-home-`)) {
 				throw new Error(`fake-home: refusing to remove ${home}`);
 			}
 			rmSync(home, { recursive: true, force: true });

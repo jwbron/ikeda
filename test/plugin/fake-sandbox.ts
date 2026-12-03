@@ -1,0 +1,97 @@
+// A sandbox for the plugin layer: the real SandboxSession, runner, ledger, lists, and index, over a fake backend whose
+// wrap returns the command unchanged. Commands therefore run on the host, so plugin tests run only harmless ones
+// (echo, printf, exit) and skip the canary. The srt layer covers the real sandbox.
+import { userInfo } from "node:os";
+import { join } from "node:path";
+import { sandboxPolicy } from "../../src/pi/deps.ts";
+import { localExec } from "../../src/pi/sandbox.ts";
+import { SandboxSession } from "../../src/sandbox/session.ts";
+import type { NetworkSettings, SandboxBackend } from "../../src/sandbox/srt.ts";
+import type { HarnessOptions } from "./harness.ts";
+
+export class FakeBackend implements SandboxBackend {
+	started: NetworkSettings | undefined;
+	wraps: string[] = [];
+	cleanups = 0;
+	lost = false;
+	/** While true, wraps of tool calls wait in `queued` until `releaseWraps()`. The startup probe never waits. */
+	hold = false;
+	/** When set, wraps of tool calls reject with this error, as srt's does when bwrap cannot be set up. */
+	reject: Error | undefined;
+	queued: string[] = [];
+	private waiting: Array<() => void> = [];
+	async start(network: NetworkSettings): Promise<void> {
+		this.started = network;
+	}
+	async wrap(command: string, _profile: unknown, signal: AbortSignal | undefined, commandId: string): Promise<string> {
+		signal?.throwIfAborted();
+		const probe = commandId.startsWith("probe-");
+		if (!probe && this.reject) throw this.reject;
+		if (!probe && this.hold) {
+			this.queued.push(commandId);
+			// srt's wrap gives its count back and rejects when aborted while it works.
+			await new Promise<void>((resolve, reject) => {
+				this.waiting.push(resolve);
+				signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+			});
+		}
+		this.wraps.push(commandId);
+		// The flags the startup probe looks for, in a comment the shell ignores.
+		return `${command} # --unshare-pid --die-with-parent --unshare-net apply-seccomp --proc /proc`;
+	}
+	/** Lets every held wrap finish. */
+	releaseWraps(): void {
+		this.hold = false;
+		for (const resolve of this.waiting.splice(0)) resolve();
+	}
+	/** Resolves once a tool call's wrap is waiting. */
+	async whenQueued(count = 1): Promise<void> {
+		while (this.queued.length < count) await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	cleanup(): void {
+		this.cleanups++;
+	}
+	alive(): boolean {
+		return !this.lost;
+	}
+	caDir(): string | undefined {
+		return undefined;
+	}
+	async stop(): Promise<void> {}
+}
+
+/** A harness sandbox option with a fake backend. The backend is returned for assertions. */
+export function fakeSandbox(): { backend: FakeBackend; sandbox: NonNullable<HarnessOptions["sandbox"]> } {
+	const backend = new FakeBackend();
+	return {
+		backend,
+		sandbox: (request, where) => {
+			let cwd = where.cwd;
+			return new SandboxSession({
+				backend,
+				localExec: localExec(),
+				policy: sandboxPolicy(request.policy),
+				home: where.home,
+				platform: process.platform,
+				uid: userInfo().uid,
+				stateDir: where.stateDir,
+				piAgentDir: join(where.home, ".pi/agent"),
+				piTmpDir: join(where.home, "pi-tmp"),
+				pid: process.pid,
+				nodePath: process.execPath,
+				env: where.env,
+				launchDir: where.cwd,
+				srtEnv: {},
+				// The plugin layer never moves the test process. The anchor move is checked in the srt layer.
+				chdir: (dir) => {
+					cwd = dir;
+				},
+				cwd: () => cwd,
+				close: request.close,
+				audit: request.audit,
+				processTable: { withMarker: () => [], kill: () => undefined, pause: async () => undefined },
+				skipCanary: true,
+			});
+		},
+	};
+}

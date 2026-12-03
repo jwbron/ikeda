@@ -14,9 +14,10 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import type { IkedaDeps } from "../../src/pi/deps.ts";
+import type { IkedaDeps, SandboxRequest } from "../../src/pi/deps.ts";
 import { exists, findOnPath, isExecutable, nodeAuditFs, nodeReadyFs, readText } from "../../src/pi/deps.ts";
 import { installIkeda, type Runtime } from "../../src/pi/extension.ts";
+import type { SandboxSession } from "../../src/sandbox/session.ts";
 import { repoRoot } from "../unit/cli.ts";
 
 export const PINNED = JSON.parse(readFileSync(join(repoRoot, "pins.json"), "utf8"))[
@@ -27,6 +28,7 @@ export const PINNED = JSON.parse(readFileSync(join(repoRoot, "pins.json"), "utf8
 export interface UiRecord {
 	statuses: Map<string, string | undefined>;
 	notices: string[];
+	prompts: string[];
 }
 
 /** UI methods pi's runner may call. Each does nothing, except the recorders set in recordingUi. */
@@ -64,10 +66,14 @@ const UI_METHODS = [
  * A UI context that records statuses and notices and does nothing else. It is a plain object because pi's runner
  * copies the context with object spread.
  */
-function recordingUi(record: UiRecord): ExtensionUIContext {
+function recordingUi(record: UiRecord, inputs: string[]): ExtensionUIContext {
 	const ui: Record<string, unknown> = Object.fromEntries(UI_METHODS.map((name) => [name, () => undefined]));
 	ui.setStatus = (key: string, text: string | undefined) => record.statuses.set(key, text);
 	ui.notify = (message: string) => record.notices.push(message);
+	ui.input = async (title: string) => {
+		record.prompts.push(title);
+		return inputs.shift();
+	};
 	ui.getEditorText = () => "";
 	return ui as unknown as ExtensionUIContext;
 }
@@ -87,6 +93,27 @@ export interface HarnessOptions {
 	launchDir?: string;
 	/** The model's scripted replies. */
 	responses?: FauxResponseStep[];
+	/** An existing home directory to use instead of a fresh one (a fake home). Not removed by dispose. */
+	home?: string;
+	/** An existing project directory to use instead of a fresh one. Not removed by dispose. */
+	project?: string;
+	/** Where the temp root is made. Default: the temp directory. */
+	base?: string;
+	/** Builds the sandbox. Without one the session closes with "sandbox not built". */
+	sandbox?: (request: SandboxRequest, where: SandboxWhere) => SandboxSession;
+	/** Active tools. Default: bash. */
+	tools?: string[];
+	/** Answers for `ctx.ui.input`, in order. */
+	inputs?: string[];
+}
+
+/** Where the harness put things, for a sandbox factory. */
+export interface SandboxWhere {
+	home: string;
+	cwd: string;
+	stateDir: string;
+	agentDir: string;
+	env: Record<string, string | undefined>;
 }
 
 export interface Harness {
@@ -97,7 +124,11 @@ export interface Harness {
 	home: string;
 	cwd: string;
 	stateDir: string;
-	dispose(): void;
+	/** Replaces the model's scripted replies. */
+	setResponses(responses: FauxResponseStep[]): void;
+	/** The runtime of the extension's latest load (it changes on /reload). */
+	currentRuntime(): Runtime;
+	dispose(): Promise<void>;
 }
 
 function writeTree(root: string, files: Record<string, string>): void {
@@ -108,9 +139,9 @@ function writeTree(root: string, files: Record<string, string>): void {
 }
 
 export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
-	const root = mkdtempSync(join(tmpdir(), "ikeda-plugin-"));
-	const home = join(root, "home");
-	const project = join(root, "project");
+	const root = mkdtempSync(join(options.base ?? tmpdir(), "ikeda-plugin-"));
+	const home = options.home ?? join(root, "home");
+	const project = options.project ?? join(root, "project");
 	const cwd = join(project, options.launchDir ?? "");
 	const agentDir = join(root, "agent");
 	const stateDir = join(home, ".local/state/ikeda");
@@ -122,10 +153,12 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 	}
 	writeTree(project, options.projectFiles ?? {});
 
+	const env = options.env ?? { PATH: "/usr/bin:/bin", HOME: home };
+	const sandbox = options.sandbox;
 	const deps: IkedaDeps = {
 		piVersion: options.piVersion ?? PINNED,
 		pinsJson: () => readFileSync(join(repoRoot, "pins.json"), "utf8"),
-		env: options.env ?? { PATH: "/usr/bin:/bin", HOME: home },
+		env,
 		home,
 		cwd,
 		pid: process.pid,
@@ -139,6 +172,9 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		launcherPath: join(repoRoot, "launcher/ikeda-pi.sh"),
 		findOnPath: (name) => findOnPath(name, "/usr/bin:/bin"),
 		isExecutable,
+		...(sandbox
+			? { sandbox: (request: SandboxRequest) => sandbox(request, { home, cwd, stateDir, agentDir, env }) }
+			: {}),
 	};
 
 	const faux = fauxProvider();
@@ -177,10 +213,10 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		resourceLoader,
 		settingsManager,
 		sessionManager: SessionManager.inMemory(cwd),
-		tools: ["bash"],
+		tools: options.tools ?? ["bash"],
 	});
-	const ui: UiRecord = { statuses: new Map(), notices: [] };
-	await session.bindExtensions({ uiContext: recordingUi(ui) });
+	const ui: UiRecord = { statuses: new Map(), notices: [], prompts: [] };
+	await session.bindExtensions({ uiContext: recordingUi(ui, [...(options.inputs ?? [])]) });
 	if (!runtime) throw new Error("ikeda did not load");
 	await runtime.ready;
 
@@ -192,7 +228,10 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		home,
 		cwd,
 		stateDir,
-		dispose() {
+		setResponses: (responses) => faux.setResponses(responses),
+		currentRuntime: () => runtime as Runtime,
+		async dispose() {
+			await runtime?.shutdown();
 			session.dispose();
 			rmSync(root, { recursive: true, force: true });
 		},

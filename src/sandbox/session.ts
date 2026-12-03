@@ -1,0 +1,480 @@
+// One session's sandbox, put together from the P2a parts: the srt backend, the secret-file index, the deny lists, the
+// profiles, the runner every shell command goes through, and the startup checks (the flag probe and the canary). The
+// pi wiring lives in `src/pi/sandbox.ts`. A startup problem is returned, never swallowed, and closes the session.
+
+import { randomBytes } from "node:crypto";
+import {
+	chmodSync,
+	constants,
+	copyFileSync,
+	linkSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	rmdirSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { posix } from "node:path";
+import type { Json } from "../audit/log.ts";
+import { computeDenies } from "../paths/denies.ts";
+import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
+import {
+	CACHE_CONFIG,
+	CACHE_LINKS,
+	type ListContext,
+	pathProblems,
+	type SandboxPaths,
+	sandboxPaths,
+	unique,
+	within,
+} from "../paths/lists.ts";
+import { type LocalExec, type RunnerDeps, SandboxRunner, sandboxEnv, sessionRuntimeDir } from "./bash.ts";
+import { type CanaryHost, nodeCanaryHost, runCanary } from "./canary.ts";
+import { createCleanupLedger, type KillRecord, killCommandTree, type ProcessTable } from "./cleanup.ts";
+import {
+	type AnchorFs,
+	prepareAnchor,
+	type Settled,
+	type SettleFs,
+	settleAnchor,
+	srtTmpEnvironment,
+	staleAnchors,
+} from "./prewrap.ts";
+import { linuxLiveCwds, linuxLiveTmpDirs, linuxProcessTable } from "./proc.ts";
+import {
+	backgroundProfile,
+	narrowProfile,
+	overlapsWriteList,
+	type Profile,
+	type ProfileContext,
+	ProfileError,
+	type ProfileKind,
+	widenedProfile,
+	widenPaths,
+	writableRoots,
+} from "./profiles.ts";
+import { type SandboxBackend, srtSetNames, wrapProblems } from "./srt.ts";
+import { removeStaleCaDirs, type StaleCaFs } from "./stale-ca.ts";
+
+export interface SandboxPolicy {
+	projectRoot: string;
+	workspaces: readonly string[];
+	allowWrite: readonly string[];
+	denyWrite: readonly string[];
+	denyRead: readonly string[];
+	appDataAllow: readonly string[];
+	envAllow: readonly string[];
+	registries: readonly string[];
+	gitHosts: readonly string[];
+	deniedDomains: readonly string[];
+	credentialFiles: readonly string[];
+}
+
+export interface SandboxSessionDeps {
+	backend: SandboxBackend;
+	localExec: LocalExec;
+	policy: SandboxPolicy;
+	home: string;
+	platform: string;
+	uid: number;
+	stateDir: string;
+	piAgentDir: string;
+	/** pi's temp directory, where srt writes its CA key. */
+	piTmpDir: string;
+	pid: number;
+	nodePath: string;
+	/** pi's environment as ikeda sees it, for the passed names and the lists. */
+	env: Readonly<Record<string, string | undefined>>;
+	/** The environment srt reads in its own process (`process.env`), where `CLAUDE_CODE_TMPDIR` goes. */
+	srtEnv: Record<string, string | undefined>;
+	close: (reason: string) => void;
+	audit: (kind: string, data: Record<string, Json>) => void;
+	/** Defaults: a worker-thread walk, node's file system, /proc, the node canary host. */
+	walk?: (input: WalkInput) => Promise<WalkResult>;
+	processTable?: ProcessTable;
+	canaryHost?: CanaryHost;
+	anchorFs?: AnchorFs;
+	/** pi's launch directory, where the files pi wrote to the anchor go at shutdown. */
+	launchDir: string;
+	settleFs?: SettleFs;
+	/** The working directory of every live process, or undefined when unknown. Default: /proc on linux. */
+	liveCwds?: () => ReadonlySet<string> | undefined;
+	/** Changes pi's process into the anchor (`process.chdir`), and reads where it is (`process.cwd`). */
+	chdir?: (dir: string) => void;
+	cwd?: () => string;
+	staleCaFs?: StaleCaFs;
+	/** The TMPDIR of every live process, or undefined when unknown. Default: /proc on linux, unknown elsewhere. */
+	liveTmpDirs?: () => ReadonlySet<string> | undefined;
+	exists?: (path: string) => boolean;
+	sessionId?: string;
+	/** Skips the canary. Plugin tests with a fake backend only, never production. */
+	skipCanary?: boolean;
+}
+
+const nodeExists = (path: string): boolean => {
+	try {
+		lstatSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+export const nodeAnchorFs: AnchorFs = {
+	mkdir: (path) => mkdirSync(path, { recursive: true, mode: 0o700 }),
+	list: (path) => readdirSync(path),
+};
+
+export const nodeSettleFs: SettleFs = {
+	list: (dir) => {
+		try {
+			return readdirSync(dir, { withFileTypes: true }).map((entry) => ({ name: entry.name, file: entry.isFile() }));
+		} catch {
+			return [];
+		}
+	},
+	moveNoReplace(from, to) {
+		// A hard link fails with EEXIST instead of replacing. Across file systems, an exclusive copy does the same.
+		try {
+			linkSync(from, to);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+			copyFileSync(from, to, constants.COPYFILE_EXCL);
+		}
+		unlinkSync(from);
+	},
+	rmdir: (dir) => rmdirSync(dir),
+};
+
+export const nodeStaleCaFs: StaleCaFs = {
+	list: (dir) => {
+		try {
+			return statSync(dir).isDirectory() ? readdirSync(dir) : [];
+		} catch {
+			return [];
+		}
+	},
+	remove: (path) => rmSync(path, { recursive: true, force: true }),
+};
+
+/** The common git directory of a linked worktree, or undefined when `root/.git` is not a worktree's `.git` file. */
+export function commonGitDir(root: string, read: (path: string) => string | undefined): string | undefined {
+	const dotGit = read(posix.join(root, ".git"));
+	const gitdir = /^gitdir:\s*(.+)$/m.exec(dotGit ?? "")?.[1]?.trim();
+	if (!gitdir) return undefined;
+	const absolute = posix.resolve(root, gitdir);
+	const common = read(posix.join(absolute, "commondir"))?.trim();
+	return common ? posix.resolve(absolute, common) : undefined;
+}
+
+const lstatOrUndefined = (path: string) => {
+	try {
+		return lstatSync(path);
+	} catch {
+		return undefined;
+	}
+};
+
+const readlinkOrUndefined = (path: string): string | undefined => {
+	try {
+		return readlinkSync(path);
+	} catch {
+		return undefined;
+	}
+};
+
+const ignoreExists = (make: () => void): void => {
+	try {
+		make();
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	}
+};
+
+const isDirectory = (path: string): boolean => {
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+};
+
+const readMaybe = (path: string): string | undefined => {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return undefined;
+	}
+};
+
+export class SandboxSession {
+	readonly paths: SandboxPaths;
+	readonly roots: string[];
+	readonly index: SecretIndex;
+	readonly runner: SandboxRunner;
+	readonly ledger: ReturnType<typeof createCleanupLedger>;
+	private readonly deps: SandboxSessionDeps;
+	private readonly lists: ListContext;
+	private readonly exists: (path: string) => boolean;
+	/** The project's own git directories, whose hooks and config srt denied at its old anchor. */
+	private readonly gitDirs: string[];
+	private readonly cwd: () => string;
+	private anchored = false;
+
+	constructor(deps: SandboxSessionDeps) {
+		this.deps = deps;
+		this.exists = deps.exists ?? nodeExists;
+		this.paths = sandboxPaths(deps.home, deps.sessionId ?? randomBytes(8).toString("hex"));
+		const { policy } = deps;
+		const isGit = this.exists(posix.join(policy.projectRoot, ".git"));
+		const common = isGit ? commonGitDir(policy.projectRoot, readMaybe) : undefined;
+		const dotGit = posix.join(policy.projectRoot, ".git");
+		this.gitDirs = [...(isGit && isDirectory(dotGit) ? [dotGit] : []), ...(common ? [common] : [])];
+		this.cwd = deps.cwd ?? (() => process.cwd());
+		const isWorkspace = policy.workspaces
+			.map((w) => (w.startsWith("~/") ? posix.join(deps.home, w.slice(2)) : w))
+			.some((w) => within(policy.projectRoot, w));
+		this.roots = writableRoots({
+			home: deps.home,
+			projectRoot: policy.projectRoot,
+			projectKind: isGit ? "git" : isWorkspace ? "workspace" : "none",
+			commonGitDir: common,
+			sessionTmp: this.paths.sessionTmp,
+			userCache: this.paths.userCache,
+			userState: this.paths.userState,
+			allowWrite: policy.allowWrite,
+		});
+		this.lists = {
+			home: deps.home,
+			platform: deps.platform,
+			stateDir: deps.stateDir,
+			piAgentDir: deps.piAgentDir,
+			env: deps.env,
+			piTmpDir: deps.piTmpDir,
+			uid: deps.uid,
+		};
+		this.index = new SecretIndex({
+			input: () => ({ home: deps.home, writableRoots: this.roots, pruned: [this.paths.userCache] }),
+			run: deps.walk ?? walkInWorker,
+			onError: (error) => deps.close(`the secret-file index failed: ${error instanceof Error ? error.message : error}`),
+		});
+		this.ledger = createCleanupLedger(() => deps.backend.cleanup());
+		const table = deps.processTable ?? linuxProcessTable();
+		const runnerDeps: RunnerDeps = {
+			backend: deps.backend,
+			ledger: this.ledger,
+			localExec: deps.localExec,
+			profile: (kind, widen) => this.profile(kind, widen),
+			env: (marker) => sandboxEnv(deps.env, { envAllow: policy.envAllow, paths: this.paths, marker }),
+			killTree: (record: KillRecord) => killCommandTree(record, table),
+			close: deps.close,
+			audit: deps.audit,
+			srtSetNames,
+		};
+		this.runner = new SandboxRunner(runnerDeps);
+	}
+
+	/**
+	 * The profile of a kind for the next wrap. A widened profile treats its paths as writable roots, for the deny
+	 * lists and for a walk of its own, and refuses a path that overlaps a write-list entry or ikeda's directories.
+	 */
+	async profile(kind: ProfileKind, widen?: readonly string[]): Promise<Profile> {
+		// srt finds its mandatory denies at process.cwd(). Anywhere but the empty anchor, its placeholders return.
+		if (this.cwd() !== this.paths.anchor)
+			throw new Error(`pi's working directory moved from ikeda's anchor ${this.paths.anchor} to ${this.cwd()}`);
+		const index = await this.index.current();
+		if (kind !== "widened") return this.build(kind, index, this.roots, []);
+		const extra = widenPaths(this.deps.home, widen ?? []);
+		const guard = this.denies(index, this.roots).writeList;
+		for (const path of extra) {
+			const entry = overlapsWriteList(path, guard);
+			if (entry !== undefined)
+				throw new ProfileError(`a widened profile may not add ${path}, which overlaps the write-list entry ${entry}`);
+		}
+		const run = this.deps.walk ?? walkInWorker;
+		const walked = await run({ home: this.deps.home, writableRoots: extra, pruned: [this.paths.userCache] });
+		const merged: WalkResult = {
+			...index,
+			secrets: unique([...index.secrets, ...walked.secrets]),
+			protectedNames: unique([...index.protectedNames, ...walked.protectedNames]),
+			unlistable: unique([...index.unlistable, ...walked.unlistable]),
+			gitConfigs: unique([...index.gitConfigs, ...walked.gitConfigs]),
+			gitDirs: unique([...index.gitDirs, ...walked.gitDirs]),
+		};
+		return this.build(kind, merged, unique([...this.roots, ...extra]), widen ?? []);
+	}
+
+	private denies(index: WalkResult, roots: readonly string[]) {
+		const { policy } = this.deps;
+		const denies = computeDenies({
+			lists: this.lists,
+			writableRoots: roots,
+			appDataAllow: policy.appDataAllow,
+			denyRead: policy.denyRead,
+			denyWrite: policy.denyWrite,
+			credentialFiles: policy.credentialFiles,
+			caDir: this.deps.backend.caDir(),
+			index,
+			exists: this.exists,
+			sandbox: this.paths,
+			gitDirs: this.gitDirs,
+		});
+		// ikeda's own directories: other sessions' and the anchor. A widening may not reach them either.
+		return { ...denies, writeList: unique([...denies.writeList, this.paths.sessions, this.paths.anchors]) };
+	}
+
+	private build(kind: ProfileKind, index: WalkResult, roots: string[], widen: readonly string[]): Profile {
+		const denies = this.denies(index, roots);
+		const ctx: ProfileContext = {
+			home: this.deps.home,
+			roots: this.roots,
+			denyRead: denies.denyRead,
+			allowRead: denies.allowRead,
+			denyWrite: denies.denyWrite,
+			allowedDomains: [...this.deps.policy.registries, ...this.deps.policy.gitHosts],
+			gitConfigs: index.gitConfigs,
+			writeList: denies.writeList,
+		};
+		if (kind === "background") return backgroundProfile(ctx);
+		if (kind === "widened") return widenedProfile(ctx, widen);
+		return narrowProfile(ctx);
+	}
+
+	/** Starts srt, the index, the flag probe, and the canary. Returns every problem found. */
+	async start(): Promise<string[]> {
+		const { deps } = this;
+		const early = [...pathProblems(deps.env), ...prepareAnchor(this.paths.anchor, deps.anchorFs ?? nodeAnchorFs)];
+		if (early.length > 0) return early;
+		(deps.chdir ?? ((dir: string) => process.chdir(dir)))(this.paths.anchor);
+		this.anchored = true;
+		this.removeStaleAnchors();
+		const live = deps.liveTmpDirs ?? (() => (deps.platform === "linux" ? linuxLiveTmpDirs() : undefined));
+		const removed = removeStaleCaDirs(
+			{ stateDir: deps.stateDir, piTmpDir: deps.piTmpDir, liveTmpDirs: live() },
+			deps.staleCaFs ?? nodeStaleCaFs,
+		);
+		if (removed.length > 0) deps.audit("stale_ca_removed", { paths: removed });
+		const runtimeDir = sessionRuntimeDir(this.paths.sessionTmp);
+		for (const dir of [this.paths.sessionTmp, runtimeDir, this.paths.userCache, this.paths.userState])
+			mkdirSync(dir, { recursive: true, mode: 0o700 });
+		// The write-denied cache configuration exists, empty when the human has none. srt's placeholder for an absent
+		// deny is its first missing component (a whole cache directory when that is absent) bound to /dev/null, which
+		// cargo and go fail to read.
+		// cargo warns on every run when `config` and `config.toml` are both files, so the `.toml` names link to the legacy
+		// ones (`CACHE_LINKS`). An empty file left by an earlier run is replaced.
+		const links = CACHE_LINKS as Readonly<Record<string, string>>;
+		for (const path of CACHE_CONFIG) {
+			const full = posix.join(this.paths.userCache, path);
+			const target = links[path];
+			if (target !== undefined) {
+				// srt denies the link's target, not the link, so a command can replace the link. Anything at the name
+				// but the expected link is replaced, whatever its type or size.
+				const stat = lstatOrUndefined(full);
+				if (stat?.isSymbolicLink() && readlinkOrUndefined(full) === target) continue;
+				if (stat) {
+					rmSync(full, { recursive: true, force: true });
+					deps.audit("cache_link_restored", {
+						path: full,
+						found: stat.isSymbolicLink() ? "symlink" : stat.isDirectory() ? "dir" : "file",
+					});
+				}
+				mkdirSync(posix.dirname(full), { recursive: true, mode: 0o700 });
+				ignoreExists(() => symlinkSync(target, full));
+				continue;
+			}
+			if (this.exists(full)) continue;
+			if (path.endsWith(".d")) mkdirSync(full, { recursive: true, mode: 0o700 });
+			else {
+				mkdirSync(posix.dirname(full), { recursive: true, mode: 0o700 });
+				// Another session may make it meanwhile.
+				ignoreExists(() => writeFileSync(full, "", { flag: "wx", mode: 0o600 }));
+			}
+		}
+		chmodSync(this.paths.sessionTmp, 0o700);
+		chmodSync(runtimeDir, 0o700);
+		Object.assign(deps.srtEnv, srtTmpEnvironment(this.paths.sessionTmp));
+		await deps.backend.start({
+			allowedDomains: [...deps.policy.registries, ...deps.policy.gitHosts],
+			deniedDomains: [...deps.policy.deniedDomains],
+		});
+		this.index.start().catch(() => undefined);
+		const problems = await this.probeFlags();
+		if (problems.length > 0 || deps.skipCanary) return problems;
+		return runCanary({
+			run: async (id, command) => {
+				let output = "";
+				const { exitCode } = await this.runner.exec(id, command, this.paths.sessionTmp, {
+					onData: (data) => {
+						output += data.toString("utf8");
+					},
+				});
+				return { exitCode, output, srtSet: this.runner.records.get(id)?.srtSet ?? [] };
+			},
+			host: deps.canaryHost ?? nodeCanaryHost,
+			platform: deps.platform,
+			home: deps.home,
+			stateDir: deps.stateDir,
+			sessionTmp: this.paths.sessionTmp,
+			piPid: deps.pid,
+			nodePath: deps.nodePath,
+			credentialFiles: deps.policy.credentialFiles,
+			caKeyPath: deps.backend.caDir() ? posix.join(deps.backend.caDir() as string, "ca.key") : undefined,
+			dbusPath: /^unix:path=([^,;]+)/.exec(deps.env.DBUS_SESSION_BUS_ADDRESS ?? "")?.[1],
+			envAllow: deps.policy.envAllow,
+		});
+	}
+
+	/** Wraps `true` once without running it, checks srt's flags, and gives the count back (a never-run wrap). */
+	private async probeFlags(): Promise<string[]> {
+		const profile = await this.profile("narrow");
+		const wrapped = await this.deps.backend.wrap("true", profile, undefined, `probe-${randomBytes(4).toString("hex")}`);
+		this.ledger.counted("startup-probe").release();
+		return wrapProblems(wrapped, this.deps.platform);
+	}
+
+	/**
+	 * Stops the index and srt, then leaves the anchor: back to the launch directory, with every file pi wrote to the
+	 * anchor moved there. Returns what moved, for the human. Idempotent.
+	 */
+	async stop(): Promise<Settled | undefined> {
+		this.index.stop();
+		await this.deps.backend.stop();
+		if (!this.anchored) return undefined;
+		this.anchored = false;
+		(this.deps.chdir ?? ((dir: string) => process.chdir(dir)))(this.deps.launchDir);
+		const settled = settleAnchor(this.paths.anchor, this.deps.launchDir, this.deps.settleFs ?? nodeSettleFs);
+		if (settled.moved.length > 0 || settled.left.length > 0)
+			this.deps.audit("anchor_settled", {
+				moved: settled.moved.map(({ from, to }) => ({ from, to })),
+				left: settled.left,
+			});
+		return settled;
+	}
+
+	/** Removes the empty anchors of dead sessions. One holding files is kept and audited, never deleted. */
+	private removeStaleAnchors(): void {
+		const { deps } = this;
+		const live = deps.liveCwds ?? (() => (deps.platform === "linux" ? linuxLiveCwds() : undefined));
+		const fs = deps.settleFs ?? nodeSettleFs;
+		const stale = staleAnchors({ anchors: this.paths.anchors, own: this.paths.anchor, live }, (dir) =>
+			fs.list(dir).map((entry) => entry.name),
+		);
+		const removed: string[] = [];
+		const kept: string[] = [];
+		for (const dir of stale) {
+			try {
+				fs.rmdir(dir);
+				removed.push(dir);
+			} catch {
+				kept.push(dir);
+			}
+		}
+		if (stale.length > 0) deps.audit("stale_anchors", { removed, kept });
+	}
+}

@@ -1,0 +1,538 @@
+// The pure parts of P2a: deny lists, profiles, network rules, srt checks, the environment, prewrap, and the cleanup
+// ledger (docs/plan.md P2a).
+import { describe, expect, it } from "vitest";
+import { assertNoGlobs, computeDenies, type DenyContext } from "../../src/paths/denies.ts";
+import type { WalkResult } from "../../src/paths/index.ts";
+import type { ListContext } from "../../src/paths/lists.ts";
+import { sandboxPaths } from "../../src/paths/lists.ts";
+import { allowedNames, PARTIAL_EFFECTS_HINT, refusalHint, sandboxEnv } from "../../src/sandbox/bash.ts";
+import { createCleanupLedger, KILL_ATTEMPTS, killCommandTree, type ProcessTable } from "../../src/sandbox/cleanup.ts";
+import { askHost, canonicalHost, fetchOnly } from "../../src/sandbox/network.ts";
+import { prepareAnchor, type SettleFs, settleAnchor, staleAnchors } from "../../src/sandbox/prewrap.ts";
+import {
+	backgroundProfile,
+	narrowProfile,
+	type ProfileContext,
+	profileHash,
+	widenedProfile,
+	writableRoots,
+} from "../../src/sandbox/profiles.ts";
+import { dependencyProblems, srtSetNames, wrapProblems } from "../../src/sandbox/srt.ts";
+import { staleCaDirs } from "../../src/sandbox/stale-ca.ts";
+
+const home = "/home/u";
+const lists: ListContext = {
+	home,
+	platform: "linux",
+	stateDir: `${home}/.local/state/ikeda`,
+	piAgentDir: `${home}/.pi/agent`,
+	env: { PATH: "/usr/bin" },
+	piTmpDir: "/tmp",
+	uid: 1000,
+};
+const index: WalkResult = {
+	secrets: [`${home}/repo/.env`],
+	protectedNames: [`${home}/repo/AGENTS.md`, `${home}/other/AGENTS.md`],
+	unlistable: [`${home}/locked`],
+	gitConfigs: [],
+	gitDirs: [],
+	entries: 0,
+	ms: 0,
+};
+
+const denyContext = (exists: (path: string) => boolean, over: Partial<DenyContext> = {}): DenyContext => ({
+	lists,
+	writableRoots: [`${home}/repo`],
+	appDataAllow: [],
+	denyRead: [],
+	denyWrite: [],
+	credentialFiles: [],
+	caDir: "/tmp/srt-ca-x",
+	index,
+	exists,
+	sandbox: sandboxPaths(home, "s"),
+	gitDirs: [],
+	...over,
+});
+
+describe("deny lists", () => {
+	it("passes only read denies that exist", () => {
+		const present = new Set([`${home}/.ssh`, `${home}/repo/.env`, `${home}/locked`, "/tmp", `${home}/.npm/_logs`]);
+		const { denyRead } = computeDenies(denyContext((path) => present.has(path)));
+		expect(denyRead.sort()).toEqual([...present].sort());
+	});
+
+	it("read-denies srt's CA directory and its home convenience directories, so srt drops their write binds", () => {
+		const { denyRead } = computeDenies(denyContext(() => true));
+		expect(denyRead).toEqual(expect.arrayContaining(["/tmp/srt-ca-x", `${home}/.npm/_logs`, `${home}/.claude/debug`]));
+	});
+
+	it("passes write denies only inside a writable root, and existing working-tree names only", () => {
+		const present = new Set([`${home}/repo/AGENTS.md`, `${home}/other/AGENTS.md`]);
+		const { denyWrite } = computeDenies(
+			denyContext((path) => present.has(path), {
+				index: { ...index, protectedNames: [...index.protectedNames, `${home}/repo/.envrc`] },
+				denyWrite: ["~/repo/policy-denied"],
+			}),
+		);
+		expect(denyWrite.sort()).toEqual([`${home}/repo/AGENTS.md`, `${home}/repo/policy-denied`]);
+	});
+
+	it("write-denies /tmp/claude when it exists, since srt always binds it writable", () => {
+		const { denyWrite } = computeDenies(denyContext((path) => path === "/tmp/claude"));
+		expect(denyWrite).toContain("/tmp/claude");
+	});
+
+	it("read-denies every session directory but this session's own", { tags: ["conformance"] }, () => {
+		const sandbox = sandboxPaths(home, "s");
+		const { denyRead, allowRead } = computeDenies(denyContext(() => true, { sandbox }));
+		expect(denyRead).toContain(sandbox.sessions);
+		// The session temp directory comes back as a writable root. A read re-allow would make it read-only.
+		expect(allowRead).not.toContain(sandbox.sessionDir);
+	});
+
+	it("write-denies the behavior-changing configuration inside the shared toolchain caches", {
+		tags: ["conformance"],
+	}, () => {
+		const sandbox = sandboxPaths(home, "s");
+		const { denyWrite } = computeDenies(denyContext(() => false, { sandbox, writableRoots: [sandbox.userCache] }));
+		const c = sandbox.userCache;
+		expect(denyWrite).toEqual(
+			expect.arrayContaining([
+				`${c}/cargo/config.toml`,
+				`${c}/cargo/config`,
+				`${c}/cargo/credentials`,
+				`${c}/cargo/credentials.toml`,
+				`${c}/go/env`,
+				`${c}/npm/.npmrc`,
+				`${c}/npm/npmrc`,
+				`${c}/pnpm-store/.npmrc`,
+				`${c}/pnpm-store/rc`,
+				`${c}/pip/pip.conf`,
+				`${c}/xdg/pip/pip.conf`,
+				`${c}/gradle/gradle.properties`,
+				`${c}/gradle/init.gradle`,
+				`${c}/gradle/init.gradle.kts`,
+				`${c}/gradle/init.d`,
+			]),
+		);
+	});
+
+	it("treats a widened path as a writable root, so the write lists under it stay denied", {
+		tags: ["conformance"],
+	}, () => {
+		const { denyWrite } = computeDenies(
+			denyContext(() => true, {
+				writableRoots: [`${home}/repo`, `${home}/.config/nvim`],
+				index: { ...index, protectedNames: [`${home}/.config/nvim/.envrc`] },
+			}),
+		);
+		expect(denyWrite).toContain(`${home}/.config/nvim/.envrc`);
+	});
+
+	it("write-denies the hooks of every git directory, there or not, and its config", { tags: ["conformance"] }, () => {
+		const { denyWrite } = computeDenies(
+			denyContext((path) => path === `${home}/repo/.git/config`, { gitDirs: [`${home}/repo/.git`] }),
+		);
+		expect(denyWrite).toEqual(expect.arrayContaining([`${home}/repo/.git/hooks`, `${home}/repo/.git/config`]));
+	});
+
+	it("refuses a glob in any list, since srt would walk its base at every wrap (G-0.13)", () => {
+		expect(() => computeDenies(denyContext(() => true, { denyRead: ["~/**/.env"] }))).toThrow(/glob characters/);
+		expect(() => assertNoGlobs({ allowRead: ["/a/*.txt"] })).toThrow(/allowRead holds glob/);
+		expect(() => assertNoGlobs({ denyRead: ["/a/b"] })).not.toThrow();
+	});
+});
+
+describe("profiles", () => {
+	const paths = sandboxPaths(home, "s");
+	const roots = (over: Partial<Parameters<typeof writableRoots>[0]> = {}) =>
+		writableRoots({
+			home,
+			projectRoot: `${home}/repo`,
+			projectKind: "git",
+			commonGitDir: undefined,
+			...paths,
+			allowWrite: [],
+			...over,
+		});
+
+	it("makes a git root writable, with the session temp, caches, and state", () => {
+		expect(roots()).toEqual([`${home}/repo`, paths.sessionTmp, paths.userCache, paths.userState]);
+	});
+
+	it("adds a linked worktree's common git directory", () => {
+		expect(roots({ commonGitDir: `${home}/main/.git` })).toContain(`${home}/main/.git`);
+	});
+
+	it("leaves the launch directory read-only when it is not a git repository or workspace, or is home", () => {
+		expect(roots({ projectKind: "none" })).not.toContain(`${home}/repo`);
+		expect(roots({ projectRoot: home })).not.toContain(home);
+	});
+
+	it("refuses an allowWrite of / or the home directory", () => {
+		expect(() => roots({ allowWrite: ["~"] })).toThrow(/may not name/);
+		expect(() => roots({ allowWrite: ["/"] })).toThrow(/may not name/);
+	});
+
+	const ctx: ProfileContext = {
+		home,
+		roots: [`${home}/repo`],
+		denyRead: ["/r"],
+		allowRead: [],
+		denyWrite: ["/w"],
+		allowedDomains: ["registry.npmjs.org"],
+		gitConfigs: [`${home}/repo/.git/config`],
+		writeList: [],
+	};
+
+	it("gives every profile the full lists", () => {
+		for (const profile of [narrowProfile(ctx), backgroundProfile(ctx), widenedProfile(ctx, ["/extra"])]) {
+			expect(profile.denyRead).toEqual(["/r"]);
+			expect(profile.denyWrite).toContain("/w");
+			expect(profile.allowedDomains).toEqual(["registry.npmjs.org"]);
+		}
+	});
+
+	it("denies every .git/config to the background profile only", () => {
+		expect(backgroundProfile(ctx).denyWrite).toContain(`${home}/repo/.git/config`);
+		expect(narrowProfile(ctx).denyWrite).not.toContain(`${home}/repo/.git/config`);
+	});
+
+	it("refuses to widen a path that is, holds, or lies in a write-list entry", { tags: ["conformance"] }, () => {
+		const guarded = { ...ctx, writeList: [`${home}/.config/git`, `${home}/.config/systemd/user`, `${home}/.bashrc`] };
+		for (const path of ["~/.config", "~/.config/git", "~/.config/git/sub", "~/.bashrc", "~/.config/systemd"])
+			expect(() => widenedProfile(guarded, [path])).toThrow(/write-list entry|may not add/);
+		expect(widenedProfile(guarded, ["~/.config/nvim"]).allowWrite).toContain(`${home}/.config/nvim`);
+	});
+
+	it("widens by specific paths only, never / or home", () => {
+		expect(widenedProfile(ctx, ["/extra"]).allowWrite).toEqual([`${home}/repo`, "/extra"]);
+		expect(() => widenedProfile(ctx, ["/"])).toThrow(/may not add/);
+		expect(() => widenedProfile(ctx, ["~"])).toThrow(/may not add/);
+		expect(() => widenedProfile(ctx, ["relative"])).toThrow(/may not add/);
+	});
+
+	it("hashes a profile stably, whatever the list order", () => {
+		const a = narrowProfile(ctx);
+		const b = { ...a, denyRead: [...a.denyRead].reverse() };
+		expect(profileHash(a)).toBe(profileHash(b));
+		expect(profileHash(a)).not.toBe(profileHash(backgroundProfile(ctx)));
+	});
+});
+
+describe("the ask callback", () => {
+	// The spellings G-0.7's review saw reach a host listener through srt.
+	const literals = [
+		"127.0.0.1",
+		"127.1",
+		"2130706433",
+		"0x7f000001",
+		"0x7f.1",
+		"0177.0.0.1",
+		"127.0.0.1.",
+		"0",
+		"0.0.0.0",
+		"[::1]",
+		"::1",
+		"[0:0:0:0:0:0:0:1]",
+		"[::ffff:127.0.0.1]",
+		"[::ffff:7f00:1]",
+		"[::]",
+		"127.0.0.2",
+		"10.1.2.3",
+		"169.254.169.254",
+		"192.168.1.175",
+		"3232235951",
+	];
+	it.each(literals)("refuses the IP literal %s", { tags: ["conformance"] }, (host) => {
+		const answer = askHost(host);
+		expect(answer).not.toBe(true);
+		expect(answer === true ? "" : answer.reason).toMatch(/IP addresses/);
+	});
+	it.each(["localhost", "foo.localhost", "localhost.", "LOCALHOST"])(
+		"refuses the localhost name %s",
+		{ tags: ["conformance"] },
+		(host) => {
+			const answer = askHost(host);
+			expect(answer === true ? "" : answer.reason).toMatch(/localhost names/);
+		},
+	);
+	it("refuses any other host in this phase", () => {
+		const answer = askHost("example.com");
+		expect(answer === true ? "" : answer.reason).toMatch(/registries and git hosts/);
+	});
+	it("canonicalizes the way srt dials", () => {
+		expect(canonicalHost("0x7f.1")).toBe("127.0.0.1");
+		expect(canonicalHost("[::ffff:7f00:1]")).toBe("127.0.0.1");
+		expect(canonicalHost("Example.COM.")).toBe("example.com");
+	});
+});
+
+describe("the request decider", () => {
+	it.each([
+		["GET", "https://registry.npmjs.org/left-pad", "allow"],
+		["HEAD", "https://registry.npmjs.org/left-pad", "allow"],
+		["GET", "https://github.com/o/r.git/info/refs?service=git-upload-pack", "allow"],
+		["POST", "https://github.com/o/r.git/git-upload-pack", "allow"],
+		["GET", "https://github.com/o/r.git/info/refs?service=git-receive-pack", "deny"],
+		["POST", "https://github.com/o/r.git/git-receive-pack", "deny"],
+		["PUT", "https://registry.npmjs.org/left-pad", "deny"],
+		["POST", "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk", "deny"],
+	])("%s %s is %s", (method, url, action) => expect(fetchOnly(method, url).action).toBe(action));
+});
+
+describe("srt checks", () => {
+	const good =
+		"bwrap --new-session --die-with-parent --unshare-net --unshare-pid --proc /proc /x/apply-seccomp bash -c true";
+	it("accepts a wrap with every required part", () => expect(wrapProblems(good, "linux")).toEqual([]));
+	it.each(["--unshare-pid", "--die-with-parent", "--unshare-net", "apply-seccomp", "--proc /proc"])(
+		"names a wrap without %s",
+		{ tags: ["conformance"] },
+		(part) => expect(wrapProblems(good.replace(part, ""), "linux").length).toBeGreaterThan(0),
+	);
+	it("treats a missing seccomp helper as fatal and other warnings as not", { tags: ["conformance"] }, () => {
+		expect(
+			dependencyProblems({ errors: [], warnings: ["seccomp not available - unix socket access not restricted"] }),
+		).toHaveLength(1);
+		expect(dependencyProblems({ errors: [], warnings: ["bubblewrap is old"] })).toEqual([]);
+		expect(dependencyProblems({ errors: ["socat not installed"], warnings: [] })).toHaveLength(1);
+	});
+	it("reads srt's own variable names from a wrap", () => {
+		expect(srtSetNames("bwrap --setenv HTTP_PROXY 'x' --setenv 'NO_PROXY' y --bind a b")).toEqual([
+			"HTTP_PROXY",
+			"NO_PROXY",
+		]);
+	});
+});
+
+describe("the sandbox environment", () => {
+	const paths = sandboxPaths(home, "s");
+	const host = {
+		PATH: "/usr/bin",
+		HOME: home,
+		LANG: "C",
+		LC_ALL: "C",
+		OPENROUTER_API_KEY: "k",
+		SSH_AUTH_SOCK: "/run/agent",
+		DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+		MY_VAR: "v",
+		MY_TOKEN: "t",
+		HTTP_PROXY: "http://p",
+		RUSTUP_HOME: `${home}/.rustup`,
+	};
+	const env = sandboxEnv(host, { envAllow: ["MY_VAR", "MY_TOKEN"], paths, marker: "m" });
+
+	it("passes exactly the allowlist, envAllow minus secret names, and ikeda's settings", {
+		tags: ["conformance"],
+	}, () => {
+		expect(Object.keys(env).sort()).toEqual(
+			[
+				"PATH",
+				"HOME",
+				"LANG",
+				"LC_ALL",
+				"MY_VAR",
+				"IKEDA_SANDBOX_MARKER",
+				"NODE_USE_ENV_PROXY",
+				"TMPDIR",
+				"TMP",
+				"TEMP",
+				"XDG_STATE_HOME",
+				"XDG_DATA_HOME",
+				"XDG_RUNTIME_DIR",
+				"XDG_CACHE_HOME",
+				"npm_config_cache",
+				"pnpm_config_store_dir",
+				"YARN_CACHE_FOLDER",
+				"GOMODCACHE",
+				"GOCACHE",
+				"CARGO_HOME",
+				"PIP_CACHE_DIR",
+				"UV_CACHE_DIR",
+				"GRADLE_USER_HOME",
+				"GOPATH",
+				"GOENV",
+				"GOTELEMETRY",
+				"MAVEN_OPTS",
+			].sort(),
+		);
+	});
+
+	it("points temp at the session directory, state and caches under the sandbox root, and sets node's proxy switch", () => {
+		expect(env.TMPDIR).toBe(paths.sessionTmp);
+		expect(env.XDG_STATE_HOME).toBe(paths.userState);
+		expect(env.XDG_DATA_HOME).toBe(`${paths.userState}/data`);
+		expect(env.XDG_RUNTIME_DIR).toBe(`${paths.sessionTmp}/runtime`);
+		expect(env.pnpm_config_store_dir).toBe(`${paths.userCache}/pnpm-store`);
+		expect(env.npm_config_cache).toBe(`${paths.userCache}/npm`);
+		expect(env.MAVEN_OPTS).toBe(`-Dmaven.repo.local=${paths.userCache}/m2`);
+		expect(env.NODE_USE_ENV_PROXY).toBe("1");
+	});
+
+	it("keeps go's path, env file, and telemetry off the host, and never passes RUSTUP_HOME", {
+		tags: ["conformance"],
+	}, () => {
+		expect(env.GOPATH).toBe(`${paths.userCache}/go/path`);
+		expect(env.GOENV).toBe(`${paths.userCache}/go/env`);
+		expect(env.GOTELEMETRY).toBe("off");
+		expect(env.RUSTUP_HOME).toBeUndefined();
+	});
+
+	it("allows srt's own names and the shell's in printenv, and nothing else outside the list", () => {
+		const allowed = allowedNames([], ["HTTPS_PROXY"]);
+		expect(["HTTPS_PROXY", "PWD", "SHLVL", "LC_CTYPE", "PATH"].every(allowed)).toBe(true);
+		expect(allowed("OPENROUTER_API_KEY")).toBe(false);
+	});
+});
+
+describe("the refusal hint", () => {
+	it("is added to a failed command whose output shows a refusal", () => {
+		expect(refusalHint("bash: x: Read-only file system", 1)).toBe(PARTIAL_EFFECTS_HINT);
+		expect(refusalHint("bash: x: Read-only file system", 0)).toBeUndefined();
+		expect(refusalHint("no such file", 1)).toBeUndefined();
+	});
+});
+
+describe("the anchor", () => {
+	it("is made when absent and accepted only when empty", () => {
+		const made: string[] = [];
+		expect(prepareAnchor("/a", { mkdir: (path) => made.push(path), list: () => [] })).toEqual([]);
+		expect(made).toEqual(["/a"]);
+		expect(prepareAnchor("/a", { mkdir: () => undefined, list: () => [".bashrc"] })[0]).toMatch(/not empty/);
+	});
+});
+
+describe("the cleanup ledger", () => {
+	it("calls srt's cleanup once per counted wrap, however often release is called", { tags: ["conformance"] }, () => {
+		let calls = 0;
+		const ledger = createCleanupLedger(() => calls++);
+		const a = ledger.counted("a");
+		const b = ledger.counted("b");
+		a.release();
+		a.release();
+		expect(calls).toBe(1);
+		expect(ledger.outstanding).toBe(1);
+		b.release();
+		expect(calls).toBe(2);
+		expect(ledger.outstanding).toBe(0);
+	});
+});
+
+describe("killCommandTree", () => {
+	const table = (alive: () => number[]): ProcessTable & { kills: number[] } => {
+		const kills: number[] = [];
+		return { withMarker: alive, kill: (pid) => kills.push(pid), pause: async () => undefined, kills };
+	};
+
+	it("kills the processes carrying the marker", async () => {
+		let alive = [11, 12];
+		const t = table(() => alive);
+		t.kill = (pid) => {
+			t.kills.push(pid);
+			alive = alive.filter((p) => p !== pid);
+		};
+		expect(await killCommandTree({ marker: "m" }, t)).toBe(true);
+		expect(t.kills).toEqual([11, 12]);
+	});
+
+	it("reports a process that survives three attempts", { tags: ["conformance"] }, async () => {
+		const t = table(() => [13]);
+		expect(await killCommandTree({ marker: "m" }, t)).toBe(false);
+		expect(t.kills).toHaveLength(KILL_ATTEMPTS);
+	});
+});
+
+describe("stale srt CA directories", () => {
+	const state = `${home}/.local/state/ikeda`;
+	const tree: Record<string, string[]> = {
+		[`${state}/tmp`]: ["pi.own", "pi.live", "pi.dead"],
+		[`${state}/tmp/pi.own`]: ["srt-ca-own"],
+		[`${state}/tmp/pi.live`]: ["srt-ca-live"],
+		[`${state}/tmp/pi.dead`]: ["srt-ca-old", "other-file"],
+	};
+	const fs = { list: (dir: string) => tree[dir] ?? [], remove: () => undefined };
+
+	it("finds the CA directories of dead runs only, under ikeda's own temp root", { tags: ["conformance"] }, () => {
+		const input = { stateDir: state, piTmpDir: `${state}/tmp/pi.own/`, liveTmpDirs: new Set([`${state}/tmp/pi.live`]) };
+		expect(staleCaDirs(input, fs)).toEqual([`${state}/tmp/pi.dead/srt-ca-old`]);
+	});
+
+	it("removes nothing when pi's TMPDIR is not ikeda's, or live processes cannot be known", () => {
+		expect(staleCaDirs({ stateDir: state, piTmpDir: "/tmp", liveTmpDirs: new Set() }, fs)).toEqual([]);
+		expect(staleCaDirs({ stateDir: state, piTmpDir: `${state}/tmp/pi.own`, liveTmpDirs: undefined }, fs)).toEqual([]);
+	});
+});
+
+describe("the per-session anchor", () => {
+	const memory = (files: Record<string, "file" | "dir">) => {
+		const fs: SettleFs = {
+			list: (dir) =>
+				Object.keys(files)
+					.filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes("/"))
+					.map((path) => ({ name: path.slice(dir.length + 1), file: files[path] === "file" })),
+			moveNoReplace: (from, to) => {
+				if (files[to]) throw Object.assign(new Error("exists"), { code: "EEXIST" });
+				files[to] = files[from] as "file";
+				delete files[from];
+			},
+			rmdir: (dir) => {
+				if (Object.keys(files).some((path) => path.startsWith(`${dir}/`))) throw new Error("not empty");
+				delete files[dir];
+			},
+		};
+		return { fs, files };
+	};
+
+	it("moves pi's files into the launch directory without overwriting, then removes the anchor", () => {
+		const { fs, files } = memory({
+			"/a/s1": "dir",
+			"/a/s1/session.jsonl": "file",
+			"/a/s1/new.html": "file",
+			"/p/session.jsonl": "file",
+		});
+		const result = settleAnchor("/a/s1", "/p", fs);
+		expect(result.moved).toEqual([
+			{ from: "/a/s1/new.html", to: "/p/new.html" },
+			{ from: "/a/s1/session.jsonl", to: "/p/session-1.jsonl" },
+		]);
+		expect(result.left).toEqual([]);
+		expect(files["/p/session.jsonl"]).toBe("file");
+		expect(files["/a/s1"]).toBeUndefined();
+	});
+
+	it("leaves anything but a regular file, and then keeps the anchor", () => {
+		const { fs } = memory({ "/a/s1": "dir", "/a/s1/sub": "dir" });
+		expect(settleAnchor("/a/s1", "/p", fs)).toEqual({ moved: [], left: ["/a/s1/sub"], removed: false });
+	});
+
+	it("lists the anchors before reading the live processes, so a session made in between is never stale", {
+		tags: ["conformance"],
+	}, () => {
+		const order: string[] = [];
+		const stale = staleAnchors(
+			{
+				anchors: "/a",
+				own: "/a/s1",
+				live: () => {
+					order.push("live");
+					// A session that started after the listing: its anchor and its cwd appear only now.
+					return new Set(["/a/s9"]);
+				},
+			},
+			() => {
+				order.push("list");
+				return ["s1", "s3"];
+			},
+		);
+		expect(order).toEqual(["list", "live"]);
+		expect(stale).toEqual(["/a/s3"]);
+	});
+
+	it("names the anchors of dead sessions only, never this one or a live one", { tags: ["conformance"] }, () => {
+		expect(
+			staleAnchors({ anchors: "/a", own: "/a/s1", live: () => new Set(["/a/s2"]) }, () => ["s1", "s2", "s3"]),
+		).toEqual(["/a/s3"]);
+		expect(staleAnchors({ anchors: "/a", own: "/a/s1", live: () => undefined }, () => ["s3"])).toEqual([]);
+	});
+});

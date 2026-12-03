@@ -1,0 +1,129 @@
+// The concrete deny lists handed to srt at each wrap (docs/plan.md P2a `paths/denies.ts`). Every entry is an absolute
+// path with no glob character, because srt expands a glob with a walk of its base at every wrap (G-0.13).
+//
+// Read denies: the read list, the app data trees, the index's pattern matches and unlistable directories, the user's
+// and project's `denyRead`, srt's TLS CA directory, and the home directories srt would otherwise bind writable as a
+// convenience (srt drops `~/.npm/_logs` and `~/.claude/debug` from its default write set when a `denyRead` names them,
+// srt dist/sandbox/sandbox-utils.js:548). Only paths that exist are passed: an absent read deny protects nothing and
+// would make srt create a mount point on the host.
+//
+// Write denies: the home write lists, the existing at-any-depth protected names, the user's and project's `denyWrite`,
+// and `/tmp/claude` (srt always binds it writable when it exists, "never left out", srt dist/sandbox/sandbox-utils.js:533).
+// Only paths inside a writable root matter, since srt already makes everything else read-only. Absent paths among the
+// home write lists and the policy's denies are passed (srt stubs them for the command's duration), but never absent
+// working-tree names, whose stubs would be empty files in the human's working tree (G-0.13 review). P3a's scan catches
+// a new one instead.
+//
+// Also: other sessions' directories (read), the configuration inside the shared toolchain caches (`CACHE_CONFIG`), and
+// every git directory's hooks (absent included) and config, which
+// srt used to deny at its anchor (`sandbox/prewrap.ts`).
+import { posix } from "node:path";
+import type { WalkResult } from "./index.ts";
+import {
+	appData,
+	CACHE_CONFIG,
+	hasGlob,
+	homeWriteLane,
+	homeWriteNoLane,
+	type ListContext,
+	readList,
+	type SandboxPaths,
+	unique,
+	within,
+} from "./lists.ts";
+
+export const SRT_CONVENIENCE_DIRS = [".npm/_logs", ".claude/debug"] as const;
+export const SRT_SHARED_TMP = ["/tmp/claude", "/private/tmp/claude"] as const;
+
+export interface DenyContext {
+	lists: ListContext;
+	writableRoots: readonly string[];
+	appDataAllow: readonly string[];
+	denyRead: readonly string[];
+	denyWrite: readonly string[];
+	credentialFiles: readonly string[];
+	/** srt's ephemeral CA directory, when srt made one. */
+	caDir: string | undefined;
+	index: WalkResult;
+	/** Whether something is at a path (lstat, a dangling symlink counts). */
+	exists: (path: string) => boolean;
+	sandbox: SandboxPaths;
+	/**
+	 * Git directories whose `hooks` are denied whether or not they exist, and whose `config` is denied when it exists:
+	 * the project's own and every one the index found. srt denied these at its anchor, which is no longer the project
+	 * (`SandboxPaths.anchor`). `.git/config` stays read-only to every profile until P3a's scan can revert a change.
+	 */
+	gitDirs: readonly string[];
+}
+
+export interface Denies {
+	denyRead: string[];
+	allowRead: string[];
+	denyWrite: string[];
+	/**
+	 * Every write-list entry before the filter to the writable roots: what a widening may never be, hold, or lie in.
+	 */
+	writeList: string[];
+}
+
+export class GlobInListError extends Error {}
+
+/** Throws when any entry would make srt walk a directory at every wrap. */
+export function assertNoGlobs(lists: Record<string, readonly string[]>): void {
+	for (const [name, paths] of Object.entries(lists)) {
+		const globbed = paths.filter(hasGlob);
+		if (globbed.length > 0)
+			throw new GlobInListError(
+				`${name} holds glob characters, which srt would expand at every wrap: ${globbed.join(", ")}`,
+			);
+	}
+}
+
+const expand = (home: string, path: string): string =>
+	path === "~" ? home : path.startsWith("~/") ? posix.join(home, path.slice(2)) : posix.normalize(path);
+
+export function computeDenies(ctx: DenyContext): Denies {
+	const { home } = ctx.lists;
+	const policyRead = ctx.denyRead.map((path) => expand(home, path));
+	const policyWrite = ctx.denyWrite.map((path) => expand(home, path));
+	assertNoGlobs({ denyRead: policyRead, denyWrite: policyWrite, appDataAllow: [...ctx.appDataAllow] });
+
+	const apps = appData(ctx.lists, ctx.appDataAllow);
+	const readCandidates = unique([
+		...readList(ctx.lists),
+		...apps.deny,
+		...ctx.credentialFiles,
+		...ctx.index.secrets,
+		...ctx.index.unlistable,
+		...policyRead,
+		...(ctx.caDir ? [ctx.caDir] : []),
+		...SRT_CONVENIENCE_DIRS.map((dir) => posix.join(home, dir)),
+		// Other sessions' temp directories. This session's own is re-allowed below.
+		ctx.sandbox.sessions,
+	]);
+	// A read deny that is an ancestor of a writable root would hide the root's parents only, since srt binds the
+	// root back over its tmpfs (srt dist/sandbox/linux-sandbox-utils.js:1600). That is intended for /tmp.
+	const denyRead = readCandidates.filter(ctx.exists);
+	// This session's own temp directory is a writable root, which srt binds back writable over the tmpfs it mounts on
+	// the denied sessions directory. Re-allowing it as a read would bind it read-only over that.
+	const allowRead = apps.allow.filter(ctx.exists);
+
+	const underWritable = (path: string) => ctx.writableRoots.some((root) => within(path, root));
+	const writeList = unique([
+		...homeWriteLane(ctx.lists),
+		...homeWriteNoLane(ctx.lists, ctx.credentialFiles),
+		...policyWrite,
+		...CACHE_CONFIG.map((path) => posix.join(ctx.sandbox.userCache, path)),
+	]);
+	const gitDirs = unique([...ctx.gitDirs, ...ctx.index.gitDirs]);
+	const writeAnyway = unique([...writeList, ...gitDirs.map((dir) => posix.join(dir, "hooks"))]).filter(underWritable);
+	const denyWrite = unique([
+		...writeAnyway,
+		...ctx.index.protectedNames.filter((path) => underWritable(path) && ctx.exists(path)),
+		...gitDirs.map((dir) => posix.join(dir, "config")).filter((path) => underWritable(path) && ctx.exists(path)),
+		...SRT_SHARED_TMP.filter(ctx.exists),
+	]);
+	const result = { denyRead, allowRead, denyWrite };
+	assertNoGlobs(result);
+	return { ...result, writeList };
+}

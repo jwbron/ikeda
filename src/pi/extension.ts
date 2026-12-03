@@ -1,13 +1,19 @@
 // ikeda's pi wiring (docs/design.md "pi integration and the launcher", "Fail closed"). At load it takes the launch
-// nonce and starts the startup checks. before_agent_start and every tool_call wait for them. The footer shows the
-// session state. While the session is closed every tool call is blocked. The logic lives in pure modules, this file
-// only connects them to pi's events.
+// nonce, registers the sandboxed tools, and starts the startup checks, the sandbox and its canary among them.
+// before_agent_start and every tool_call wait for them. The session is active only when every check passed. The footer
+// shows the session state. While the session is closed every tool call is blocked. A close during the session aborts
+// every running sandboxed command. The logic lives in pure modules and `src/sandbox`, this file only connects them to
+// pi's events.
+
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Json } from "../audit/log.ts";
+import type { SandboxSession } from "../sandbox/session.ts";
 import { takeNonce } from "../startup/ready.ts";
 import type { Mode } from "../state/modes.ts";
-import { footer, type SessionState } from "../state/session.ts";
+import { footer, reduceSession, type SessionState } from "../state/session.ts";
 import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
+import { registerSandboxTools } from "./sandbox.ts";
 import { runStartup, type StartupResult } from "./startup.ts";
 
 export const STATUS_KEY = "ikeda";
@@ -19,6 +25,12 @@ export interface Runtime {
 	state(): SessionState;
 	mode(): Mode;
 	setMode(mode: Mode): void;
+	sandbox(): SandboxSession | undefined;
+	/** Closes the session for good, aborting every running sandboxed command. */
+	close(reason: string): void;
+	audit(kind: string, data: Record<string, Json>): void;
+	/** Aborts every running command and stops the sandbox, whatever the state. */
+	shutdown(): Promise<void>;
 }
 
 export const blockReason = (state: SessionState): string =>
@@ -29,10 +41,56 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	// Taken before anything else runs, so the value leaves process.env as early as possible (see startup/ready.ts).
 	const nonce = takeNonce(deps.env);
 	let result: StartupResult | undefined;
+	let state: SessionState = { status: "closed", reason: "startup checks have not finished" };
 	let mode: Mode = "auto";
+	let sandbox: SandboxSession | undefined;
+	let lastCtx: ExtensionContext | undefined;
+	let started = false;
+	/** Closes requested before startup finished, applied once it has. */
+	const early: string[] = [];
+
+	const audit = (kind: string, data: Record<string, Json>) => {
+		try {
+			result?.audit?.write(kind, data);
+		} catch {
+			// The audit log is best effort once running. A failure to open it closed the session at startup.
+		}
+	};
+
+	const close = (reason: string) => {
+		if (!started) {
+			early.push(reason);
+			return;
+		}
+		const before = state;
+		state = reduceSession(state, { type: "close", reason });
+		if (before.status === "closed") return;
+		audit("session_closed", { reason });
+		sandbox?.runner.close();
+		// No more rebuilds at user turns or on the timer: nothing will wrap again.
+		sandbox?.index.stop();
+		try {
+			lastCtx?.ui.setStatus(STATUS_KEY, footer(state));
+		} catch {
+			// The footer is best effort.
+		}
+	};
+
 	// Never rejects: an unexpected startup error closes the session instead.
 	const ready = Promise.resolve()
-		.then(() => runStartup(deps, nonce))
+		.then(() =>
+			runStartup(
+				deps,
+				nonce,
+				deps.sandbox &&
+					(async (checks) => {
+						const factory = deps.sandbox;
+						if (!factory) return [];
+						sandbox = factory({ policy: checks.policy, close, audit: (kind, data) => checks.audit?.write(kind, data) });
+						return sandbox.start();
+					}),
+			),
+		)
 		.catch(
 			(error: unknown): StartupResult => ({
 				state: {
@@ -48,21 +106,52 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		)
 		.then((done) => {
 			result = done;
+			state = done.state;
+			started = true;
 			mode = done.policy?.effective.mode ?? "sandbox-only";
+			// A close requested during startup (by the canary's runner, say) still closes.
+			for (const reason of early) close(reason);
+			if (state.status === "closed") {
+				sandbox?.runner.close();
+				sandbox?.index.stop();
+				done.state = state;
+			}
 			return done;
 		});
 
 	const runtime: Runtime = {
 		deps,
 		ready,
-		state: () => result?.state ?? { status: "closed", reason: "startup checks have not finished" },
+		state: () => state,
 		mode: () => mode,
 		setMode: (next) => {
 			mode = next;
 		},
+		sandbox: () => (state.status === "closed" ? undefined : sandbox),
+		close,
+		audit,
+		shutdown: async () => {
+			await ready;
+			sandbox?.runner.close();
+			const settled = await sandbox?.stop();
+			const lines = [
+				...(settled?.moved ?? []).map(
+					({ to }) => `ikeda: moved ${to} out of its anchor directory into the launch directory`,
+				),
+				...(settled?.left ?? []).map((path) => `ikeda: left ${path} in its anchor directory, which was kept`),
+			];
+			if (lines.length > 0) {
+				try {
+					lastCtx?.ui.notify(lines.join("\n"), "info");
+				} catch {
+					// Best effort. The files are in place either way.
+				}
+			}
+		},
 	};
 
 	const showFooter = async (ctx: ExtensionContext) => {
+		lastCtx = ctx;
 		await ready;
 		ctx.ui.setStatus(STATUS_KEY, footer(runtime.state()));
 	};
@@ -75,45 +164,31 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		await showFooter(ctx);
 	});
 
+	// The index is rebuilt at each user turn (docs/plan.md P2a `paths/index.ts`).
+	pi.on("input", async () => {
+		sandbox?.index.rebuild();
+		return undefined;
+	});
+
+	pi.on("session_shutdown", async () => {
+		await runtime.shutdown();
+	});
+
 	pi.on("tool_call", async (event, ctx) => {
+		lastCtx = ctx;
 		await ready;
-		const state = runtime.state();
-		if (state.status !== "closed") return undefined;
+		const current = runtime.state();
+		if (current.status !== "closed") return undefined;
+		audit("tool_blocked", { tool: event.toolName, toolCallId: event.toolCallId, reason: current.reason });
 		try {
-			result?.audit?.write("tool_blocked", {
-				tool: event.toolName,
-				toolCallId: event.toolCallId,
-				reason: state.reason,
-			});
-			ctx.ui.setStatus(STATUS_KEY, footer(state));
+			ctx.ui.setStatus(STATUS_KEY, footer(current));
 		} catch {
-			// Logging and the footer are best effort here. The block below is what matters.
+			// The footer is best effort. The block below is what matters.
 		}
-		return { block: true, reason: blockReason(state) };
+		return { block: true, reason: blockReason(current) };
 	});
 
-	// A `!` command with no user_bash result runs on the host (pi-coding-agent dist/core/extensions/runner.js:987), so
-	// while closed ikeda answers with a refusal instead. P2a replaces this with the sandbox wrap. The handler never
-	// throws, since pi treats a throwing handler as no answer.
-	pi.on("user_bash", async (event) => {
-		await ready;
-		const state = runtime.state();
-		if (state.status !== "closed") return undefined;
-		try {
-			result?.audit?.write("user_bash_blocked", { command: event.command, reason: state.reason });
-		} catch {
-			// Best effort, as for tool calls.
-		}
-		return {
-			result: {
-				output: `ikeda blocked this command because the session is closed: ${state.reason}\n`,
-				exitCode: 126,
-				cancelled: false,
-				truncated: false,
-			},
-		};
-	});
-
+	registerSandboxTools(pi, runtime, deps.cwd);
 	registerCommands(pi, runtime);
 	return runtime;
 }

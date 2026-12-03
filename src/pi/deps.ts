@@ -13,14 +13,45 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AuditFs } from "../audit/log.ts";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { AuditFs, Json } from "../audit/log.ts";
 import { stateDir } from "../paths/state.ts";
-import type { Exists, ReadText } from "../policy/load.ts";
+import { credentialFileDenies, type Exists, type LoadedPolicy, type ReadText } from "../policy/load.ts";
+import { SandboxSession, type SandboxSessionDeps } from "../sandbox/session.ts";
+import { SrtBackend } from "../sandbox/srt.ts";
 import type { ReadyFs } from "../startup/ready.ts";
+import { localExec } from "./sandbox.ts";
 import type { StartupDeps } from "./startup.ts";
+
+/** What the sandbox factory gets from the startup checks. */
+export interface SandboxRequest {
+	policy: LoadedPolicy;
+	close: (reason: string) => void;
+	audit: (kind: string, data: Record<string, Json>) => void;
+}
+
+export type SandboxFactory = (request: SandboxRequest) => SandboxSession;
+
+/** The parts of a sandbox session that come from the policy. */
+export function sandboxPolicy(policy: LoadedPolicy): SandboxSessionDeps["policy"] {
+	const { effective } = policy;
+	return {
+		projectRoot: policy.projectRoot,
+		workspaces: effective.workspaces,
+		allowWrite: effective.allowWrite,
+		denyWrite: effective.denyWrite,
+		denyRead: effective.denyRead,
+		appDataAllow: effective.appDataAllow,
+		envAllow: effective.envAllow,
+		registries: effective.network.registries,
+		gitHosts: effective.network.gitHosts,
+		deniedDomains: effective.network.deniedDomains,
+		credentialFiles: credentialFileDenies(policy.credentials).read,
+	};
+}
 
 export interface IkedaDeps extends StartupDeps {
 	/** Mutable: the launch nonce is deleted from it at load. */
@@ -32,6 +63,8 @@ export interface IkedaDeps extends StartupDeps {
 	findOnPath: (name: string) => string[];
 	/** Whether a path exists and is executable. */
 	isExecutable: (path: string) => boolean;
+	/** Builds the session's sandbox. Absent in tests that do not exercise it: the session closes "sandbox not built". */
+	sandbox?: SandboxFactory;
 }
 
 const repoFile = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url));
@@ -119,5 +152,25 @@ export function hostDeps(piVersion: string): IkedaDeps {
 		launcherPath: repoFile("launcher/ikeda-pi.sh"),
 		findOnPath: (name) => findOnPath(name),
 		isExecutable,
+		sandbox: ({ policy, close, audit }) =>
+			new SandboxSession({
+				backend: new SrtBackend({ platform: process.platform }),
+				localExec: localExec(),
+				policy: sandboxPolicy(policy),
+				home,
+				platform: process.platform,
+				uid: userInfo().uid,
+				stateDir: stateDir(home, process.platform),
+				piAgentDir: getAgentDir(),
+				piTmpDir: tmpdir(),
+				pid: process.pid,
+				nodePath: process.execPath,
+				env: process.env,
+				srtEnv: process.env,
+				// Read when the session is built, before it moves into its anchor.
+				launchDir: process.cwd(),
+				close,
+				audit,
+			}),
 	};
 }
