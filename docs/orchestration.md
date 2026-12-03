@@ -19,6 +19,8 @@ Questions the human parks for after the build go under "For the human after the 
 
 Keep the repository presentable: the README and the GitHub About (description and topics, set with `gh repo edit`) stay accurate as the build progresses. The docs keeper updates the README at each phase end.
 
+Agents can stall on a permission prompt while the human is away. Check a running agent's transcript modification time when it has been quiet for 30 minutes, stop a stalled one, and relaunch it once with instructions to avoid prompts. If it stalls again, do the step directly and record that it was not independently reviewed.
+
 Keep this file current, including these instructions.
 
 ## Process per unit of work
@@ -27,15 +29,15 @@ A builder writes the code and tests (no commits). An independent reviewer reruns
 
 ## Current state (2026-12-03)
 
-Committed through `872e3f4` (P0 linux, P1, P2a with G-2a.1 and real pi evidence). Not pushed. The GitHub About was updated with `gh repo edit`.
+Committed through `11e3209` (P0 linux, P1, P2a and follow-ups, P2b). Not pushed. The GitHub About was updated with `gh repo edit`.
 
-In the working tree, uncommitted: this file, and whatever the two running agents write.
+In the working tree, uncommitted: this file, and what the running agents write (evidence files only).
 
-Running: a P2a follow-up builder (src and test only: long HOME bridge socket path, launch and session tmp residue, the bash error-result wrap check, duplicated srt tests, srt test hygiene) and the docs keeper (docs and README only: fold the G-2a.1 deviations and orchestrator decisions into design.md and plan.md, srt facts into the notes, refresh status.md and README).
+Running: the P2b plan verifier (writes docs/evidence/G-2b.1.md) and the real pi test after P2b. unverified and owed to the human: independent agent security reviews of 45cb47a and of P2b (11e3209), both reviewed by the orchestrator directly after reviewer agents stalled.
 
 ## Next steps
 
-Next: review the follow-up fixes (fresh reviewer), commit them, commit the docs pass after a quick accuracy check. Then P2b: builder, two reviewers, fix loop, plan verifier, real pi test, docs pass.
+Next: commit the P2b evidence, fix anything the real pi test finds, a docs pass for P2b deviations and the README, then P2c.
 
 Then P2b (file worker, with the G-0.8 review conditions: nonblocking regular-file opens, denied names in grep and find, a fixed soak harness), then P2c.
 
