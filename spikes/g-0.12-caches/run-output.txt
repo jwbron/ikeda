@@ -1,0 +1,140 @@
+
+### baseline npm: `npm install` exit=0 2564ms writes=1747
+output tail: npm warn deprecated left-pad@1.3.0: use String.prototype.padStart() |  | added 2 packages, and audited 3 packages in 2s |  | found 0 vulnerabilities
+userCache: npm
+userState: 
+sessionTmp: node-compile-cache
+fake home: 
+outside the set, succeeded: none
+outside the set, failed: none
+
+### baseline pnpm: `pnpm install` exit=0 668ms writes=382
+output tail:  | dependencies: | + is-number 7.0.0 | + left-pad 1.3.0 |  | Done in 613ms using pnpm v12.16.1
+userCache: npm xdg
+userState: pnpm
+sessionTmp: node-compile-cache
+fake home: .local
+outside the set, succeeded: 
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local ok  [mkdirat] 1 paths, 1 calls
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share ok  [mkdirat] 1 paths, 1 calls
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm ok  [mkdirat] 1 paths, 1 calls
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/_tmp_914942_2acf8feb ok  [mkdirat,unlinkat] 1 paths, 2 calls
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/_tmp_914942_2acf8feb/_tmp_914942_2ad1c1ef ok  [linkat,unlinkat] 1 paths, 2 calls
+  /tmp/pnpm-store-operation-locks-1000 ok  [mkdirat,fchmodat] 1 paths, 3 calls
+  /tmp/pnpm-store-operation-locks-1000/all-stores.lock ok  [openat] 1 paths, 1 calls
+  /tmp/pnpm-store-operation-locks-1000/ba54ef926069d4016c4a82f61b7057bbde2916531b70ce6cc6ed441b3e36eda8.lock ok  [openat] 1 paths, 1 calls
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/store ok  [mkdirat] 1 paths, 1 calls
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/store/v11 ok  [mkdirat] 1 paths, 1 calls
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/store/v11/** ok  [mkdirat,symlinkat,openat,unlinkat] 277 paths, 282 calls
+outside the set, failed: 
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/_tmp_914942_2acf8feb  [mkdirat] ENOENT x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm  [mkdirat] ENOENT x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share  [mkdirat] ENOENT x1
+  /tmp/pnpm-store-operation-locks-1000  [mkdirat] EEXIST x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/store/v11  [mkdirat] ENOENT x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/home/.local/share/pnpm/store/v11  [mkdirat] EEXIST x1
+
+### baseline pip: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` exit=0 6196ms writes=2284
+output tail: Downloading six-1.17.0-py2.py3-none-any.whl (11 kB) | Installing collected packages: six | Successfully installed six-1.17.0 |  | [notice] A new release of pip is available: 26.1.2 -> 26.3 | [notice] To update, run: /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/baseline/fixtures/pip/.venv/bin/python3 -m pip install --upgrade pip
+userCache: npm pip xdg
+userState: pnpm
+sessionTmp: node-compile-cache
+fake home: .local
+outside the set, succeeded: none
+outside the set, failed: none
+
+### baseline uv: `uv sync` exit=0 944ms writes=133
+output tail: Using CPython 3.15.2 interpreter at: /usr/bin/python3 | Creating virtual environment at: .venv | Resolved 2 packages in 406ms | Prepared 1 package in 240ms | Installed 1 package in 22ms |  + six==1.17.0
+userCache: npm pip uv xdg
+userState: pnpm
+sessionTmp: node-compile-cache uv-e3a3ec9fb95f062f.lock
+fake home: .local
+outside the set, succeeded: none
+outside the set, failed: none
+
+(removing /tmp/pnpm-store-operation-locks-1000, created by this run)
+
+### srt npm: `npm install` exit=0 2448ms writes=1747
+output tail: (Use `node-22 --trace-warnings ...` to show where the warning was created) | npm warn deprecated left-pad@1.3.0: use String.prototype.padStart() |  | added 2 packages, and audited 3 packages in 2s |  | found 0 vulnerabilities
+userCache: npm
+userState: 
+sessionTmp: node-compile-cache
+decided hosts: registry.npmjs.org denied: none
+outside the set, succeeded: none
+outside the set, failed: none
+
+### srt pnpm: `pnpm install` exit=1 77ms writes=44
+output tail: Error: ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK |  |   × installing dependencies |   ╰─▶ Failed to open the store operation lock at "pnpm-store-operation-locks": |       Read-only file system (os error 30)
+userCache: npm
+userState: 
+sessionTmp: node-compile-cache
+decided hosts:  denied: none
+outside the set, succeeded: none
+outside the set, failed: 
+  /home/jwies/.local/share/pnpm/_tmp_4_28cbe478  [mkdirat] EROFS x1
+  /_tmp_4_28cff1e8  [mkdirat] EROFS x1
+  /home/_tmp_4_28d3d6fa  [mkdirat] EROFS x1
+  /home/jwies/_tmp_4_28d7c459  [mkdirat] EROFS x1
+  /home/jwies/repos/_tmp_4_28db8714  [mkdirat] EROFS x1
+  /home/jwies/repos/ikeda/_tmp_4_28df3dc3  [mkdirat] EROFS x1
+  /home/jwies/repos/ikeda/spikes/_tmp_4_28e31071  [mkdirat] EROFS x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/_tmp_4_28e6f917  [mkdirat] EROFS x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/_tmp_4_28eabc25  [mkdirat] EROFS x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/srt/_tmp_4_28ee8b68  [mkdirat] EROFS x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/srt/fixtures/_tmp_4_28f2394d  [mkdirat] EROFS x1
+  /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/srt/fixtures/_tmp_4_28fcfe77  [mkdirat] EROFS x1
+  /tmp/pnpm-store-operation-locks-1000  [mkdirat] EROFS x1
+
+### srt pip: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` exit=0 6277ms writes=2284
+output tail: Downloading six-1.17.0-py2.py3-none-any.whl (11 kB) | Installing collected packages: six | Successfully installed six-1.17.0 |  | [notice] A new release of pip is available: 26.1.2 -> 26.3 | [notice] To update, run: /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/srt/fixtures/pip/.venv/bin/python3 -m pip install --upgrade pip
+userCache: npm pip
+userState: 
+sessionTmp: node-compile-cache
+decided hosts: pypi.org,files.pythonhosted.org denied: none
+outside the set, succeeded: none
+outside the set, failed: none
+
+### srt uv: `uv sync` exit=0 1255ms writes=133
+output tail: Using CPython 3.15.2 interpreter at: /usr/bin/python3 | Creating virtual environment at: .venv | Resolved 2 packages in 769ms | Prepared 1 package in 369ms | Installed 1 package in 15ms |  + six==1.17.0
+userCache: npm pip uv
+userState: 
+sessionTmp: node-compile-cache uv-08f8274b6933d891.lock
+decided hosts: pypi.org,files.pythonhosted.org denied: none
+outside the set, succeeded: none
+outside the set, failed: none
+
+### srt-extra npm: `npm install` exit=0 2908ms writes=1747
+output tail: (Use `node-22 --trace-warnings ...` to show where the warning was created) | npm warn deprecated left-pad@1.3.0: use String.prototype.padStart() |  | added 2 packages, and audited 3 packages in 2s |  | found 0 vulnerabilities
+userCache: npm
+userState: runtime
+sessionTmp: node-compile-cache
+decided hosts: registry.npmjs.org denied: none
+outside the set, succeeded: none
+outside the set, failed: none
+
+### srt-extra pnpm: `pnpm install` exit=0 693ms writes=372
+output tail:  | dependencies: | + is-number 7.0.0 | + left-pad 1.3.0 |  | Done in 621ms using pnpm v12.16.1
+userCache: npm pnpm-store xdg
+userState: pnpm runtime
+sessionTmp: node-compile-cache
+decided hosts: registry.npmjs.org denied: none
+outside the set, succeeded: none
+outside the set, failed: none
+
+### srt-extra pip: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` exit=0 6529ms writes=2284
+output tail: Downloading six-1.17.0-py2.py3-none-any.whl (11 kB) | Installing collected packages: six | Successfully installed six-1.17.0 |  | [notice] A new release of pip is available: 26.1.2 -> 26.3 | [notice] To update, run: /home/jwies/repos/ikeda/spikes/g-0.12-caches/.work/srt-extra/fixtures/pip/.venv/bin/python3 -m pip install --upgrade pip
+userCache: npm pip pnpm-store xdg
+userState: pnpm runtime
+sessionTmp: node-compile-cache
+decided hosts: pypi.org,files.pythonhosted.org denied: none
+outside the set, succeeded: none
+outside the set, failed: none
+
+### srt-extra uv: `uv sync` exit=0 1008ms writes=133
+output tail: Using CPython 3.15.2 interpreter at: /usr/bin/python3 | Creating virtual environment at: .venv | Resolved 2 packages in 571ms | Prepared 1 package in 298ms | Installed 1 package in 23ms |  + six==1.17.0
+userCache: npm pip pnpm-store uv xdg
+userState: pnpm runtime
+sessionTmp: node-compile-cache uv-68bb002aea319d07.lock
+decided hosts: pypi.org,files.pythonhosted.org denied: none
+outside the set, succeeded: none
+outside the set, failed: none

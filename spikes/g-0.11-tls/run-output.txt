@@ -1,0 +1,461 @@
+versions {
+  curl: 'curl 8.21.0 (aarch64-redhat-linux-gnu) libcurl/8.21.0 OpenSSL/4.0.3 zlib/1.3.1.zlib-ng brotli/1.2.1 zstd/1.6.0 libidn2/2.3.8 libpsl/0.23.1 libssh/0.12.2/openssl/zlib nghttp2/1.69.0 ngtcp2/1.22.1 nghttp3/1.19.0 mit-krb5/1.22.2 OpenLDAP/2.6.16',
+  git: 'git version 2.56.1',
+  node: 'v22.23.1',
+  npm: '10.9.8',
+  pnpm: '12.16.1',
+  python3: 'Python 3.15.2',
+  certifi: '2026.01.04 /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem',
+  requests: '2.34.2',
+  pip: 'pip 26.1.2 from /usr/lib/python3.15/site-packages/pip (python 3.15)',
+  uv: 'uv 0.13.7 (aarch64-unknown-linux-gnu)',
+  cargo: 'not installed',
+  go: 'not installed'
+}
+sandbox env and trust bundle:
+all_proxy=http://<userinfo>@localhost:3128
+ALL_PROXY=http://<userinfo>@localhost:3128
+AWS_CA_BUNDLE=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+CARGO_HOME=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/cargo
+CARGO_HTTP_CAINFO=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+CLAUDE_CODE_HOST_HTTP_PROXY_PORT=34039
+CLAUDE_CODE_HOST_SOCKS_PROXY_PORT=34039
+CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+CLOUDSDK_PROXY_ADDRESS=localhost
+CLOUDSDK_PROXY_PASSWORD=<token>
+CLOUDSDK_PROXY_PORT=3128
+CLOUDSDK_PROXY_TYPE=http
+CLOUDSDK_PROXY_USERNAME=srt.ZW52IHwgc29ydCB8IHNlZCAtRSAncy8oUFJPWFk9aHR0cDpcL1wvKVteQF0qQC9cMTx1c2VyaW5mbz5AL0knOyBlY2hvIC0tLTsgbHMgLWwgIiQoZGlybmFtZSAiJFNTTF9DRQ==
+CURL_CA_BUNDLE=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+DENO_CERT=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+DOCKER_HTTP_PROXY=http://<userinfo>@localhost:3128
+DOCKER_HTTPS_PROXY=http://<userinfo>@localhost:3128
+EDITOR=true
+ftp_proxy=socks5h://srt.ZW52IHwgc29ydCB8IHNlZCAtRSAncy8oUFJPWFk9aHR0cDpcL1wvKVteQF0qQC9cMTx1c2VyaW5mbz5AL0knOyBlY2hvIC0tLTsgbHMgLWwgIiQoZGlybmFtZSAiJFNTTF9DRQ%3D%3D:<token>@localhost:1080
+FTP_PROXY=socks5h://srt.ZW52IHwgc29ydCB8IHNlZCAtRSAncy8oUFJPWFk9aHR0cDpcL1wvKVteQF0qQC9cMTx1c2VyaW5mbz5AL0knOyBlY2hvIC0tLTsgbHMgLWwgIiQoZGlybmFtZSAiJFNTTF9DRQ%3D%3D:<token>@localhost:1080
+GIT_CONFIG_GLOBAL=/dev/null
+GIT_CONFIG_NOSYSTEM=1
+GIT_CONFIG_PARAMETERS='http.proxyAuthMethod=basic'
+GIT_SSH_COMMAND=ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand='socat - PROXY:localhost:%h:%p,proxyport=3128,proxyauth=srt.ZW52IHwgc29ydCB8IHNlZCAtRSAncy8oUFJPWFk9aHR0cDpcL1wvKVteQF0qQC9cMTx1c2VyaW5mbz5AL0knOyBlY2hvIC0tLTsgbHMgLWwgIiQoZGlybmFtZSAiJFNTTF9DRQ==:<token>'
+GIT_SSL_CAINFO=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+GIT_TERMINAL_PROMPT=0
+GOCACHE=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/go-build
+GOMODCACHE=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/go-mod
+GRADLE_USER_HOME=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/gradle
+grpc_proxy=http://<userinfo>@localhost:3128
+GRPC_PROXY=http://<userinfo>@localhost:3128
+HOME=/home/jwies
+http_proxy=http://<userinfo>@localhost:3128
+HTTP_PROXY=http://<userinfo>@localhost:3128
+https_proxy=http://<userinfo>@localhost:3128
+HTTPS_PROXY=http://<userinfo>@localhost:3128
+JAVA_TOOL_OPTIONS=-javaagent:/home/jwies/repos/ikeda/spikes/node_modules/@anthropic-ai/sandbox-runtime/vendor/java-proxy-agent/srt-proxy-agent.jar
+LANG=en_US.UTF-8
+MAVEN_OPTS=-Dmaven.repo.local=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/m2
+NIX_SSL_CERT_FILE=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+NODE_EXTRA_CA_CERTS=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+NODE_USE_ENV_PROXY=1
+no_proxy=localhost,127.0.0.1,::1,169.254.0.0/16,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+NO_PROXY=localhost,127.0.0.1,::1,169.254.0.0/16,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+npm_config_cache=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/npm
+npm_config_userconfig=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/conf/npmrc
+PAGER=cat
+PATH=/home/jwies/.local/bin:/home/jwies/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin
+PIP_CACHE_DIR=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/pip
+PIP_CERT=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+PIP_CONFIG_FILE=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/conf/pip.conf
+PNPM_STORE_DIR=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/pnpm-store
+PWD=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work
+REQUESTS_CA_BUNDLE=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+RSYNC_PROXY=localhost:1080
+SANDBOX_RUNTIME=1
+SHELL=/bin/zsh
+SHLVL=2
+SSL_CERT_FILE=/tmp/srt-ca-eNPEmz/trust-bundle.crt
+TEMP=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp
+TERM=xterm-ghostty
+TMPDIR=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp
+TMP=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp
+TZ=UTC
+USER=jwies
+_=/usr/bin/env
+UV_CACHE_DIR=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/uv
+XDG_CACHE_HOME=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/xdg
+XDG_STATE_HOME=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/state
+YARN_CACHE_FOLDER=/home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/toolchains/yarn
+---
+total 224
+-rw-r--r--. 1 jwies jwies 218495 Dec  3 08:09 trust-bundle.crt
+146
+---
+readable: /tmp/srt-ca-e7qmQC/ca.key
+
+venv setup exit=0: venv certifi 2026.11.20 /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/pyvenv/lib/python3.15/site-packages/certifi/cacert.pem requests 2.34.2
+PASS curl [srt] exit=0 295ms decided=1 hosts=registry.npmjs.org
+FAIL curl [none] exit=60 21ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:NODE_EXTRA_CA_CERTS] exit=60 26ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+PASS curl [only:SSL_CERT_FILE] exit=0 212ms decided=1 hosts=registry.npmjs.org
+PASS curl [only:CURL_CA_BUNDLE] exit=0 345ms decided=1 hosts=registry.npmjs.org
+FAIL curl [only:REQUESTS_CA_BUNDLE] exit=60 24ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:PIP_CERT] exit=60 21ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:GIT_SSL_CAINFO] exit=60 22ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:AWS_CA_BUNDLE] exit=60 18ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:CARGO_HTTP_CAINFO] exit=60 20ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:DENO_CERT] exit=60 17ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=60 18ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+FAIL curl [only:NIX_SSL_CERT_FILE] exit=60 18ms decided=0 hosts=
+    curl failed to verify the legitimacy of the server and therefore could not | establish a secure connection to it. To learn more about this situation and | how to fix it, please visit the webpage mentioned above. | status 000
+PASS curl [proxy-upper] exit=0 404ms decided=1 hosts=registry.npmjs.org
+PASS curl [proxy-lower] exit=0 252ms decided=1 hosts=registry.npmjs.org
+PASS git ls-remote [srt] exit=0 702ms decided=2 hosts=github.com
+FAIL git ls-remote [none] exit=128 32ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:NODE_EXTRA_CA_CERTS] exit=128 23ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:SSL_CERT_FILE] exit=128 29ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:CURL_CA_BUNDLE] exit=128 23ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:REQUESTS_CA_BUNDLE] exit=128 20ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:PIP_CERT] exit=128 18ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+PASS git ls-remote [only:GIT_SSL_CAINFO] exit=0 693ms decided=2 hosts=github.com
+FAIL git ls-remote [only:AWS_CA_BUNDLE] exit=128 19ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:CARGO_HTTP_CAINFO] exit=128 21ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:DENO_CERT] exit=128 19ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=128 18ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git ls-remote [only:NIX_SSL_CERT_FILE] exit=128 20ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+PASS git ls-remote [proxy-upper] exit=0 629ms decided=2 hosts=github.com
+PASS git ls-remote [proxy-lower] exit=0 722ms decided=2 hosts=github.com
+PASS git clone [srt] exit=0 614ms decided=3 hosts=github.com
+FAIL git clone [none] exit=128 20ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:NODE_EXTRA_CA_CERTS] exit=128 22ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:SSL_CERT_FILE] exit=128 20ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:CURL_CA_BUNDLE] exit=128 23ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:REQUESTS_CA_BUNDLE] exit=128 23ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:PIP_CERT] exit=128 28ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+PASS git clone [only:GIT_SSL_CAINFO] exit=0 644ms decided=3 hosts=github.com
+FAIL git clone [only:AWS_CA_BUNDLE] exit=128 34ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:CARGO_HTTP_CAINFO] exit=128 24ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:DENO_CERT] exit=128 21ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=128 30ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+FAIL git clone [only:NIX_SSL_CERT_FILE] exit=128 22ms decided=0 hosts=
+    fatal: unable to access 'https://github.com/octocat/Hello-World/': SSL certificate OpenSSL verify result: self-signed certificate in certificate chain (19)
+PASS git clone [proxy-upper] exit=0 634ms decided=3 hosts=github.com
+PASS git clone [proxy-lower] exit=0 560ms decided=3 hosts=github.com
+PASS node fetch [srt] exit=0 449ms decided=1 hosts=registry.npmjs.org
+FAIL node fetch [none] exit=1 133ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+PASS node fetch [only:NODE_EXTRA_CA_CERTS] exit=0 401ms decided=1 hosts=registry.npmjs.org
+PASS node fetch [only:SSL_CERT_FILE] exit=0 572ms decided=1 hosts=registry.npmjs.org
+FAIL node fetch [only:CURL_CA_BUNDLE] exit=1 128ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:REQUESTS_CA_BUNDLE] exit=1 121ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:PIP_CERT] exit=1 121ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:GIT_SSL_CAINFO] exit=1 123ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:AWS_CA_BUNDLE] exit=1 121ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:CARGO_HTTP_CAINFO] exit=1 119ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:DENO_CERT] exit=1 123ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 121ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node fetch [only:NIX_SSL_CERT_FILE] exit=1 127ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | fetch failed: SELF_SIGNED_CERT_IN_CHAIN
+PASS node fetch [proxy-upper] exit=0 519ms decided=1 hosts=registry.npmjs.org
+PASS node fetch [proxy-lower] exit=0 404ms decided=1 hosts=registry.npmjs.org
+FAIL node fetch [no-env-proxy] exit=1 121ms decided=0 hosts=
+    fetch failed: EAI_AGAIN
+PASS node https.get [srt] exit=0 287ms decided=1 hosts=registry.npmjs.org
+FAIL node https.get [none] exit=1 115ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+PASS node https.get [only:NODE_EXTRA_CA_CERTS] exit=0 471ms decided=1 hosts=registry.npmjs.org
+PASS node https.get [only:SSL_CERT_FILE] exit=0 401ms decided=1 hosts=registry.npmjs.org
+FAIL node https.get [only:CURL_CA_BUNDLE] exit=1 123ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:REQUESTS_CA_BUNDLE] exit=1 111ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:PIP_CERT] exit=1 113ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:GIT_SSL_CAINFO] exit=1 137ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:AWS_CA_BUNDLE] exit=1 114ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:CARGO_HTTP_CAINFO] exit=1 115ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:DENO_CERT] exit=1 114ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 114ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+FAIL node https.get [only:NIX_SSL_CERT_FILE] exit=1 116ms decided=0 hosts=
+    (node:2) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time. | (Use `node --trace-warnings ...` to show where the warning was created) | https.get failed: SELF_SIGNED_CERT_IN_CHAIN
+PASS node https.get [proxy-upper] exit=0 437ms decided=1 hosts=registry.npmjs.org
+PASS node https.get [proxy-lower] exit=0 295ms decided=1 hosts=registry.npmjs.org
+FAIL node https.get [no-env-proxy] exit=1 92ms decided=0 hosts=
+    https.get failed: EAI_AGAIN
+PASS npm view [srt] exit=0 623ms decided=1 hosts=registry.npmjs.org
+FAIL npm view [none] exit=1 70372ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.mHora4i18u/_logs/2026-12-03T08_09_54_767Z-debug-0.log
+PASS npm view [only:NODE_EXTRA_CA_CERTS] exit=0 600ms decided=1 hosts=registry.npmjs.org
+PASS npm view [only:SSL_CERT_FILE] exit=0 478ms decided=1 hosts=registry.npmjs.org
+FAIL npm view [only:CURL_CA_BUNDLE] exit=1 70334ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.2sqeigXZtD/_logs/2026-12-03T08_11_06_289Z-debug-0.log
+FAIL npm view [only:REQUESTS_CA_BUNDLE] exit=1 70365ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.FxykfFN1Mn/_logs/2026-12-03T08_12_16_645Z-debug-0.log
+FAIL npm view [only:PIP_CERT] exit=1 70341ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.DiNsWa4OMp/_logs/2026-12-03T08_13_27_016Z-debug-0.log
+FAIL npm view [only:GIT_SSL_CAINFO] exit=1 70369ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.gP2gZ6VG1L/_logs/2026-12-03T08_14_37_409Z-debug-0.log
+FAIL npm view [only:AWS_CA_BUNDLE] exit=1 70307ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.fGGzv0avgG/_logs/2026-12-03T08_15_47_788Z-debug-0.log
+FAIL npm view [only:CARGO_HTTP_CAINFO] exit=1 70348ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.SvoB3qtMtm/_logs/2026-12-03T08_16_58_129Z-debug-0.log
+FAIL npm view [only:DENO_CERT] exit=1 70332ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.DeIOoBdale/_logs/2026-12-03T08_18_08_514Z-debug-0.log
+FAIL npm view [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 70350ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.efFHbmK9cx/_logs/2026-12-03T08_19_18_867Z-debug-0.log
+FAIL npm view [only:NIX_SSL_CERT_FILE] exit=1 70342ms decided=0 hosts=
+    npm error code SELF_SIGNED_CERT_IN_CHAIN | npm error errno SELF_SIGNED_CERT_IN_CHAIN | npm error request to https://registry.npmjs.org/left-pad failed, reason: self-signed certificate in certificate chain | npm error A complete log of this run can be found in: /home/jwies/repos/ikeda/spikes/g-0.11-tls/.work/ikeda-sandbox/sessions/s1/tmp/tmp.Ok0wpt2VRg/_logs/2026-12-03T08_20_29_225Z-debug-0.log
+PASS npm view [proxy-upper] exit=0 432ms decided=1 hosts=registry.npmjs.org
+PASS npm view [proxy-lower] exit=0 516ms decided=1 hosts=registry.npmjs.org
+PASS npm view [no-env-proxy] exit=0 437ms decided=1 hosts=registry.npmjs.org
+PASS pnpm install [srt] exit=0 566ms decided=3 hosts=registry.npmjs.org
+FAIL pnpm install [none] exit=1 65ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+PASS pnpm install [only:NODE_EXTRA_CA_CERTS] exit=0 470ms decided=2 hosts=registry.npmjs.org
+PASS pnpm install [only:SSL_CERT_FILE] exit=0 743ms decided=2 hosts=registry.npmjs.org
+FAIL pnpm install [only:CURL_CA_BUNDLE] exit=1 70ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:REQUESTS_CA_BUNDLE] exit=1 63ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:PIP_CERT] exit=1 70ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:GIT_SSL_CAINFO] exit=1 71ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:AWS_CA_BUNDLE] exit=1 73ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:CARGO_HTTP_CAINFO] exit=1 69ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:DENO_CERT] exit=1 76ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 67ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+FAIL pnpm install [only:NIX_SSL_CERT_FILE] exit=1 78ms decided=0 hosts=
+      │   UnknownIssuer |   ├─▶ error sending request |   ├─▶ client error (Connect) |   ╰─▶ invalid peer certificate: UnknownIssuer
+PASS pnpm install [proxy-upper] exit=0 656ms decided=2 hosts=registry.npmjs.org
+PASS pnpm install [proxy-lower] exit=0 567ms decided=2 hosts=registry.npmjs.org
+PASS pnpm install [no-env-proxy] exit=0 466ms decided=2 hosts=registry.npmjs.org
+PASS python urllib [srt] exit=0 313ms decided=1 hosts=pypi.org
+FAIL python urllib [none] exit=1 70ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:NODE_EXTRA_CA_CERTS] exit=1 61ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+PASS python urllib [only:SSL_CERT_FILE] exit=0 347ms decided=1 hosts=pypi.org
+FAIL python urllib [only:CURL_CA_BUNDLE] exit=1 61ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:REQUESTS_CA_BUNDLE] exit=1 57ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:PIP_CERT] exit=1 58ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:GIT_SSL_CAINFO] exit=1 60ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:AWS_CA_BUNDLE] exit=1 59ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:CARGO_HTTP_CAINFO] exit=1 68ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:DENO_CERT] exit=1 60ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 61ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib [only:NIX_SSL_CERT_FILE] exit=1 66ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+PASS python urllib [proxy-upper] exit=0 249ms decided=1 hosts=pypi.org
+PASS python urllib [proxy-lower] exit=0 350ms decided=1 hosts=pypi.org
+FAIL python urllib + certifi [srt] exit=1 63ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [none] exit=1 75ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:NODE_EXTRA_CA_CERTS] exit=1 63ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:SSL_CERT_FILE] exit=1 75ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:CURL_CA_BUNDLE] exit=1 72ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:REQUESTS_CA_BUNDLE] exit=1 64ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:PIP_CERT] exit=1 65ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:GIT_SSL_CAINFO] exit=1 61ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:AWS_CA_BUNDLE] exit=1 73ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:CARGO_HTTP_CAINFO] exit=1 65ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:DENO_CERT] exit=1 79ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 65ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [only:NIX_SSL_CERT_FILE] exit=1 64ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [proxy-upper] exit=1 68ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL python urllib + certifi [proxy-lower] exit=1 74ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+PASS python requests [srt] exit=0 417ms decided=1 hosts=pypi.org
+FAIL python requests [none] exit=1 93ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:NODE_EXTRA_CA_CERTS] exit=1 92ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:SSL_CERT_FILE] exit=1 98ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+PASS python requests [only:CURL_CA_BUNDLE] exit=0 236ms decided=1 hosts=pypi.org
+PASS python requests [only:REQUESTS_CA_BUNDLE] exit=0 336ms decided=1 hosts=pypi.org
+FAIL python requests [only:PIP_CERT] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:GIT_SSL_CAINFO] exit=1 93ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:AWS_CA_BUNDLE] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:CARGO_HTTP_CAINFO] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:DENO_CERT] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 101ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL python requests [only:NIX_SSL_CERT_FILE] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+PASS python requests [proxy-upper] exit=0 404ms decided=1 hosts=pypi.org
+PASS python requests [proxy-lower] exit=0 331ms decided=1 hosts=pypi.org
+PASS venv python requests (PyPI certifi) [srt] exit=0 295ms decided=1 hosts=pypi.org
+FAIL venv python requests (PyPI certifi) [none] exit=1 97ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:NODE_EXTRA_CA_CERTS] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:SSL_CERT_FILE] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+PASS venv python requests (PyPI certifi) [only:CURL_CA_BUNDLE] exit=0 369ms decided=1 hosts=pypi.org
+PASS venv python requests (PyPI certifi) [only:REQUESTS_CA_BUNDLE] exit=0 315ms decided=1 hosts=pypi.org
+FAIL venv python requests (PyPI certifi) [only:PIP_CERT] exit=1 100ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:GIT_SSL_CAINFO] exit=1 94ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:AWS_CA_BUNDLE] exit=1 96ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:CARGO_HTTP_CAINFO] exit=1 95ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:DENO_CERT] exit=1 96ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 107ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+FAIL venv python requests (PyPI certifi) [only:NIX_SSL_CERT_FILE] exit=1 96ms decided=0 hosts=
+    thon3.15/site-packages/requests/adapters.py", line 727, in send |     raise SSLError(e, request=request) | requests.exceptions.SSLError: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)')))
+PASS venv python requests (PyPI certifi) [proxy-upper] exit=0 369ms decided=1 hosts=pypi.org
+PASS venv python requests (PyPI certifi) [proxy-lower] exit=0 325ms decided=1 hosts=pypi.org
+FAIL venv python urllib + PyPI certifi [srt] exit=1 69ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [none] exit=1 68ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:NODE_EXTRA_CA_CERTS] exit=1 64ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:SSL_CERT_FILE] exit=1 67ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:CURL_CA_BUNDLE] exit=1 74ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:REQUESTS_CA_BUNDLE] exit=1 67ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:PIP_CERT] exit=1 81ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:GIT_SSL_CAINFO] exit=1 66ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:AWS_CA_BUNDLE] exit=1 65ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:CARGO_HTTP_CAINFO] exit=1 69ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:DENO_CERT] exit=1 74ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 71ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [only:NIX_SSL_CERT_FILE] exit=1 69ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [proxy-upper] exit=1 70ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+FAIL venv python urllib + PyPI certifi [proxy-lower] exit=1 74ms decided=0 hosts=
+                            ^^^^^^^^^^^^^^^^^^^^^^ |   File "/usr/lib64/python3.15/urllib/request.py", line 1338, in do_open |     raise URLError(err) | urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)>
+PASS pip download [srt] exit=0 1038ms decided=3 hosts=pypi.org,files.pythonhosted.org
+FAIL pip download [none] exit=1 7875ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+FAIL pip download [only:NODE_EXTRA_CA_CERTS] exit=1 7842ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+PASS pip download [only:SSL_CERT_FILE] exit=0 959ms decided=3 hosts=pypi.org,files.pythonhosted.org
+PASS pip download [only:CURL_CA_BUNDLE] exit=0 1012ms decided=3 hosts=pypi.org,files.pythonhosted.org
+PASS pip download [only:REQUESTS_CA_BUNDLE] exit=0 957ms decided=3 hosts=pypi.org,files.pythonhosted.org
+PASS pip download [only:PIP_CERT] exit=0 904ms decided=3 hosts=pypi.org,files.pythonhosted.org
+FAIL pip download [only:GIT_SSL_CAINFO] exit=1 7849ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+FAIL pip download [only:AWS_CA_BUNDLE] exit=1 7894ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+FAIL pip download [only:CARGO_HTTP_CAINFO] exit=1 7868ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+FAIL pip download [only:DENO_CERT] exit=1 7827ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+FAIL pip download [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=1 7843ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+FAIL pip download [only:NIX_SSL_CERT_FILE] exit=1 7853ms decided=0 hosts=
+    i.org', port=443): Max retries exceeded with url: /simple/six/ (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1147)'))) - skipping | ERROR: Could not find a version that satisfies the requirement six==1.17.0 (from versions: none) | ERROR: No matching distribution found for six==1.17.0
+PASS pip download [proxy-upper] exit=0 1087ms decided=3 hosts=pypi.org,files.pythonhosted.org
+PASS pip download [proxy-lower] exit=0 992ms decided=3 hosts=pypi.org,files.pythonhosted.org
+PASS uv pip install --target [srt] exit=0 585ms decided=2 hosts=pypi.org,files.pythonhosted.org
+FAIL uv pip install --target [none] exit=2 60ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:NODE_EXTRA_CA_CERTS] exit=2 51ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+PASS uv pip install --target [only:SSL_CERT_FILE] exit=0 634ms decided=2 hosts=pypi.org,files.pythonhosted.org
+FAIL uv pip install --target [only:CURL_CA_BUNDLE] exit=2 49ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:REQUESTS_CA_BUNDLE] exit=2 59ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:PIP_CERT] exit=2 58ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:GIT_SSL_CAINFO] exit=2 68ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:AWS_CA_BUNDLE] exit=2 61ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:CARGO_HTTP_CAINFO] exit=2 59ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:DENO_CERT] exit=2 50ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE] exit=2 46ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+FAIL uv pip install --target [only:NIX_SSL_CERT_FILE] exit=2 53ms decided=0 hosts=
+    error: Failed to fetch: https://pypi.org/simple/six/ |   cause: error sending request for url (https://pypi.org/simple/six/) |   cause: client error (Connect) |   cause: invalid peer certificate: UnknownIssuer
+PASS uv pip install --target [proxy-upper] exit=0 669ms decided=2 hosts=pypi.org,files.pythonhosted.org
+PASS uv pip install --target [proxy-lower] exit=0 710ms decided=2 hosts=pypi.org,files.pythonhosted.org
