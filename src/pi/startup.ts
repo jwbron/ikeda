@@ -4,7 +4,9 @@
 // "sandbox not built". The first reason to close is the one the footer shows, and every reason is logged. The ready
 // file is written after the sandbox phase, so the launcher's 10 s watchdog covers it. What may take longer than that
 // (the GitHub credential command and the launch repository's visibility, `SandboxSession.resolveInBackground`) runs
-// after the sandbox phase returns, and what rests on it waits for it.
+// after the sandbox phase returns, and what rests on it waits for it. A child (P8) first links to its root
+// (`ChildLink`), once the earlier checks passed and before the sandbox, and runs under its policy narrowed by the
+// root's project policy: a link that fails closes the session before any sandbox is built.
 import { type AuditFs, type AuditLog, createAuditLog } from "../audit/log.ts";
 import { type Exists, type LoadedPolicy, loadPolicy, type ReadText } from "../policy/load.ts";
 import { environmentProblems } from "../startup/env.ts";
@@ -55,10 +57,17 @@ export interface Checks {
 /** Starts the sandbox and returns every reason it found to close. A throw counts as one. */
 export type SandboxStarter = (checks: Checks) => Promise<string[]>;
 
+/**
+ * A child's link to its root: connects to the root's tree service and returns the loaded policy narrowed by the root's
+ * project policy (`policy/load.ts` `narrowByRootProject`). A throw closes the session with its message.
+ */
+export type ChildLink = (policy: LoadedPolicy) => Promise<LoadedPolicy>;
+
 export async function runStartup(
 	deps: StartupDeps,
 	nonce: string | undefined,
 	startSandbox?: SandboxStarter,
+	childLink?: ChildLink,
 ): Promise<StartupResult> {
 	const reasons: string[] = [];
 	const close = (reason: string) => reasons.push(reason);
@@ -93,6 +102,14 @@ export async function runStartup(
 	}
 
 	for (const problem of environmentProblems(deps.env, policy?.user.piEnv ?? [])) close(`environment: ${problem}`);
+
+	if (reasons.length === 0 && policy && childLink) {
+		try {
+			policy = await childLink(policy);
+		} catch (error) {
+			close(message(error));
+		}
+	}
 
 	if (reasons.length === 0 && policy) {
 		if (!startSandbox) close(SANDBOX_NOT_BUILT);

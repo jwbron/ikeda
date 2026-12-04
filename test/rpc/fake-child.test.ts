@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nodeStateFs } from "../../src/state/files.ts";
-import { TreeService } from "../../src/state/tree.ts";
+import { ROOT_HELLO, type TreeRecordEntry, TreeService } from "../../src/state/tree.ts";
 import { type FakeChild, startFakeChild } from "../fixtures/fake-child.ts";
 
 describe("fake-child", () => {
 	let dir: string;
 	let tree: TreeService;
 	const children: FakeChild[] = [];
+	const requests: TreeRecordEntry[] = [];
 
 	beforeEach(async () => {
 		dir = mkdtempSync(join(tmpdir(), "ikeda-fake-child-"));
@@ -22,7 +23,9 @@ describe("fake-child", () => {
 			fs: nodeStateFs,
 			alive: () => true,
 			platform: process.platform,
+			onRequest: (entry) => requests.push(entry),
 		});
+		requests.length = 0;
 		await tree.start();
 	});
 	afterEach(async () => {
@@ -47,8 +50,13 @@ describe("fake-child", () => {
 		const identity = await a.send({ op: "identity" });
 		expect(identity).toEqual({ ok: true, result: { pid: a.pid, treeToken: a.treeToken, brokerToken: a.brokerToken } });
 		expect(a.brokerToken).not.toBe(b.brokerToken);
-		expect(await a.tree.hello()).toEqual({ child: "child-a" });
-		expect(await b.tree.hello()).toEqual({ child: "child-b" });
+		// Each hello is answered as the root's, and the service knows which child asked.
+		expect(await a.tree.hello()).toEqual(ROOT_HELLO);
+		expect(await b.tree.hello()).toEqual(ROOT_HELLO);
+		expect(requests).toEqual([
+			{ child: "child-a", method: "hello" },
+			{ child: "child-b", method: "hello" },
+		]);
 	});
 
 	it("shares tree state between children", async () => {

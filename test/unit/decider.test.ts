@@ -517,6 +517,39 @@ describe("policy registries", () => {
 	});
 });
 
+describe("the check before an unjudged allow", () => {
+	const UNREADABLE = "the root's mode could not be read";
+
+	it("refuses a first contact recorded as allowed when it names a reason, recording nothing", conformance, async () => {
+		const { decider, calls, tree } = setup({ beforeAllow: async () => UNREADABLE });
+		seen(tree, "registry.npmjs.org");
+		expect(await decider.ask("registry.npmjs.org", 443)).toEqual({
+			allow: false,
+			reason: `ikeda refused registry.npmjs.org: ${UNREADABLE}`,
+		});
+		expect(calls).toEqual([]);
+		expect(tree.peek(firstContactKey("registry.npmjs.org"))).toBe("allowed");
+	});
+
+	it("refuses a registry GET within the budgets when it names a reason, charging nothing", conformance, async () => {
+		const answers: (string | undefined)[] = [undefined, undefined, undefined, UNREADABLE];
+		const { decider, calls, tree } = setup({ beforeAllow: async () => answers.shift() });
+		seen(tree, "registry.npmjs.org");
+		const url = "https://registry.npmjs.org/left-pad";
+		// The control: the same GET passes while the check names no reason (one check at first contact, one at the GET).
+		expect(await decider.decide(get(url))).toEqual({ action: "allow" });
+		const charged = tree.peek(SESSION_BYTES_KEY);
+		// The first contact passes its check, and the GET is refused at its own.
+		expect(await decider.decide(get(url))).toEqual({
+			action: "deny",
+			reason: `ikeda refused GET registry.npmjs.org: ${UNREADABLE}`,
+		});
+		expect(tree.peek(SESSION_BYTES_KEY)).toBe(charged);
+		expect(answers).toEqual([]);
+		expect(calls).toEqual([]);
+	});
+});
+
 describe("unjudged admission", () => {
 	it("judges an authenticated GET on every call even within the budgets", conformance, async () => {
 		const { decider, calls, tree } = setup();

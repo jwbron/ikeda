@@ -12,6 +12,7 @@ import {
 	MAX_CONNECTIONS,
 	MAX_REQUEST_BYTES,
 	MAX_RESPONSE_BYTES,
+	ROOT_HELLO,
 	TreeService,
 	treeCall,
 } from "../../src/state/tree.ts";
@@ -67,7 +68,7 @@ describe("tree tokens", () => {
 	it("serve the child they are attached to", conformance, async () => {
 		const service = await startService();
 		const a = await child(service, "child-a");
-		expect(await a.tree.hello()).toEqual({ child: "child-a" });
+		expect(await a.tree.hello()).toEqual(ROOT_HELLO);
 		expect(await a.tree.add("reverts", 1)).toBe(1);
 	});
 
@@ -263,6 +264,28 @@ describe("tree connections", () => {
 });
 
 describe("the tree client", () => {
+	it("says hello only to the root's tree service, and rejects any other responder", conformance, async () => {
+		const service = await startService();
+		const token = service.issue("self");
+		service.attach(token, process.pid);
+		expect(await createTreeClient(service.socketPath, token, process.pid).hello()).toEqual(ROOT_HELLO);
+		// A caller-owned responder that answers every request with success, but not as the root does.
+		for (const result of [{ child: "self" }, { role: "ikeda-root", version: 2 }, { ...ROOT_HELLO, extra: 1 }, null]) {
+			const path = join(dir, "impostor.sock");
+			const impostor = createServer((socket) => {
+				socket.once("data", () => socket.end(`${JSON.stringify({ id: 1, ok: true, result })}\n`));
+			});
+			await new Promise<void>((resolve) => impostor.listen(path, resolve));
+			try {
+				await expect(createTreeClient(path, token, process.pid).hello()).rejects.toThrow(
+					"tree: the responder is not ikeda's root tree service",
+				);
+			} finally {
+				await new Promise<void>((resolve) => impostor.close(() => resolve()));
+			}
+		}
+	});
+
 	it("rejects when the root stops while its request is in flight", conformance, async () => {
 		let stopping: Promise<void> | undefined;
 		let stopOnRequest = false;

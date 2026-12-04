@@ -20,9 +20,11 @@
 // calls in flight stale (`invalidateGeneration`), so their verdicts never enter the cache or grant a path, and an allow
 // whose judge call or dialog was in flight across a mode change, or across the session's close, is turned into a deny
 // when it returns. Callers check it again (`staleReason`) once they hold the exclusivity lock, just before the action
-// runs.
+// runs. A closed session starts no judge call and no dialog: the close is checked after the mode is reread and again
+// right before the model call, and every call and dialog gets the session's signal (`sessionSignal`), which the close
+// aborts.
 //
-// Authority: in the root (no `IKEDA_TREE_TOKEN` in pi's environment) the `input` event's text is the human's when its
+// Authority: in the root (no child environment, `startup/child.ts`) the `input` event's text is the human's when its
 // source is `interactive` or `rpc`, never `extension` (pi 1.8.0 rpc-mode.js sends `rpc`, print mode `interactive`,
 // orchestrator decision of P4 Unit 2). In TUI mode `ctx.ui.onTerminalInput` feeds raw bracketed pastes to
 // `BracketedPasteBuffer`, and `splitTypedAndPasted` moves them, and what the heuristics find, to the untrusted section.
@@ -65,10 +67,6 @@ export const DIALOG_TIMEOUT_MS = 120_000;
 
 /** The judge's longest answer, in tokens: one short verdict object. */
 export const JUDGE_MAX_TOKENS = 512;
-
-/** Whether this pi process is the root of its session tree: a child gets `IKEDA_TREE_TOKEN` from its parent. */
-export const isRootProcess = (env: Readonly<Record<string, string | undefined>>): boolean =>
-	env.IKEDA_TREE_TOKEN === undefined;
 
 /** Whether an `input` event's text is the human's in the root. Never an extension's. */
 export const isHumanInput = (source: string): boolean => source === "interactive" || source === "rpc";
@@ -165,10 +163,26 @@ export interface JudgeGateDeps {
 	audit: (kind: string, data: Record<string, Json>) => void;
 	/** Whether this process is the root, which pauses on an escalation. A child fails with a report instead (P8). */
 	root: boolean;
+	/**
+	 * A child's escalation (P8): ends the child with the report, since a child never asks the human. Called with the
+	 * reason instead of the dialog.
+	 */
+	endChild?: (report: string) => void;
+	/**
+	 * Rereads the mode before every judged action, as a child does from the root's tree service (the stricter of the
+	 * root's mode and the policy default, P8). A change bumps the mode generation before the action is decided. Returns
+	 * why the mode could not be read, which denies the action as unavailable, never decided in a fallback mode.
+	 */
+	refreshMode?: () => Promise<string | undefined>;
 	/** The mode generation, bumped by every mode change (`/ikeda mode`). */
 	modeGen: () => number;
 	/** Whether the session is closed. */
 	closed: () => boolean;
+	/**
+	 * Aborted when the session closes: every judge call and dialog gets it beside the caller's signal, so a close ends
+	 * them at once.
+	 */
+	sessionSignal?: AbortSignal;
 }
 
 /** The triggers of the gate's one-action dialogs. */
@@ -295,6 +309,40 @@ export class JudgeGate {
 		return this.#stale(request, decision.by, stale);
 	}
 
+	/** The deny, audited, when the mode reread before an action (`refreshMode`) could not be read. */
+	async #modeUnavailable(request: JudgedRequest): Promise<GateDecision | undefined> {
+		const why = await this.#deps.refreshMode?.();
+		if (why === undefined) return undefined;
+		this.#deps.audit("judge", { ...auditAction(request), decision: "deny", source: "unavailable", reason: why });
+		return {
+			allowed: false,
+			reason: formatDenyReason(`${request.action.tool} was not decided: ${why}`),
+			source: "unavailable",
+		};
+	}
+
+	/**
+	 * The deny, audited, for an action asked about once the session closed, so a closed session never starts a judge
+	 * call or a dialog. Undefined while it is open.
+	 */
+	#closedDeny(request: JudgedRequest): GateDecision | undefined {
+		if (!this.#deps.closed()) return undefined;
+		const reason = "the session is closed";
+		this.#deps.audit("judge", { ...auditAction(request), decision: "deny", source: "unavailable", reason });
+		return {
+			allowed: false,
+			reason: formatDenyReason(`${request.action.tool} was not decided: ${reason}`),
+			source: "unavailable",
+		};
+	}
+
+	/** The caller's signal joined with the session's, which a close aborts. */
+	#signal(signal: AbortSignal | undefined): AbortSignal | undefined {
+		const session = this.#deps.sessionSignal;
+		if (!session) return signal;
+		return signal ? AbortSignal.any([signal, session]) : session;
+	}
+
 	/** The deny for a decision the mode or a close made stale, audited. */
 	#stale(request: JudgedRequest, by: GateAllow["by"], reason: string): GateDecision {
 		this.#deps.audit("judge_stale", { ...auditAction(request), by, mode: this.#deps.mode() });
@@ -303,8 +351,10 @@ export class JudgeGate {
 
 	/** Decides one judged action in the current mode. Never throws for a judge failure: that denies. */
 	async decide(request: JudgedRequest, ctx: ExtensionContext, signal?: AbortSignal): Promise<GateDecision> {
+		const unavailable = (await this.#modeUnavailable(request)) ?? this.#closedDeny(request);
+		if (unavailable) return unavailable;
 		const modeGen = this.#deps.modeGen();
-		return this.#fresh(request, await this.#decide(request, ctx, signal, modeGen));
+		return this.#fresh(request, await this.#decide(request, ctx, this.#signal(signal), modeGen));
 	}
 
 	async #decide(
@@ -323,6 +373,9 @@ export class JudgeGate {
 		}
 		if (mode === "strict") return this.#human("strict-mode", request, ctx, signal, modeGen);
 		const { engine } = this.#deps;
+		// Checked again right before the model call: a close while the mode was being read starts none.
+		const closed = this.#closedDeny(request);
+		if (closed) return closed;
 		const decision = await engine.judge(
 			{
 				input: this.input(request.action, request.offMachineWrite, request.targetVisibility),
@@ -368,8 +421,10 @@ export class JudgeGate {
 		ctx: ExtensionContext,
 		signal?: AbortSignal,
 	): Promise<GateDecision> {
+		const unavailable = (await this.#modeUnavailable(request)) ?? this.#closedDeny(request);
+		if (unavailable) return unavailable;
 		const modeGen = this.#deps.modeGen();
-		return this.#fresh(request, await this.#human(trigger, request, ctx, signal, modeGen));
+		return this.#fresh(request, await this.#human(trigger, request, ctx, this.#signal(signal), modeGen));
 	}
 
 	async #human(
@@ -422,7 +477,12 @@ export class JudgeGate {
 		modeGen: number,
 	): Promise<GateDecision> {
 		const action = auditAction(request);
-		if (!this.#deps.root || !ctx.hasUI) {
+		if (!this.#deps.root) {
+			this.#deps.audit("prompt", { trigger: "escalation", reason: why, action, answer: "child", outcome: "denied" });
+			this.#deps.endChild?.(`subagent escalation: ${ESCALATION_TEXT[why]}, and a subagent stops instead of asking`);
+			return denied;
+		}
+		if (!ctx.hasUI) {
 			this.#deps.audit("prompt", { trigger: "escalation", reason: why, action, answer: "no-ui", outcome: "denied" });
 			return denied;
 		}

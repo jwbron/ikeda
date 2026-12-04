@@ -1,8 +1,8 @@
 // The typed-text source on a real pi child (docs/plan.md P4 conformance, F-0.16): pi in rpc mode, driven with typed
 // text holding a pasted fenced block, a prompt-template expansion, and a `!` command's output. ikeda's `input` hook
 // yields the human's typed text (the template unexpanded, the paste replaced, the `!` output absent), the paste lands in
-// the judge's untrusted section, and the text reaches ikeda before the turn's first `tool_call`. In a child (a tree
-// token in its environment) the hook records nothing. This guards the typed-text source on every pin bump.
+// the judge's untrusted section, and the text reaches ikeda before the turn's first `tool_call`. In a child (the child
+// environment of `startup/child.ts`) the hook records nothing. This guards the typed-text source on every pin bump.
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -190,12 +190,21 @@ describe("typed text from a real pi child", () => {
 	);
 
 	it("is not taken from a child's own input events", conformance, async () => {
-		const pi = await startRpcPi({ env: { IKEDA_TREE_TOKEN: "child-token-for-test" } });
+		const pi = await startRpcPi({
+			env: {
+				IKEDA_CHILD_HANDSHAKE: "child-handshake-for-test-0123",
+				IKEDA_TREE_SOCKET: "/nonexistent/ikeda-tree/tree.sock",
+				IKEDA_TREE_TOKEN: "child-token-for-test-0123",
+				IKEDA_CHILD_DEPTH: "1",
+			},
+		});
 		pi.model.script(toolTurn("t1"), { text: "one" });
 		await pi.prompt("the child's task, not the human's words");
 		const log = pi.log();
-		expect(log.map((entry) => entry.event)).toEqual(["input", "tool_call"]);
+		// The child's root is unreachable, so it is closed and its run is aborted before any model request (no tool call
+		// follows). Its input still carries no authority. The plugin judge tests cover a child's tool calls.
+		expect(log.map((entry) => entry.event)).toEqual(["input"]);
 		expect(log[0]?.typed).toEqual([]);
-		expect(log[1]?.typed).toEqual([]);
+		expect(pi.model.requests).toHaveLength(0);
 	});
 });

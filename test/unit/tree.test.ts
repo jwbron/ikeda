@@ -17,6 +17,9 @@ import {
 	MAX_AUTHORITY_ENTRY_BYTES,
 	MAX_CHARGES,
 	MAX_RESPONSE_BYTES,
+	parseRootCanaryDigest,
+	parseRootProjectPolicy,
+	ROOT_HELLO,
 	readKey,
 	sessionRecordPath,
 	setKey,
@@ -313,12 +316,57 @@ describe("tree requests", () => {
 		const tree = service(memoryFs());
 		const token = tree.issue("child-a");
 		tree.attach(token, 4242);
-		expect(ask(tree, { token, pid: 4242, method: "hello" })).toEqual({ id: 1, ok: true, result: { child: "child-a" } });
+		expect(ask(tree, { token, pid: 4242, method: "hello" })).toEqual({
+			id: 1,
+			ok: true,
+			result: { role: "ikeda-root", version: 1 },
+		});
+		expect(ROOT_HELLO).toEqual({ role: "ikeda-root", version: 1 });
 		expect(ask(tree, { token, pid: 4242, method: "add", key: "budgets.hostBytes", value: 10 })).toMatchObject({
 			ok: true,
 			result: 10,
 		});
 		expect(tree.snapshot().budgets.hostBytes).toBe(10);
+	});
+
+	it(
+		"read the root's canary digest and project policy, which only the root sets and nothing persists",
+		conformance,
+		() => {
+			const fs = memoryFs();
+			const tree = service(fs);
+			const token = tree.issue("child-a");
+			tree.attach(token, 4242);
+			const get = (key: string) => ask(tree, { token, pid: 4242, method: "get", key });
+			expect(get("canaryDigest")).toEqual({ id: 1, ok: true, result: null });
+			expect(get("projectPolicy")).toEqual({ id: 1, ok: true, result: null });
+			const project = { denyRead: ["secrets"], denyWrite: [], ci: { paths: [".github"] }, allowWrite: { remove: [] } };
+			tree.setCanaryDigest("a".repeat(64));
+			tree.setProjectPolicy({ projectRoot: "/w/repo", project });
+			expect(get("canaryDigest")).toEqual({ id: 1, ok: true, result: "a".repeat(64) });
+			expect(get("projectPolicy")).toEqual({ id: 1, ok: true, result: { projectRoot: "/w/repo", project } });
+			for (const key of ["canaryDigest", "projectPolicy"]) {
+				expect(ask(tree, { token, pid: 4242, method: "set", key, value: null })).toMatchObject({
+					ok: false,
+					error: `${key} is changed by the root only`,
+				});
+				expect(ask(tree, { token, pid: 4242, method: "add", key, value: 1 })).toMatchObject({ ok: false });
+			}
+			expect(() => tree.setCanaryDigest("xyz")).toThrow(/sha256/);
+			expect(() => tree.setProjectPolicy({ projectRoot: "relative", project })).toThrow(/malformed/);
+			expect([...fs.files.values()].map((file) => file.text).join("")).not.toContain("a".repeat(64));
+			expect([...fs.files.values()].map((file) => file.text).join("")).not.toContain("/w/repo");
+		},
+	);
+
+	it("parse a root's project policy and canary digest strictly on the child's side", conformance, () => {
+		const project = { denyRead: [], denyWrite: [], ci: { paths: [] }, allowWrite: { remove: [] } };
+		expect(parseRootProjectPolicy({ projectRoot: "/r", project })).toEqual({ projectRoot: "/r", project });
+		for (const bad of [null, {}, { projectRoot: "/r" }, { projectRoot: "/r", project: { ...project, mode: "auto" } }])
+			expect(() => parseRootProjectPolicy(bad)).toThrow(/missing or malformed/);
+		expect(parseRootCanaryDigest(null)).toBeUndefined();
+		expect(parseRootCanaryDigest("b".repeat(64))).toBe("b".repeat(64));
+		for (const bad of ["B".repeat(64), "b", 1, undefined]) expect(() => parseRootCanaryDigest(bad)).toThrow(/sha256/);
 	});
 
 	it("are refused for a token from another process", conformance, () => {

@@ -1,11 +1,13 @@
 // The host effects ikeda's runtime uses, gathered in one place so tests can replace each one.
 
+import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import {
 	accessSync,
 	appendFileSync,
 	closeSync,
 	constants,
+	existsSync,
 	fstatSync,
 	lstatSync,
 	mkdirSync,
@@ -20,7 +22,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, networkInterfaces, tmpdir, userInfo } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AuditFs, Json } from "../audit/log.ts";
@@ -29,12 +31,16 @@ import type { GitPushReview } from "../broker/git.ts";
 import { macosOpenAt } from "../fs/macos-openat.ts";
 import type { CallJudgeModel } from "../judge/judge.ts";
 import type { NetworkJudge } from "../net/decider.ts";
+import { pathDirectories } from "../paths/lists.ts";
 import { piTmpRoot, stateDir } from "../paths/state.ts";
 import { credentialFileDenies, type Exists, type LoadedPolicy, type ReadText } from "../policy/load.ts";
-import { SandboxSession, type SandboxSessionDeps } from "../sandbox/session.ts";
-import { SrtBackend } from "../sandbox/srt.ts";
+import { findPython3 } from "../sandbox/macos-reaper.ts";
+import { SandboxSession, type SandboxSessionDeps, toolOnPath } from "../sandbox/session.ts";
+import { SrtBackend, srtApplySeccompPath, srtPackageRoot } from "../sandbox/srt.ts";
 import type { ScanReport } from "../scan/scan.ts";
 import type { ReadyFs } from "../startup/ready.ts";
+import type { TreeClient } from "../state/tree.ts";
+import { canaryDigest } from "../subagent/handshake.ts";
 import { localExec } from "./sandbox.ts";
 import { processSignals, type SignalHost } from "./signals.ts";
 import type { StartupDeps } from "./startup.ts";
@@ -48,12 +54,16 @@ export interface SandboxRequest {
 	noticeReverts?: (report: ScanReport) => void;
 	/** The network plane's mode-aware judge (`src/pi/network.ts`). */
 	networkJudge: NetworkJudge;
+	/** A child's check before the network plane allows what no judge decides now (`SandboxSessionDeps.networkReady`). */
+	networkReady?: () => Promise<string | undefined>;
 	/** The human and the judge for the git broker's pushes (`src/pi/extension.ts`). */
 	gitReview?: GitPushReview;
 	/** The human and the judge for the gh broker's writes (`src/pi/extension.ts`). */
 	ghReview?: GhWriteReview;
 	/** Whether this pi process is a subagent. */
 	isChild?: boolean;
+	/** A child whose canary digest matches the root's: the sandbox skips the canary (`SandboxSessionDeps.canaryReused`). */
+	canaryReused?: boolean;
 }
 
 export type SandboxFactory = (request: SandboxRequest) => SandboxSession;
@@ -122,6 +132,140 @@ export interface IkedaDeps extends StartupDeps {
 	 * leaves the session's MCP snapshot unknown, so every MCP call is refused.
 	 */
 	projectMcpConfig: (projectDir: string, name: string) => string | undefined;
+	/**
+	 * This process's canary digest for a policy (`subagent/handshake.ts` `canaryDigest`, `hostCanaryDigest`), undefined
+	 * when it cannot be established. The root records its own in its tree service once its canary passed, and a child
+	 * reuses the root's canary result only when its own equals the one it reads from there. Absent: a child always runs
+	 * the canary.
+	 */
+	canaryDigest?: (policy: LoadedPolicy) => string | undefined;
+	/**
+	 * The launcher's per-user root of every pi's temp directory (`paths/state.ts` `piTmpRoot`), under which a child
+	 * requires its root's tree socket (`startup/child.ts` `treeSocketProblem`).
+	 */
+	piTmpRoot: string;
+	/** A child's client of the root's tree service. Default: `state/tree.ts` `createTreeClient`. */
+	treeClient?: (socketPath: string, token: string, pid: number) => TreeClient;
+	/** A child's heartbeat timing (`subagent/heartbeat.ts`). Default: 2 s, and 5 s unreachable. Tests only. */
+	childHeartbeat?: { intervalMs: number; lostAfterMs: number };
+}
+
+/** The most entries `sha256Tree` hashes. */
+export const MAX_TREE_HASH_ENTRIES = 50_000;
+
+const sha256Bytes = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * The sha256 of a directory tree: every regular file's path and content hash, in sorted order. A symlink is resolved
+ * (`realpathSync`) and hashed as what it resolves to, the bytes of its file or the tree of its directory under the
+ * symlink's own path, never as its target's name, so changing the file a symlink points at changes the digest. Throws
+ * on a symlink that does not resolve, a directory symlink that loops back to a directory being walked, an entry that is
+ * neither a file nor a directory, an unreadable entry, and past `MAX_TREE_HASH_ENTRIES` entries.
+ */
+export function sha256Tree(root: string): string {
+	const tree = createHash("sha256");
+	let entries = 0;
+	const walk = (dir: string, prefix: string, walking: ReadonlySet<string>): void => {
+		const real = realpathSync(dir);
+		if (walking.has(real)) throw new Error(`${dir} loops back to ${real}, which is being hashed`);
+		const inside = new Set([...walking, real]);
+		const names = readdirSync(real).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+		for (const name of names) {
+			if (++entries > MAX_TREE_HASH_ENTRIES)
+				throw new Error(`${root} holds more than ${MAX_TREE_HASH_ENTRIES} entries`);
+			const path = join(real, name);
+			const rel = `${prefix}${name}`;
+			const resolved = lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
+			const stat = statSync(resolved);
+			if (stat.isDirectory()) walk(resolved, `${rel}/`, inside);
+			else if (stat.isFile()) tree.update(`F ${rel}\0${sha256Bytes(readFileSync(resolved))}\n`);
+			else throw new Error(`${path} is neither a file nor a directory`);
+		}
+	};
+	walk(root, "", new Set());
+	return tree.digest("hex");
+}
+
+/** An external helper binary the sandbox runs, for the canary digest (`helpersHash`). */
+export interface CanaryHelper {
+	name: string;
+	/** Where it is found, or undefined when it is not. */
+	find: () => string | undefined;
+	/** Whether the sandbox cannot run without it, so a missing one leaves the digest unknown. */
+	required: boolean;
+}
+
+/**
+ * The external helper binaries the sandbox runs on `platform`, found as the session finds them: srt's `bwrap` and
+ * `socat` on pi's `PATH` and its `apply-seccomp` in its own package (`sandbox/srt.ts` `srtApplySeccompPath`, through
+ * `applySeccomp`) on linux, the macos reaper's `python3` (`sandbox/macos-reaper.ts` `findPython3`), and the file
+ * worker's `rg` and `fd` (or `fdfind`) on pi's `PATH`, which it runs without when they are absent.
+ */
+export function canaryHelpers(
+	platform: string,
+	env: Readonly<Record<string, string | undefined>>,
+	applySeccomp: () => string | undefined = () => srtApplySeccompPath(srtPackageRoot(), process.arch, existsSync),
+): CanaryHelper[] {
+	const dirs = pathDirectories(env);
+	const onPath = (names: readonly string[]) => () => toolOnPath(names, dirs);
+	const fileWorker = [
+		{ name: "rg", find: onPath(["rg"]), required: false },
+		{ name: "fd", find: onPath(["fd", "fdfind"]), required: false },
+	];
+	return platform === "darwin"
+		? [{ name: "python3", find: () => findPython3(), required: true }, ...fileWorker]
+		: [
+				{ name: "bwrap", find: onPath(["bwrap"]), required: true },
+				{ name: "socat", find: onPath(["socat"]), required: true },
+				{ name: "apply-seccomp", find: applySeccomp, required: true },
+				...fileWorker,
+			];
+}
+
+/**
+ * The sha256 of the helpers: each one's resolved path and the bytes of the file it resolves to, or that an optional one
+ * is absent. Throws when a required helper is missing or a found one cannot be resolved or read.
+ */
+export function helpersHash(helpers: readonly CanaryHelper[]): string {
+	const lines = helpers.map(({ name, find, required }) => {
+		const found = find();
+		if (found === undefined) {
+			if (required) throw new Error(`the sandbox helper ${name} was not found`);
+			return `${name} absent`;
+		}
+		const real = realpathSync(found);
+		return `${name} ${real}\0${sha256Bytes(readFileSync(real))}`;
+	});
+	return sha256Bytes(lines.join("\n"));
+}
+
+/**
+ * The canary digest of this process, or undefined when any part of it cannot be read or identified, which makes a child
+ * run its own canary: the pi binary's directory (pi's resolved entry script, `process.argv[1]`), srt's package, ikeda's
+ * own `extensions/`, `src/`, `launcher/`, and `pins.json`, the external helper binaries (`canaryHelpers` for this
+ * platform and pi's environment unless `helpers` is given), and the loaded policy without its project root and paths,
+ * which a writer child's worktree changes.
+ */
+export function hostCanaryDigest(
+	policy: LoadedPolicy,
+	helpers: readonly CanaryHelper[] = canaryHelpers(process.platform, process.env),
+): string | undefined {
+	try {
+		const entry = process.argv[1];
+		if (entry === undefined) return undefined;
+		const extension = ["extensions", "src", "launcher"].map((dir) => `${dir} ${sha256Tree(repoFile(dir))}`);
+		extension.push(`pins.json ${sha256Bytes(readFileSync(repoFile("pins.json")))}`);
+		const { user, credentials, project, effective } = policy;
+		return canaryDigest({
+			piHash: sha256Tree(dirname(realpathSync(entry))),
+			srtHash: sha256Tree(srtPackageRoot()),
+			extensionHash: sha256Bytes(extension.join("\n")),
+			helpersHash: helpersHash(helpers),
+			policyHash: sha256Bytes(JSON.stringify({ user, credentials, project, effective })),
+		});
+	} catch {
+		return undefined;
+	}
 }
 
 /** The most bytes of a project MCP config ikeda reads. A larger file is refused. */
@@ -332,7 +476,20 @@ export function hostDeps(piVersion: string): IkedaDeps {
 		hostIps: unicastHostIps,
 		userMcpConfig: () => userMcpConfigText(getAgentDir()),
 		projectMcpConfig: readProjectMcpConfig,
-		sandbox: ({ policy, close, audit, noticeReverts, networkJudge, gitReview, ghReview, isChild }) =>
+		canaryDigest: (policy) => hostCanaryDigest(policy),
+		piTmpRoot: piTmpRoot(process.platform, userInfo().uid),
+		sandbox: ({
+			policy,
+			close,
+			audit,
+			noticeReverts,
+			networkJudge,
+			networkReady,
+			gitReview,
+			ghReview,
+			isChild,
+			canaryReused,
+		}) =>
 			new SandboxSession({
 				backend: new SrtBackend({ platform: process.platform }),
 				localExec: localExec(),
@@ -353,11 +510,13 @@ export function hostDeps(piVersion: string): IkedaDeps {
 				close,
 				audit,
 				networkJudge,
+				...(networkReady ? { networkReady } : {}),
 				lookupHost: lookupAll,
 				hostIps: unicastHostIps,
 				...(gitReview ? { gitReview } : {}),
 				...(ghReview ? { ghReview } : {}),
 				...(isChild !== undefined ? { isChild } : {}),
+				...(canaryReused !== undefined ? { canaryReused } : {}),
 				...(noticeReverts ? { reverted: noticeReverts } : {}),
 			}),
 	};

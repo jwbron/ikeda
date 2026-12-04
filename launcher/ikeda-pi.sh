@@ -14,7 +14,10 @@
 # HOME check.
 #
 # The names to remove come from launcher/strip-env.ts, which reads src/startup/secret-names.ts, the same list ikeda's
-# startup check uses. The state directory and the temp root must match src/paths/state.ts.
+# startup check uses. A child spawn (P8: ikeda's subagent tool sets IKEDA_CHILD_HANDSHAKE and IKEDA_TREE_SOCKET) keeps
+# IKEDA_TREE_TOKEN, IKEDA_CHILD_DEPTH, and IKEDA_CANARY_DIGEST for the child's ikeda, which takes all of them out of its
+# environment at load. Any other launch loses the tree token and every other child name. The state directory and the
+# temp root must match src/paths/state.ts.
 
 ikeda_die() {
 	printf 'ikeda-pi: %s\n' "$*" >&2

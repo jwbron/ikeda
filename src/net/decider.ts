@@ -31,7 +31,9 @@
 //
 // Effects are injected: the tree service (`TreeStore`, the shape of `state/tree.ts` `TreeClient`), the judge (which
 // applies the mode, and never caches a verdict for an off-machine write), the broker channel's live listeners, the
-// active foreground command, and whether the session closed: once it has, every first contact and request is refused,
+// active foreground command, a check before every allow no judge decides now (`beforeAllow`: a recorded first contact
+// and a GET within the budgets, refused when it names a reason, as a child's unreadable mode does), and whether the
+// session closed: once it has, every first contact and request is refused,
 // checked on entry and again before a verdict is recorded, a charge is made, or an allow is returned, so traffic stops
 // at the close and not only once the session's processes are gone. Anything that throws refuses.
 import { isIP } from "node:net";
@@ -121,6 +123,12 @@ export interface NetworkDeciderDeps {
 	 * the budgets included, and no verdict is recorded, even while the session's processes are still being stopped.
 	 */
 	closed: () => boolean;
+	/**
+	 * Asked before an allow no judge decides now: a first contact recorded as allowed, and a GET within the budgets
+	 * before it is charged. Returns why nothing may pass, which refuses it, as a child's mode that cannot be read from
+	 * the root does (P8). A judged request is asked through the judge instead.
+	 */
+	beforeAllow?: () => Promise<string | undefined>;
 }
 
 /** What srt's proxy hands `filterRequest` beside the request (srt `RequestInfo`), as far as the plane uses it. */
@@ -376,7 +384,10 @@ export class NetworkDecider {
 		const key = firstContactKey(host);
 		try {
 			const recorded = await this.deps.tree.get(key);
-			if (recorded === "allowed") return true;
+			if (recorded === "allowed") {
+				const blocked = await this.deps.beforeAllow?.();
+				return blocked === undefined ? true : refuse(host, blocked);
+			}
 			if (recorded === "denied") return refuse(host, "its first contact was denied earlier in this session");
 			const verdict = await this.judge({
 				kind: "firstContact",
@@ -488,6 +499,11 @@ export class NetworkDecider {
 			why.push("it carries credentials (an authorization, proxy-authorization, or cookie header)");
 		const bytes = clientChosenBytes({ host, target, headers, bodyBytes: 0 });
 		const charges = await this.budgetCharges(host, bytes, this.plainRegistryGet(host, url.search, headers));
+		if (why.length === 0) {
+			// A GET that may pass unjudged, asked before it is charged.
+			const blocked = await this.deps.beforeAllow?.();
+			if (blocked !== undefined) return deny(`ikeda refused ${method} ${shown}: ${blocked}`);
+		}
 		if (this.deps.closed()) return deny(`ikeda refused ${method} ${shown}: ${SESSION_CLOSED}`);
 		const over = why.length > 0 ? await this.overLimits(charges) : await this.deps.tree.chargeIfWithin(charges);
 		if (why.length === 0 && over.length === 0) return { action: "allow" };

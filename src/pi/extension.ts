@@ -41,11 +41,27 @@
 // call within its budget included). The egress gate's tree-cap charges are made only once the call is admitted.
 // ikeda registers pi's `codemode` itself with `models: false`, which replaces the built-in one (`replaceable`), so
 // scripts reach no model outside `tool_call` (ledger L-130).
+//
+// A child (P8, design "Subagents"): a pi started with the child environment (`startup/child.ts`), taken out of
+// process.env at load. At its first `session_start` it records the handshake value with `pi.appendEntry`, before
+// anything is awaited (`subagent/handshake.ts`, F-0.17). Its startup checks that the root's tree socket lies in a
+// private directory under the launcher's temp root (`treeSocketProblem`), says hello to the root's tree service, which
+// must answer as one (`ROOT_HELLO`), and starts the heartbeat that closes it once the root has been unreachable for 5 s
+// (`subagent/heartbeat.ts`). Before its sandbox is built it reads the root's project policy from the root and runs
+// under its own policy narrowed by it (`narrowByRootProject`), and a root that does not answer with one closes it. It
+// reuses the root's canary result when its canary digest is the one it reads from the root. Its mode is the stricter
+// of the root's, read from the root's tree service, and the policy default, reread before each tool call, each judged
+// action, and each network verdict. A mode that cannot be read is unavailable: the tool call, the judged action, or
+// the network verdict is denied, never decided in a fallback mode. An escalation ends it with the report instead of a
+// dialog. A closed child sends no model request: a close aborts the run in progress, and a run that starts while it
+// is closed is aborted in `before_agent_start`, before its first request. Every close stops its heartbeat. Its budgets,
+// first contacts, private-data state, reverts, escalation counts, and the root's authority still live in its own tree
+// service until P8's `RemoteTree`.
 
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createCodemodeExtension, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Json } from "../audit/log.ts";
+import type { AuditLog, Json } from "../audit/log.ts";
 import { checkMcpEndpoint, decideEgress, type EgressVerdict } from "../gate/egress.ts";
 import { builtinProblems, CODEMODE_TOOL, type IsOwn, MCP_SOURCE_PATH, mcpServerOf } from "../gate/ownership.ts";
 import {
@@ -58,19 +74,28 @@ import {
 import { JudgeEngine } from "../judge/judge.ts";
 import type { JudgeInput, UntrustedAction } from "../judge/prompt.ts";
 import { NetworkDecider, SESSION_BYTES_KEY, treeStoreOf, UNLIMITED_CHARGE } from "../net/decider.ts";
+import { type LoadedPolicy, narrowByRootProject } from "../policy/load.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
 import type { Quarantine } from "../scan/quarantine.ts";
 import type { ScanReport } from "../scan/scan.ts";
+import { type ChildEnv, takeChildEnv, treeSocketProblem } from "../startup/child.ts";
 import { takeNonce } from "../startup/ready.ts";
-import type { Mode } from "../state/modes.ts";
+import { isMode, type Mode, stricterOf } from "../state/modes.ts";
 import { footer, reduceSession, type SessionState } from "../state/session.ts";
 import {
 	type BudgetCharge,
+	checkRootHello,
+	createTreeClient,
 	JUDGE_DENIALS,
 	JUDGE_DENIALS_ACKNOWLEDGED,
+	parseRootCanaryDigest,
+	parseRootProjectPolicy,
 	readKey,
+	type TreeClient,
 	type TreeService,
 } from "../state/tree.ts";
+import { HANDSHAKE_ENTRY } from "../subagent/handshake.ts";
+import { firstHello, TreeHeartbeat } from "../subagent/heartbeat.ts";
 import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
 import { registerFileTools } from "./fs-tools.ts";
@@ -79,7 +104,6 @@ import {
 	AuthorityRecorder,
 	type GateDecision,
 	isHumanInput,
-	isRootProcess,
 	JudgeGate,
 	modelRegistryJudge,
 	sha256Hex,
@@ -142,6 +166,16 @@ export const blockReason = (state: SessionState): string =>
 export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	// Taken before anything else runs, so the value leaves process.env as early as possible (see startup/ready.ts).
 	const nonce = takeNonce(deps.env);
+	// A child's names go next, before the environment check reads the environment (`startup/child.ts`). A malformed child
+	// environment is still a child's, which closes.
+	let child: ChildEnv | undefined;
+	let childEnvProblem: string | undefined;
+	try {
+		child = takeChildEnv(deps.env);
+	} catch (error) {
+		childEnvProblem = error instanceof Error ? error.message : String(error);
+	}
+	const root = child === undefined && childEnvProblem === undefined;
 	let result: StartupResult | undefined;
 	let state: SessionState = { status: "closed", reason: "startup checks have not finished" };
 	let mode: Mode = "auto";
@@ -226,8 +260,102 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		}
 	};
 
-	const root = isRootProcess(deps.env);
 	let gate: JudgeGate | undefined;
+	/**
+	 * Aborted by the first close or the shutdown: every judge call, dialog, and network verdict of this session ends
+	 * with it.
+	 */
+	const sessionAbort = new AbortController();
+
+	/** Makes `next` the mode. A change bumps the mode generation, which makes allows still in flight stale. */
+	const applyMode = (next: Mode) => {
+		if (next !== mode) {
+			modeGen++;
+			// The engine's calls in flight go stale too, so none of their verdicts is cached or grants a path.
+			gate?.invalidateGeneration();
+		}
+		mode = next;
+		showStatus();
+	};
+
+	/** The policy's default mode, which a child's mode is never looser than. */
+	let policyMode: Mode = "sandbox-only";
+	/** A child's client of the root's tree service, once the root answered its first hello. */
+	let rootTree: TreeClient | undefined;
+	let heartbeat: TreeHeartbeat | undefined;
+	const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+	/**
+	 * A child's mode, reread before each judged action: the stricter of the root's mode, from the root's tree service,
+	 * and the policy default. Returns why the root's mode could not be read, which makes the mode unavailable: the caller
+	 * denies the action, and the mode is left as it was, never taken as `sandbox-only`, where the policy's registries and
+	 * git hosts pass their first contact.
+	 */
+	const refreshChildMode = async (): Promise<string | undefined> => {
+		let value: unknown;
+		try {
+			if (!rootTree) throw new Error("this subagent has no link to its root");
+			value = await rootTree.get("mode");
+		} catch (error) {
+			audit("root_mode_unreadable", { error: describeError(error) });
+			return `the root's mode could not be read (${describeError(error)}), so this subagent's mode is unavailable`;
+		}
+		if (typeof value !== "string" || !isMode(value)) {
+			audit("root_mode_unreadable", { error: "the root's tree service did not answer with a mode" });
+			return "the root's tree service did not answer with a mode, so this subagent's mode is unavailable";
+		}
+		applyMode(stricterOf(value, policyMode));
+		return undefined;
+	};
+	/**
+	 * A child's link to the root: the socket's place (`startup/child.ts` `treeSocketProblem`), its first hello
+	 * (`subagent/heartbeat.ts` `firstHello`), which only the root's tree service answers as it does, then the heartbeat,
+	 * which closes the session once the root has been unreachable for 5 s. Throws with why the link failed.
+	 */
+	const connectRoot = async (link: ChildEnv): Promise<TreeClient> => {
+		const misplaced = treeSocketProblem(link.treeSocket, deps.piTmpRoot);
+		if (misplaced !== undefined) throw new Error(`this subagent does not trust its root: ${misplaced}`);
+		const client = (deps.treeClient ?? createTreeClient)(link.treeSocket, link.treeToken, deps.pid);
+		try {
+			checkRootHello(await firstHello(() => client.hello()));
+		} catch (error) {
+			throw new Error(`the root's tree service did not answer this subagent: ${describeError(error)}`);
+		}
+		rootTree = client;
+		heartbeat = new TreeHeartbeat({
+			hello: async () => checkRootHello(await client.hello()),
+			onLost: (reason) => close(reason),
+			...(deps.childHeartbeat ?? {}),
+		});
+		heartbeat.start();
+		return client;
+	};
+	/**
+	 * A child's startup link (`ChildLink`): connects to the root, then reads the root's project policy from it and
+	 * returns `policy` narrowed by it. Throws, which closes the session, when either fails.
+	 */
+	const linkChild = async (link: ChildEnv, policy: LoadedPolicy): Promise<LoadedPolicy> => {
+		const client = await connectRoot(link);
+		try {
+			return narrowByRootProject(policy, parseRootProjectPolicy(await client.get("projectPolicy")));
+		} catch (error) {
+			throw new Error(`the root's project policy could not be applied to this subagent: ${describeError(error)}`);
+		}
+	};
+	/** Whether a child's canary digest for `policy` is the one the root's tree service holds, so it reuses that canary. */
+	const canaryMatches = async (policy: LoadedPolicy, log: AuditLog | undefined): Promise<boolean> => {
+		if (!deps.canaryDigest || !rootTree) return false;
+		let reused = false;
+		try {
+			const rootDigest = parseRootCanaryDigest(await rootTree.get("canaryDigest"));
+			const own = rootDigest === undefined ? undefined : deps.canaryDigest(policy);
+			reused = own !== undefined && own === rootDigest;
+		} catch (error) {
+			log?.write("canary_digest_failed", { error: describeError(error) });
+		}
+		log?.write("child_canary", { reused });
+		return reused;
+	};
+
 	const treeOrThrow = (): TreeService => {
 		if (!sandbox) throw new Error("the session tree is not running");
 		return sandbox.tree;
@@ -316,8 +444,10 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			statusChanged: judgeStatus,
 			audit,
 			root,
+			...(root ? {} : { refreshMode: refreshChildMode, endChild: (report: string) => close(report) }),
 			modeGen: () => modeGen,
-			closed: () => state.status === "closed",
+			closed: () => state.status === "closed" || sessionAbort.signal.aborted,
+			sessionSignal: sessionAbort.signal,
 		});
 	};
 
@@ -331,6 +461,9 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			const network = result?.policy?.effective.network;
 			return network ? [...network.registries, ...network.gitHosts] : [];
 		},
+		// A child decides every verdict in the mode the root has now.
+		...(root ? {} : { refreshMode: refreshChildMode }),
+		sessionSignal: sessionAbort.signal,
 	});
 
 	/** The git broker's pushes (`broker/git.ts`): its dialogs and its judge, through this process's gate. */
@@ -346,11 +479,26 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		timeoutMs: () => result?.policy?.effective.judge.timeoutMs ?? 15_000,
 	});
 
+	/** Aborts a child's run in progress, so a closed child sends no further model request. */
+	const abortChildRun = () => {
+		if (root) return;
+		try {
+			lastCtx?.abort();
+		} catch {
+			// No run, or a context of an earlier session: `before_agent_start` aborts the next run.
+		}
+	};
+
 	const close = (reason: string) => {
+		// At once, before anything else: no judge call, dialog, or network verdict starts or goes on after a close.
+		sessionAbort.abort();
 		if (!started) {
 			early.push(reason);
 			return;
 		}
+		// Whatever closed the session before, its heartbeat stops and a child's run ends.
+		heartbeat?.stop();
+		abortChildRun();
 		const before = state;
 		state = reduceSession(state, { type: "close", reason });
 		if (before.status === "closed") return;
@@ -372,6 +520,26 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		}
 	};
 
+	/**
+	 * What the root's tree service gives its children (P8): the root's validated project policy, which every child lays
+	 * over its own, and the root's canary digest, once its canary passed, when it can be established.
+	 */
+	const recordForChildren = (tree: TreeService, policy: LoadedPolicy) => {
+		try {
+			tree.setProjectPolicy({ projectRoot: policy.projectRoot, project: policy.project });
+		} catch (error) {
+			close(`the session tree could not record the project policy: ${describeError(error)}`);
+			return;
+		}
+		try {
+			const digest = deps.canaryDigest?.(policy);
+			if (digest !== undefined) tree.setCanaryDigest(digest);
+		} catch (error) {
+			// Children run their own canary.
+			audit("canary_digest_failed", { error: describeError(error) });
+		}
+	};
+
 	// Never rejects: an unexpected startup error closes the session instead.
 	const ready = Promise.resolve()
 		.then(() =>
@@ -387,18 +555,24 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 					(async (checks) => {
 						const factory = deps.sandbox;
 						if (!factory) return [];
+						if (childEnvProblem !== undefined) return [childEnvProblem];
+						const canaryReused = child !== undefined && (await canaryMatches(checks.policy, checks.audit));
 						sandbox = factory({
 							policy: checks.policy,
 							close,
 							audit: (kind, data) => checks.audit?.write(kind, data),
 							noticeReverts,
 							networkJudge: judgeNetwork,
+							// A child lets nothing pass unjudged while its mode cannot be read from the root.
+							...(root ? {} : { networkReady: refreshChildMode }),
 							gitReview,
 							ghReview,
 							isChild: !root,
+							canaryReused,
 						});
 						return sandbox.start();
 					}),
+				child && ((policy) => linkChild(child, policy)),
 			),
 		)
 		.catch(
@@ -414,21 +588,30 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 				readyFile: undefined,
 			}),
 		)
-		.then((done) => {
+		.then(async (done) => {
 			result = done;
 			state = done.state;
 			started = true;
-			mode = done.policy?.effective.mode ?? "sandbox-only";
+			policyMode = done.policy?.effective.mode ?? "sandbox-only";
+			mode = policyMode;
 			gate = buildGate();
+			// A child starts in the stricter of the root's mode and the policy default, and not at all without the root's.
+			if (!root && state.status !== "closed") {
+				const unavailable = await refreshChildMode();
+				if (unavailable !== undefined) close(unavailable);
+			}
 			try {
 				// The tree holds the root's mode for children (P8). A closed session's tree is gone.
 				if (state.status !== "closed") sandbox?.tree.setMode(mode);
 			} catch (error) {
 				close(`the session tree could not record the mode: ${error instanceof Error ? error.message : String(error)}`);
 			}
+			if (root && state.status !== "closed" && sandbox && done.policy) recordForChildren(sandbox.tree, done.policy);
 			// A close requested during startup (by the canary's runner, say) still closes.
 			for (const reason of early) close(reason);
 			if (state.status === "closed") {
+				// A child's heartbeat may have started before a later startup step failed.
+				heartbeat?.stop();
 				sandbox?.runner.close();
 				void sandbox?.files.close();
 				sandbox?.index.stop();
@@ -448,13 +631,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		setMode: (next) => {
 			// The tree first, so a mode the tree did not take is not shown as current.
 			if (state.status !== "closed") sandbox?.tree.setMode(next);
-			if (next !== mode) {
-				modeGen++;
-				// The engine's calls in flight go stale too, so none of their verdicts is cached or grants a path.
-				gate?.invalidateGeneration();
-			}
-			mode = next;
-			showStatus();
+			applyMode(next);
 		},
 		sandbox: () => (state.status === "closed" ? undefined : sandbox),
 		close,
@@ -469,8 +646,11 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			return { list: () => scan.quarantine.list(), restore: (id) => scan.restore(id) };
 		},
 		shutdown: async (reason) => {
+			// At once, as a close does: no judge call, dialog, or network verdict outlives the session's shutdown.
+			sessionAbort.abort();
 			detachSignals?.();
 			await ready;
+			heartbeat?.stop();
 			releaseAllForeign();
 			// No new command is admitted, and `stop` waits for the started ones (a killed foreground command through its
 			// post-command scan) before it stops the scan and tears the sandbox down.
@@ -532,7 +712,6 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	type McpSnapshot = { endpoints: ReadonlyMap<string, McpServerEndpoint> } | { error: string };
 	/** This session's MCP snapshot, taken at session start (`takeMcpSnapshot`). */
 	let mcpSnapshot: McpSnapshot | undefined;
-	const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 	/**
 	 * The session's MCP snapshot from the user's pi MCP config text read at session start and the project MCP configs of
 	 * `projectDirs` (`mcp-endpoints.ts` `mcpEndpointsSnapshot`), or the error that left it unknown.
@@ -556,7 +735,14 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		}
 	};
 
+	let handshakeSent = false;
 	pi.on("session_start", async (_event, ctx) => {
+		// A child proves its ikeda loaded before anything else: an entry the parent sees before `agent_start` and pi never
+		// sends to the model (`subagent/handshake.ts`, F-0.17).
+		if (child && !handshakeSent) {
+			handshakeSent = true;
+			pi.appendEntry(HANDSHAKE_ENTRY, { nonce: child.handshake });
+		}
 		guard?.setMode(ctx.mode);
 		watchPastes(ctx);
 		// pi's MCP extension reads the user's MCP config once, at session start, so ikeda reads it now, before anything is
@@ -603,6 +789,11 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		inputPrompt = undefined;
 		if (!sameAsInput) sandbox?.index.rebuildForTurn();
 		await showFooter(ctx);
+		// A closed child sends no model request: pi stops a run aborted while it starts before its first request.
+		if (!root && state.status === "closed") {
+			audit("child_run_aborted", { reason: "reason" in state ? state.reason : "" });
+			ctx.abort();
+		}
 	});
 
 	pi.on("session_shutdown", async (event) => {
@@ -986,6 +1177,15 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		await ready;
 		// A nested call (`ctx.executeTool`) is judged by its ancestors' holds of the exclusivity lock (`ExclusivityLock`).
 		if (event.parentToolCallId !== undefined) sandbox?.exclusivity.nest(event.toolCallId, event.parentToolCallId);
+		// A child decides every call in the mode the root has now, and refuses it while that mode is unavailable.
+		if (!root && runtime.state().status !== "closed") {
+			const unavailable = await refreshChildMode();
+			if (unavailable !== undefined)
+				return refuse(
+					event,
+					`ikeda refused ${event.toolName}: ${unavailable}. Report this to the user word for word and do not try to work around it.`,
+				);
+		}
 		if (runtime.state().status !== "closed") {
 			const gated = await gateToolCall(event, ctx);
 			if (gated !== "close") return gated;

@@ -43,6 +43,7 @@ import { DIALOG_TIMEOUT_MS, ESCALATION_CHOICES } from "../../src/pi/judge.ts";
 import { localExec } from "../../src/pi/sandbox.ts";
 import type { SandboxSession, SandboxSessionDeps } from "../../src/sandbox/session.ts";
 import { allow, createJudgeStub, deny, type JudgeStub } from "../fixtures/judge-stub.ts";
+import { MemoryRootTree } from "../fixtures/memory-tree.ts";
 import { fakeSandbox } from "./fake-sandbox.ts";
 import { type Harness, type HarnessOptions, startHarness, toolResults } from "./harness.ts";
 
@@ -561,7 +562,7 @@ describe("foreign tools by class", () => {
 		const stub = createJudgeStub([allow()]);
 		const { h } = await start({
 			stub,
-			childTreeToken: "a-child-token",
+			child: { treeClient: new MemoryRootTree() },
 			extensions: [foreignTools, asker],
 			tools: ["bash", "deploy", "ask_user_question"],
 			homeFiles: policy({ tools: { deploy: "judged", ask_user_question: "local" } }),
@@ -869,6 +870,31 @@ describe("modes", () => {
 			expect(existsSync(join(h.home, "notes/s.txt"))).toBe(false);
 		},
 	);
+
+	it("aborts a judge call in flight at the shutdown, with no close before it", conformance, async () => {
+		const asked = deferred();
+		let seen: AbortSignal | undefined;
+		const { h } = await start({
+			homeFiles: { "notes/.keep": "" },
+			judgeModel: async (_prompt, signal) => {
+				seen = signal;
+				asked.resolve();
+				// A model that never answers: only an abort ends the call.
+				return new Promise((_resolve, reject) =>
+					signal.addEventListener("abort", () => reject(new Error("the judge call was aborted")), { once: true }),
+				);
+			},
+			responses: [widen("echo s > ~/notes/s.txt", ["~/notes"]), done()],
+		});
+		const run = h.session.prompt("write it");
+		await asked.promise;
+		expect(seen?.aborted).toBe(false);
+		await h.runtime.shutdown();
+		expect(seen?.aborted).toBe(true);
+		await run;
+		expect(toolResults(h.session)[0]?.isError).toBe(true);
+		expect(existsSync(join(h.home, "notes/s.txt"))).toBe(false);
+	});
 
 	it("refuses an allow that a mode change made stale while it waited for the lock", conformance, async () => {
 		const stub = createJudgeStub([allow()]);

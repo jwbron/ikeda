@@ -230,6 +230,19 @@ function openPrivateDir(dir: string, what: string): number {
 	}
 }
 
+/** Refuses `dir` unless it is a directory reached from `/` without a symlink anywhere in its path. */
+export function checkRealDir(dir: string, what: string): void {
+	fs.closeSync(openAbsoluteDir(dir, what));
+}
+
+/**
+ * Refuses `dir` unless it is a directory reached from `/` without a symlink, owned by this user, and with no permission
+ * bit for group or other.
+ */
+export function checkPrivateRealDir(dir: string, what: string): void {
+	fs.closeSync(openPrivateDir(dir, what));
+}
+
 function checkPrivate(fd: number, what: string): void {
 	const stat = fs.fstatSync(fd, { bigint: true });
 	if (!stat.isDirectory()) throw new HostFsRefused(`${what} is not a directory`);

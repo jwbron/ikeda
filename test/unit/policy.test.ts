@@ -136,7 +136,8 @@ describe("project policy", () => {
 		expect(effective.allowWrite).toEqual([]);
 		expect(effective.denyRead).toEqual([...user.denyRead, "/home/user/src/app/secrets"]);
 		expect(effective.denyWrite).toContain("/home/user/src/app/generated");
-		expect(effective.ci.paths).toEqual([".buildkite", "/home/user/src/app/.circleci"]);
+		// CI paths stay repository-relative, as the repository floor compares them with a push's changed paths.
+		expect(effective.ci.paths).toEqual([".buildkite", ".circleci"]);
 		expect(effective.network).toEqual(user.network);
 	});
 

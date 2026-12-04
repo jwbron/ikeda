@@ -208,6 +208,11 @@ export interface SandboxSessionDeps {
 	 * contact and judged request is refused as the judge being unavailable.
 	 */
 	networkJudge?: NetworkJudge;
+	/**
+	 * Asked before the network plane allows what no judge decides now (`net/decider.ts` `beforeAllow`): a child's check
+	 * that its mode can be read from the root. Returns why nothing may pass.
+	 */
+	networkReady?: () => Promise<string | undefined>;
 	/** Defaults: a worker-thread walk, node's file system, /proc, the node canary host. */
 	walk?: (input: WalkInput, signal?: AbortSignal) => Promise<WalkResult>;
 	/** The linux marker sweep's process table. Given, it is used on every platform (tests). */
@@ -239,6 +244,12 @@ export interface SandboxSessionDeps {
 	sessionId?: string;
 	/** Skips the canary. Plugin tests with a fake backend only, never production. */
 	skipCanary?: boolean;
+	/**
+	 * A child whose canary digest matches the root's (`subagent/handshake.ts` `canaryDigest`): it reuses the root's
+	 * canary result and runs neither canary. Every other startup check still runs, the flag probe and the file worker's
+	 * start included.
+	 */
+	canaryReused?: boolean;
 	/** Skips the file worker: file tools then refuse. Plugin tests that never call one, never production. */
 	skipFileWorker?: boolean;
 	/** Changes to the file worker's settings (its timings, test mode). Tests only. */
@@ -1317,6 +1328,7 @@ export class SandboxSession {
 			},
 			activeCommand: () => this.runner.activeCommand(),
 			closed: () => this.runner.isClosed(),
+			...(this.deps.networkReady ? { beforeAllow: this.deps.networkReady } : {}),
 		};
 	}
 
@@ -1983,14 +1995,16 @@ export class SandboxSession {
 		this.index.start().catch(() => undefined);
 		const problems = await this.probeFlags();
 		if (problems.length > 0) return problems;
-		const canary = deps.skipCanary ? [] : await this.bashCanary();
+		const skipCanaries = deps.skipCanary === true || deps.canaryReused === true;
+		if (deps.canaryReused) deps.audit("canary_reused", {});
+		const canary = skipCanaries ? [] : await this.bashCanary();
 		if (canary.length > 0 || deps.skipFileWorker) return canary;
 		try {
 			await this.files.start();
 		} catch (error) {
 			return [`the file worker did not start: ${error instanceof Error ? error.message : String(error)}`];
 		}
-		if (deps.skipCanary) return [];
+		if (skipCanaries) return [];
 		return runFileCanary({
 			call: (tool, params) => this.files.call(tool, params, this.paths.sessionTmp),
 			host: deps.fileCanaryHost ?? nodeFileCanaryHost,

@@ -2,6 +2,7 @@
 // effect ikeda uses comes from a temp home and state directory, and the environment is the test's own object, so no
 // test reads the developer's policy, state, or variables.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FauxResponseStep, fauxProvider } from "@earendil-works/pi-ai";
@@ -29,7 +30,13 @@ import {
 } from "../../src/pi/deps.ts";
 import { installIkeda, type Runtime } from "../../src/pi/extension.ts";
 import type { SandboxSession } from "../../src/sandbox/session.ts";
+import type { TreeClient } from "../../src/state/tree.ts";
 import { repoRoot } from "../unit/cli.ts";
+
+/** The handshake value a harness child records, unless the test gives another. */
+export const CHILD_HANDSHAKE = "harness-child-handshake-0123456789abcdef";
+/** The tree token a harness child gets. */
+export const CHILD_TREE_TOKEN = "harness-child-tree-token-0123456789abcdef";
 
 export const PINNED = JSON.parse(readFileSync(join(repoRoot, "pins.json"), "utf8"))[
 	"@earendil-works/pi-coding-agent"
@@ -111,10 +118,21 @@ export interface HarnessOptions {
 	 */
 	env?: Record<string, string | undefined>;
 	/**
-	 * Makes ikeda a child of a session tree (`isRootProcess` false): `IKEDA_TREE_TOKEN` is set to this, but not as an
-	 * enumerable name, since the startup environment check refuses the token until children are supported (P8).
+	 * Makes ikeda a child of a session tree (P8): pi's environment gets the child names (`startup/child.ts`), and the
+	 * root's tree service is `treeClient`. The tree socket the environment names is a real socket in a mode 0700
+	 * directory under the temp root, which is the harness's `piTmpRoot`, as a root's is under the launcher's temp root.
+	 * `handshake` defaults to `CHILD_HANDSHAKE` and the depth to 1. `env` lays other child names over those (`undefined`
+	 * removes one).
 	 */
-	childTreeToken?: string;
+	child?: {
+		treeClient: TreeClient;
+		handshake?: string;
+		env?: Record<string, string | undefined>;
+	};
+	/** This process's canary digest for a policy (`IkedaDeps.canaryDigest`). Default: none. */
+	canaryDigest?: IkedaDeps["canaryDigest"];
+	/** A child's heartbeat timing (`IkedaDeps.childHeartbeat`). */
+	childHeartbeat?: IkedaDeps["childHeartbeat"];
 	/** Files written under the temp home, by path relative to it (for example `.config/ikeda/policy.jsonc`). */
 	homeFiles?: Record<string, string>;
 	/** Symlinks created under the temp home, by path relative to it, pointing at the given target. */
@@ -195,6 +213,8 @@ export interface Harness {
 	stateDir: string;
 	/** Replaces the model's scripted replies. */
 	setResponses(responses: FauxResponseStep[]): void;
+	/** How many requests reached the model so far. */
+	modelCalls(): number;
 	/** The runtime of the extension's latest load (it changes on /reload). */
 	currentRuntime(): Runtime;
 	dispose(): Promise<void>;
@@ -227,8 +247,28 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 	// Homebrew puts rg and fd under /opt/homebrew/bin (arm64) or /usr/local/bin (intel), outside a plain PATH.
 	const plainPath = process.platform === "darwin" ? "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" : "/usr/bin:/bin";
 	const env = options.env ?? { PATH: plainPath, HOME: home, TMPDIR: root };
-	if (options.childTreeToken !== undefined)
-		Object.defineProperty(env, "IKEDA_TREE_TOKEN", { value: options.childTreeToken, enumerable: false });
+	const child = options.child;
+	let treeSocketServer: Server | undefined;
+	if (child) {
+		const socketDir = join(root, "pi.c", "ikeda-tree-c");
+		mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+		const socketPath = join(socketDir, "tree.sock");
+		const server = createServer((socket) => socket.destroy());
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(socketPath, () => resolve());
+		});
+		treeSocketServer = server;
+		Object.assign(env, {
+			IKEDA_CHILD_HANDSHAKE: child.handshake ?? CHILD_HANDSHAKE,
+			IKEDA_TREE_SOCKET: socketPath,
+			IKEDA_TREE_TOKEN: CHILD_TREE_TOKEN,
+			IKEDA_CHILD_DEPTH: "1",
+		});
+		for (const [name, value] of Object.entries(child.env ?? {}))
+			if (value === undefined) delete env[name];
+			else env[name] = value;
+	}
 	const sandbox = options.sandbox;
 	const deps: IkedaDeps = {
 		piVersion: options.piVersion ?? PINNED,
@@ -238,6 +278,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		cwd,
 		pid: process.pid,
 		platform: process.platform,
+		piTmpRoot: root,
 		stateDir,
 		readText,
 		exists,
@@ -254,6 +295,9 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		userMcpConfig: options.userMcpConfig ?? (() => userMcpConfigText(agentDir)),
 		projectMcpConfig: readProjectMcpConfig,
 		...(options.judgeModel ? { judgeModel: options.judgeModel } : {}),
+		...(child ? { treeClient: () => child.treeClient } : {}),
+		...(options.canaryDigest ? { canaryDigest: options.canaryDigest } : {}),
+		...(options.childHeartbeat ? { childHeartbeat: options.childHeartbeat } : {}),
 		...(sandbox
 			? { sandbox: (request: SandboxRequest) => sandbox(request, { home, cwd, stateDir, agentDir, env }) }
 			: {}),
@@ -324,10 +368,12 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		cwd,
 		stateDir,
 		setResponses: (responses) => faux.setResponses(responses),
+		modelCalls: () => faux.state.callCount,
 		currentRuntime: () => runtime as Runtime,
 		async dispose() {
 			await runtime?.shutdown();
 			session.dispose();
+			await new Promise<void>((resolve) => (treeSocketServer ? treeSocketServer.close(() => resolve()) : resolve()));
 			rmSync(root, { recursive: true, force: true });
 		},
 	};

@@ -8,7 +8,10 @@
 // method, a GET with credentials, over 2 KB of URL, or past a budget) is denied like any other host's. Each verdict waits at most the judge's timeout plus
 // `NETWORK_VERDICT_GRACE_MS`, the caller's deadline for the gate. Only a model's or the cache's deny counts as a
 // verdict on the host: every other deny (the mode, the human, a stale allow, no gate or UI context yet) is reported as
-// `unavailable`, so the decider does not record the first contact as denied and asks again later.
+// `unavailable`, so the decider does not record the first contact as denied and asks again later. A child rereads its
+// mode from the root first (`refreshMode`), and a mode that cannot be read denies as `unavailable` before anything
+// else, the policy's registries and git hosts included: an unknown mode is never taken as `sandbox-only`. Once the
+// session closed (`sessionSignal`), every verdict is denied as `unavailable`, and one in flight is aborted.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { NetworkJudge, NetworkJudgeRequest, NetworkVerdict } from "../net/decider.ts";
 import { canonicalHost } from "../net/host.ts";
@@ -31,6 +34,13 @@ export interface NetworkJudgeDeps {
 	timeoutMs: () => number;
 	/** The policy's `network.registries` and `network.gitHosts`, whose first contact passes in `sandbox-only`. */
 	readHosts: () => readonly string[];
+	/**
+	 * Rereads the mode before each verdict, as a child does from the root (P8). Returns why the mode could not be read,
+	 * which denies the request as unavailable.
+	 */
+	refreshMode?: () => Promise<string | undefined>;
+	/** Aborted when the session closes: a verdict asked for then is denied, and one in flight is aborted. */
+	sessionSignal?: AbortSignal;
 }
 
 /** A network action as the gate judges it: the host, the request, and what opened it, all untrusted. */
@@ -79,6 +89,15 @@ export function networkVerdict(decision: GateDecision): NetworkVerdict {
 /** The network plane's judge, through the process's judge gate. */
 export function networkJudge(deps: NetworkJudgeDeps): NetworkJudge {
 	return async (request) => {
+		const unavailable = await deps.refreshMode?.();
+		if (unavailable !== undefined)
+			return { decision: "deny", reason: `ikeda refused ${request.host}: ${unavailable}`, source: "unavailable" };
+		if (deps.sessionSignal?.aborted)
+			return {
+				decision: "deny",
+				reason: `ikeda refused ${request.host}: the session is closed`,
+				source: "unavailable",
+			};
 		if (deps.mode() === "sandbox-only" && request.kind === "firstContact") {
 			const host = canonicalHost(request.host);
 			if (host !== undefined && deps.readHosts().some((listed) => canonicalHost(listed) === host))
@@ -92,7 +111,8 @@ export function networkJudge(deps: NetworkJudgeDeps): NetworkJudge {
 				reason: `ikeda refused ${request.host}: the judge is not ready yet`,
 				source: "unavailable",
 			};
-		const deadline = AbortSignal.timeout(deps.timeoutMs() + NETWORK_VERDICT_GRACE_MS);
+		const timeout = AbortSignal.timeout(deps.timeoutMs() + NETWORK_VERDICT_GRACE_MS);
+		const deadline = deps.sessionSignal ? AbortSignal.any([timeout, deps.sessionSignal]) : timeout;
 		return networkVerdict(await gate.decide(judgedNetworkRequest(request), ctx, deadline));
 	};
 }

@@ -8,7 +8,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { type TreeClient, type TreeRequest, treeCall } from "../../src/state/tree.ts";
+import { type RootHello, type TreeClient, type TreeRequest, treeCall } from "../../src/state/tree.ts";
 
 /** A command to the fake child. `token` and `pid` override the child's own for one request. */
 export type ChildCommand =
@@ -86,7 +86,7 @@ export function startFakeChild(options: FakeChildOptions): Promise<FakeChild> {
 				brokerToken,
 				send,
 				tree: {
-					hello: async () => (await unwrap({ op: "tree", method: "hello" })) as { child: string },
+					hello: async () => (await unwrap({ op: "tree", method: "hello" })) as RootHello,
 					get: (key) => unwrap({ op: "tree", method: "get", key }),
 					set: async (key, value) => {
 						await unwrap({ op: "tree", method: "set", key, value });

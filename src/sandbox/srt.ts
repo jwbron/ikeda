@@ -16,7 +16,8 @@
 // resolves through `brokerResolve`, which answers the broker channel's names with loopback and refuses any other name
 // whose DNS answer is loopback.
 import { lookup as dnsLookup } from "node:dns";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type SandboxAskCallback, SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import { DENIED_RESOLVED_ADDRESSES } from "../net/addresses.ts";
 import { NetworkDecider, type NetworkDeciderDeps, type NetworkRequestInfo } from "../net/decider.ts";
@@ -24,6 +25,34 @@ import type { ViolationLog } from "./denials.ts";
 import { editMacosWrap, parseMacosWrap } from "./macos-profile.ts";
 import { askHost, BrokerAccess, brokerDomains, brokerResolve, decideRequest, type Lookup } from "./network.ts";
 import type { Profile } from "./profiles.ts";
+
+/** srt's installed package directory (its `main` is `dist/index.js`), whose files the canary digest covers (P8). */
+export const srtPackageRoot = (): string =>
+	dirname(dirname(fileURLToPath(import.meta.resolve("@anthropic-ai/sandbox-runtime"))));
+
+/** srt's names for the architectures it ships an `apply-seccomp` helper for. */
+const SRT_SECCOMP_ARCHES: Readonly<Record<string, string>> = { x64: "x64", arm64: "arm64" };
+
+// modeled on @anthropic-ai/sandbox-runtime 0.0.83 dist/sandbox/generate-seccomp-filter.js `getApplySeccompBinaryPath`
+/**
+ * Where srt finds its `apply-seccomp` helper on linux within its own package `packageRoot`, for the node architecture
+ * `arch`: the first that exists of `dist/sandbox/vendor/seccomp/<arch>/apply-seccomp` (srt bundled),
+ * `vendor/seccomp/<arch>/apply-seccomp` (its package root), and `dist/vendor/seccomp/<arch>/apply-seccomp`, as srt
+ * looks from its `dist/sandbox` directory (ikeda sets no explicit `seccomp.applyPath`). Undefined when none exists or
+ * srt ships none for `arch`: srt then asks `npm root -g` and looks in global npm installs, which ikeda does not guess
+ * at, so a caller that needs the helper's identity (the canary digest) leaves it unknown.
+ */
+export function srtApplySeccompPath(
+	packageRoot: string,
+	arch: string,
+	exists: (path: string) => boolean,
+): string | undefined {
+	const vendorArch = SRT_SECCOMP_ARCHES[arch];
+	if (vendorArch === undefined) return undefined;
+	const relative = join("vendor", "seccomp", vendorArch, "apply-seccomp");
+	const base = join(packageRoot, "dist", "sandbox");
+	return [join(base, relative), join(base, "..", "..", relative), join(base, "..", relative)].find(exists);
+}
 
 /** What the rest of ikeda needs from a sandbox. The plugin tests substitute a fake. */
 export interface SandboxBackend {

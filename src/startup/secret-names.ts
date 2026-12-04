@@ -27,6 +27,24 @@ export const BROKER_OWNED_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TO
  */
 export const IKEDA_RESERVED_NAMES = ["IKEDA_TREE_TOKEN", "IKEDA_BROKER_TOKEN"];
 
+/**
+ * The names a parent gives a child pi it starts through the launcher (P8): the handshake value, the root's tree socket,
+ * the child's own tree token, and its depth, plus `IKEDA_CANARY_DIGEST`, which the child takes out and ignores, since it
+ * reads the root's canary digest from the root's tree service. The child's ikeda takes all five out of its environment
+ * at load (`startup/child.ts`), before the environment check, and none reaches a sandbox.
+ */
+export const CHILD_ENV_NAMES = [
+	"IKEDA_CHILD_HANDSHAKE",
+	"IKEDA_TREE_SOCKET",
+	"IKEDA_TREE_TOKEN",
+	"IKEDA_CHILD_DEPTH",
+	"IKEDA_CANARY_DIGEST",
+];
+
+/** Whether an environment is a child spawn's: it carries both the handshake value and the root's tree socket. */
+export const isChildSpawnEnv = (env: Readonly<Record<string, string | undefined>>): boolean =>
+	!!env.IKEDA_CHILD_HANDSHAKE && !!env.IKEDA_TREE_SOCKET;
+
 export function isSecretName(name: string): boolean {
 	const upper = name.toUpperCase();
 	return (
@@ -57,4 +75,19 @@ export function namesToStrip(env: Readonly<Record<string, string | undefined>>, 
 		if (PROXY_NAMES.includes(name) || IKEDA_RESERVED_NAMES.includes(name)) return true;
 		return isSecretVariable(name, value) && !kept.has(name);
 	});
+}
+
+/**
+ * The names the launcher removes (`launcher/strip-env.ts`): `namesToStrip`, except that a child spawn
+ * (`isChildSpawnEnv`) keeps its tree token for the child's ikeda to take, and a root launch also loses every child name
+ * set in it. piEnv never keeps the tree token either way.
+ */
+export function launcherNamesToStrip(
+	env: Readonly<Record<string, string | undefined>>,
+	keep: readonly string[],
+): string[] {
+	const names = namesToStrip(env, keep);
+	if (isChildSpawnEnv(env)) return names.filter((name) => name !== "IKEDA_TREE_TOKEN");
+	const childNames = CHILD_ENV_NAMES.filter((name) => env[name] !== undefined && !names.includes(name));
+	return [...names, ...childNames];
 }

@@ -11,7 +11,6 @@ import {
 	DIALOG_TIMEOUT_MS,
 	ESCALATION_CHOICES,
 	isHumanInput,
-	isRootProcess,
 	JUDGE_MAX_TOKENS,
 	type JudgedRequest,
 	JudgeGate,
@@ -154,11 +153,6 @@ describe("whose input it is", () => {
 		expect(isHumanInput("interactive")).toBe(true);
 		expect(isHumanInput("rpc")).toBe(true);
 		expect(isHumanInput("extension")).toBe(false);
-	});
-
-	it("is the root's only without a tree token from a parent", conformance, () => {
-		expect(isRootProcess({})).toBe(true);
-		expect(isRootProcess({ IKEDA_TREE_TOKEN: "t" })).toBe(false);
 	});
 });
 
@@ -307,6 +301,144 @@ describe("the gate's dialogs", () => {
 		messages.length = 0;
 		await strict.decide(binary, ctx);
 		expect(messages[0]).toContain("Body 1 of 1 (base64, not UTF-8 text)");
+	});
+
+	it("ends a child on an escalation, with the report, instead of asking", conformance, async () => {
+		const ended: string[] = [];
+		const selects: string[] = [];
+		const ctx = ctxWith({
+			select: async (message: string) => {
+				selects.push(message);
+				return ESCALATION_CHOICES[0];
+			},
+		});
+		const { judgeGate, audits } = gate({ root: false, endChild: (report) => ended.push(report) });
+		expect(await judgeGate.decide(REQUEST, ctx)).toMatchObject({ allowed: false, source: "model" });
+		expect(selects).toEqual([]);
+		expect(ended).toEqual([
+			"subagent escalation: the judge denied several actions in a row, and a subagent stops instead of asking",
+		]);
+		expect(audits.filter((entry) => entry.trigger === "escalation")).toEqual([
+			expect.objectContaining({ answer: "child", outcome: "denied" }),
+		]);
+	});
+
+	it("rereads a child's mode before each judged action, and decides in the mode it read", conformance, async () => {
+		let mode: "auto" | "sandbox-only" = "auto";
+		let modeGen = 0;
+		let asked = 0;
+		const counting = new JudgeEngine({
+			callModel: async () => {
+				asked++;
+				return { stopReason: "stop", text: '{"decision":"allow","reason":"ok"}' };
+			},
+			now: Date.now,
+			hash: sha256Hex,
+		});
+		const reads: string[] = [];
+		const { judgeGate } = gate({
+			engine: counting,
+			mode: () => mode,
+			modeGen: () => modeGen,
+			refreshMode: async () => {
+				reads.push("mode");
+				// The root moved to sandbox-only since the last action.
+				if (mode !== "sandbox-only") {
+					mode = "sandbox-only";
+					modeGen++;
+				}
+				return undefined;
+			},
+		});
+		const ctx = ctxWith({});
+		expect(await judgeGate.decide(REQUEST, ctx)).toMatchObject({ allowed: false, source: "mode" });
+		expect(await judgeGate.human("hostExec-tool", REQUEST, ctx)).toMatchObject({ allowed: false });
+		expect(reads).toEqual(["mode", "mode"]);
+		expect(asked).toBe(0);
+	});
+
+	it(
+		"denies a child's judged action as unavailable when its mode cannot be read, asking nobody",
+		conformance,
+		async () => {
+			let asked = 0;
+			const counting = new JudgeEngine({
+				callModel: async () => {
+					asked++;
+					return { stopReason: "stop", text: '{"decision":"allow","reason":"ok"}' };
+				},
+				now: Date.now,
+				hash: sha256Hex,
+			});
+			const confirms: string[] = [];
+			const ctx = ctxWith({
+				confirm: async (title: string) => {
+					confirms.push(title);
+					return true;
+				},
+			});
+			const { judgeGate, audits } = gate({
+				engine: counting,
+				mode: () => "auto",
+				refreshMode: async () =>
+					"the root's mode could not be read (tree: no answer), so this subagent's mode is unavailable",
+			});
+			const decided = await judgeGate.decide(REQUEST, ctx);
+			expect(decided).toMatchObject({ allowed: false, source: "unavailable" });
+			expect(decided.reason).toContain("this subagent's mode is unavailable");
+			expect(await judgeGate.human("hostExec-tool", REQUEST, ctx)).toMatchObject({
+				allowed: false,
+				source: "unavailable",
+			});
+			expect(asked).toBe(0);
+			expect(confirms).toEqual([]);
+			expect(audits.filter((entry) => entry.source === "unavailable")).toHaveLength(2);
+		},
+	);
+
+	it("starts no model call when the session closed while a child's mode was reread", conformance, async () => {
+		let asked = 0;
+		let closed = false;
+		const counting = new JudgeEngine({
+			callModel: async () => {
+				asked++;
+				return { stopReason: "stop", text: '{"decision":"allow","reason":"ok"}' };
+			},
+			now: Date.now,
+			hash: sha256Hex,
+		});
+		const { judgeGate, audits } = gate({
+			engine: counting,
+			closed: () => closed,
+			refreshMode: async () => {
+				// The child closed while the root's mode was being read.
+				closed = true;
+				return undefined;
+			},
+		});
+		const decided = await judgeGate.decide(REQUEST, ctxWith({}));
+		expect(decided).toMatchObject({ allowed: false, source: "unavailable" });
+		expect(decided.reason).toContain("the session is closed");
+		expect(asked).toBe(0);
+		expect(audits).toContainEqual(expect.objectContaining({ source: "unavailable", reason: "the session is closed" }));
+	});
+
+	it("passes the session's signal to the model call, so a close aborts it", conformance, async () => {
+		const session = new AbortController();
+		const signals: AbortSignal[] = [];
+		const engine = new JudgeEngine({
+			callModel: async (_prompt, signal) => {
+				signals.push(signal);
+				session.abort();
+				return { stopReason: "stop", text: '{"decision":"allow","reason":"ok"}' };
+			},
+			now: Date.now,
+			hash: sha256Hex,
+		});
+		const { judgeGate } = gate({ engine, sessionSignal: session.signal });
+		await judgeGate.decide(REQUEST, ctxWith({}));
+		expect(signals).toHaveLength(1);
+		expect(signals[0]?.aborted).toBe(true);
 	});
 
 	it("names a private-to-public dialog a write, which covers a push and a gh write", conformance, async () => {

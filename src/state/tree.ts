@@ -33,13 +33,20 @@
 //
 // A session record written before P4 (version 1 without the mode, typed text, or answers) loads with no typed text, no
 // answers, and no mode, which the root sets at startup.
+//
+// What a child takes from its root and nowhere else (P8, design "Subagents"): the service answers a `hello` with
+// exactly `ROOT_HELLO`, which the client checks, so a responder that is not this service fails a child's startup. The
+// root's canary digest (`subagent/handshake.ts` `canaryDigest`) and its validated project-policy narrowing
+// (`RootProjectPolicy`) are set by the root only (`setCanaryDigest`, `setProjectPolicy`) and read by children through
+// `get("canaryDigest")` and `get("projectPolicy")`. Both are held in memory only, never in the session record, so a
+// restarted root serves only what it set in this run.
 import { createHash, randomBytes } from "node:crypto";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { posix } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { type AskUserAnswer, AskUserAnswerSchema, truncateUtf8, utf8Length } from "../judge/prompt.ts";
-import { type Mode, ModeSchema } from "../policy/schema.ts";
+import { type Mode, ModeSchema, ProjectPolicySchema } from "../policy/schema.ts";
 
 const count = Type.Integer({ minimum: 0 });
 
@@ -199,6 +206,50 @@ export function boundAuthority(state: TreeState): void {
 	state.typedText = newestWithin(state.typedText.map((text) => cutToJsonBytes(text, MAX_AUTHORITY_ENTRY_BYTES)));
 	state.askUserAnswers = newestWithin(state.askUserAnswers.map(boundAnswer));
 }
+
+/** The tree service's answer to a `hello`, and the only one a client accepts. */
+export const RootHelloSchema = Type.Object(
+	{ role: Type.Literal("ikeda-root"), version: Type.Literal(1) },
+	{ additionalProperties: false },
+);
+export type RootHello = Static<typeof RootHelloSchema>;
+export const ROOT_HELLO: RootHello = { role: "ikeda-root", version: 1 };
+
+/** `answer` as the root's hello. Throws on anything but exactly `ROOT_HELLO`, which no other responder gives. */
+export function checkRootHello(answer: unknown): RootHello {
+	if (!Value.Check(RootHelloSchema, answer)) throw new Error("tree: the responder is not ikeda's root tree service");
+	return { ...answer };
+}
+
+/**
+ * The root's validated project policy and the project root its relative entries are resolved against, which a child
+ * lays over its own policy (`policy/load.ts` `narrowByRootProject`).
+ */
+export const RootProjectPolicySchema = Type.Object(
+	{ projectRoot: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), project: ProjectPolicySchema },
+	{ additionalProperties: false },
+);
+export type RootProjectPolicy = Static<typeof RootProjectPolicySchema>;
+
+/** A root's project policy as a child reads it from the tree. Throws when it is missing or malformed. */
+export function parseRootProjectPolicy(value: unknown): RootProjectPolicy {
+	if (!Value.Check(RootProjectPolicySchema, value))
+		throw new Error("the root's project policy is missing or malformed");
+	return structuredClone(value);
+}
+
+const CANARY_DIGEST = /^[0-9a-f]{64}$/;
+
+/** A root's canary digest as a child reads it from the tree: undefined when the root set none. Throws on anything else. */
+export function parseRootCanaryDigest(value: unknown): string | undefined {
+	if (value === null) return undefined;
+	if (typeof value !== "string" || !CANARY_DIGEST.test(value))
+		throw new Error("the root's canary digest is not a sha256 hex digest");
+	return value;
+}
+
+/** Keys only the root sets, through its own methods, and children read. */
+const ROOT_ONLY_VALUES: ReadonlySet<string> = new Set(["canaryDigest", "projectPolicy"]);
 
 /** The largest single addition, so a counter stays a safe integer. */
 export const MAX_ADD = 2 ** 32;
@@ -386,6 +437,10 @@ export class TreeService {
 	private readonly deps: TreeServiceDeps;
 	private state: TreeState = emptyTreeState();
 	private tokens = new Map<string, TokenRecord>();
+	/** The root's canary digest, in memory only (`setCanaryDigest`). */
+	private canaryDigest: string | undefined;
+	/** The root's project-policy narrowing, in memory only (`setProjectPolicy`). */
+	private projectPolicy: RootProjectPolicy | undefined;
 	private server: Server | undefined;
 	private readonly sockets = new Set<Socket>();
 	/** The stop while it runs, which every caller joins. */
@@ -441,6 +496,17 @@ export class TreeService {
 		const next = structuredClone(this.state);
 		setKey(next, key, value);
 		this.commit(next, this.tokens);
+	}
+
+	/** The root's canary digest, once its canary passed, for children to compare theirs with. Root only. */
+	setCanaryDigest(digest: string): void {
+		if (!CANARY_DIGEST.test(digest)) throw new Error("the canary digest is not a sha256 hex digest");
+		this.canaryDigest = digest;
+	}
+
+	/** The root's validated project-policy narrowing, which every child lays over its own policy. Root only. */
+	setProjectPolicy(value: RootProjectPolicy): void {
+		this.projectPolicy = parseRootProjectPolicy(value);
 	}
 
 	/** The root's mode, changed by the human (`/ikeda mode`) or set from the policy at startup. Root only. */
@@ -644,7 +710,7 @@ export class TreeService {
 		if (token.pid !== request.pid) return refuse(request.id, "the token belongs to another process", entry);
 		if (!this.deps.alive(request.pid)) return refuse(request.id, "the token's process is gone", entry);
 		try {
-			const result = this.apply(request, token.child);
+			const result = this.apply(request);
 			const response: TreeResponse = { id: request.id, ok: true, result };
 			if (jsonBytes(response) > MAX_RESPONSE_BYTES)
 				return refuse(request.id, `the answer is over ${MAX_RESPONSE_BYTES} bytes`, entry);
@@ -655,15 +721,17 @@ export class TreeService {
 		}
 	}
 
-	private apply(request: TreeRequest, child: string): unknown {
-		if (request.method === "hello") return { child };
+	private apply(request: TreeRequest): unknown {
+		if (request.method === "hello") return { ...ROOT_HELLO };
 		if (request.method === "chargeIfWithin") {
 			if (!Value.Check(BudgetChargesSchema, request.value)) throw new Error("chargeIfWithin needs a list of charges");
 			return this.chargeIfWithin(request.value);
 		}
 		if (request.key === undefined) throw new Error("missing key");
-		if (request.method !== "get" && ROOT_ONLY_COUNTERS.has(request.key))
+		if (request.method !== "get" && (ROOT_ONLY_COUNTERS.has(request.key) || ROOT_ONLY_VALUES.has(request.key)))
 			throw new Error(`${request.key} is changed by the root only`);
+		if (request.key === "canaryDigest") return this.canaryDigest ?? null;
+		if (request.key === "projectPolicy") return this.projectPolicy ? structuredClone(this.projectPolicy) : null;
 		if (request.method === "get") return readKey(this.state, request.key);
 		if (request.method === "add") return this.add(request.key, request.value as number);
 		this.set(request.key, request.value);
@@ -681,8 +749,8 @@ export class TreeService {
 
 /** What a child (and `fake-child`) asks the root's tree service. */
 export interface TreeClient {
-	/** The child identity the root holds for this token. */
-	hello(): Promise<{ child: string }>;
+	/** The root's `ROOT_HELLO`. Rejects on any other answer, which no root tree service gives. */
+	hello(): Promise<RootHello>;
 	get(key: string): Promise<unknown>;
 	set(key: string, value: unknown): Promise<void>;
 	/** Adds to a counter and returns the new total. */
@@ -749,7 +817,7 @@ export function createTreeClient(socketPath: string, token: string, pid: number)
 			...(value === undefined ? {} : { value }),
 		});
 	return {
-		hello: async () => (await call("hello")) as { child: string },
+		hello: async () => checkRootHello(await call("hello")),
 		get: (key) => call("get", key),
 		set: async (key, value) => {
 			await call("set", key, value);

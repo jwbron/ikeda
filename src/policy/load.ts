@@ -145,7 +145,11 @@ export function parseProjectPolicy(text: string, path: string): ProjectPolicy {
 const projectPath = (root: string, path: string): string =>
 	path.startsWith("/") || path.startsWith("~/") ? path : posix.join(root, path);
 
-/** The user policy narrowed by a project policy: denies and CI paths added, allowWrite entries removed. */
+/**
+ * The user policy narrowed by a project policy: denies and CI paths added, allowWrite entries removed. Deny and
+ * allowWrite entries are resolved against the project root. CI paths stay as written: the repository floor
+ * (`floor/repo.ts` `isCiPath`) compares them with the repository-relative paths a push changes.
+ */
 export function narrow(user: UserPolicy, project: ProjectPolicy, projectRoot: string): UserPolicy {
 	const add = (base: string[], extra: string[]) => [
 		...new Set([...base, ...extra.map((p) => projectPath(projectRoot, p))]),
@@ -156,8 +160,23 @@ export function narrow(user: UserPolicy, project: ProjectPolicy, projectRoot: st
 		denyRead: add(user.denyRead, project.denyRead),
 		denyWrite: add(user.denyWrite, project.denyWrite),
 		allowWrite: user.allowWrite.filter((p) => !removed.has(p)),
-		ci: { paths: add(user.ci.paths, project.ci.paths) },
+		ci: { paths: [...new Set([...user.ci.paths, ...project.ci.paths])] },
 	};
+}
+
+/**
+ * A child's policy narrowed by its root's project policy as well (P8, design "Subagents"), so a writer child in a
+ * detached worktree, whose own project policy is the worktree's checkout, never runs under a weaker one than the root.
+ * The root's relative deny and allowWrite entries are resolved against both the child's project root and the root's,
+ * so the narrowing covers the worktree's copy and the root's original, and its CI paths stay repository-relative. Only
+ * narrows: denies and CI paths are added, allowWrite entries removed.
+ */
+export function narrowByRootProject(
+	policy: LoadedPolicy,
+	root: { projectRoot: string; project: ProjectPolicy },
+): LoadedPolicy {
+	const inChild = narrow(policy.effective, root.project, policy.projectRoot);
+	return { ...policy, effective: narrow(inChild, root.project, root.projectRoot) };
 }
 
 /** The piEnv names that brokers own, which piEnv may not keep in pi's environment. */
