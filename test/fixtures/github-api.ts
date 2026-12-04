@@ -1,6 +1,7 @@
 // A mock GitHub REST server on 127.0.0.1: repositories with visibility, default branches, and branch lists, a
-// PATCH that changes visibility or default branch, a hook for extra routes, and a record of every request. Responses
-// carry the fields of GitHub's REST shapes that ikeda's brokers read, not the full objects.
+// PATCH that changes visibility or default branch, a hook for extra routes (whose answers may set their own headers),
+// and a record of every request. Responses carry the fields of GitHub's REST shapes that ikeda's brokers read, not the
+// full objects.
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -30,7 +31,14 @@ export interface ApiRequest {
 export type RouteHandler = (
 	request: ApiRequest,
 	params: string[],
-) => { status: number; body: unknown } | undefined | Promise<{ status: number; body: unknown } | undefined>;
+) => RouteAnswer | undefined | Promise<RouteAnswer | undefined>;
+
+/** A route's answer. `headers` are sent in place of the JSON content type, for tests of odd upstream headers. */
+export interface RouteAnswer {
+	status: number;
+	body: unknown;
+	headers?: Record<string, string>;
+}
 
 export interface GitHubApi {
 	/** `http://127.0.0.1:<port>`, the REST base (GitHub's `https://api.github.com`). */
@@ -142,7 +150,7 @@ export async function startGitHubApi(): Promise<GitHubApi> {
 			status: 0,
 		};
 		requests.push(request);
-		let answer: { status: number; body: unknown } | undefined;
+		let answer: RouteAnswer | undefined;
 		for (const route of routes) {
 			if (route.method !== request.method) continue;
 			const params = route.path.exec(request.path);
@@ -152,7 +160,7 @@ export async function startGitHubApi(): Promise<GitHubApi> {
 		}
 		answer ??= builtIn(request);
 		request.status = answer.status;
-		send(res, answer.status, answer.body);
+		send(res, answer.status, answer.body, answer.headers);
 	}
 
 	await new Promise<void>((resolve, reject) => {
@@ -197,11 +205,11 @@ function readBody(req: IncomingMessage): Promise<string> {
 	});
 }
 
-function send(res: ServerResponse, status: number, body: unknown): void {
+function send(res: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
 	if (body === undefined) {
-		res.writeHead(status).end();
+		res.writeHead(status, headers).end();
 		return;
 	}
-	res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+	res.writeHead(status, headers ?? { "content-type": "application/json; charset=utf-8" });
 	res.end(JSON.stringify(body));
 }

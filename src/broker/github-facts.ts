@@ -52,6 +52,13 @@ export interface GithubFacts {
 	): Promise<Omit<RepoFacts, "branches">>;
 	/** The repository's default branch, visibility, and branches. `signal` aborts the requests. */
 	fetchRepoFacts(owner: string, repo: string, token: string | undefined, signal?: AbortSignal): Promise<RepoFacts>;
+	/** The repository's branches alone, without its default branch and visibility. `signal` aborts the requests. */
+	fetchBranches(
+		owner: string,
+		repo: string,
+		token: string | undefined,
+		signal?: AbortSignal,
+	): Promise<Map<string, string>>;
 	/**
 	 * The scopes GitHub reports for the token (`X-OAuth-Scopes`, sent for classic and OAuth tokens), or undefined when
 	 * it reports none, as for a fine-grained token.
@@ -152,27 +159,32 @@ export function createGithubFacts(options: GithubFactsOptions): GithubFacts {
 		return { defaultBranch, visibility: repoVisibility(body) };
 	};
 
+	const fetchBranches = async (owner: string, repo: string, token: string | undefined, signal?: AbortSignal) => {
+		const branches = new Map<string, string>();
+		for (let page = 1; page <= MAX_BRANCH_PAGES; page++) {
+			const { body } = await request(
+				`${repoPath(owner, repo)}/branches?per_page=${PAGE_SIZE}&page=${page}`,
+				token,
+				signal,
+			);
+			if (!Array.isArray(body)) throw new Error("the GitHub API's branch list is not a list");
+			for (const entry of body) {
+				const name = field(entry, "name");
+				const sha = field(field(entry, "commit"), "sha");
+				if (typeof name === "string" && typeof sha === "string") branches.set(name, sha);
+			}
+			if (body.length < PAGE_SIZE) break;
+		}
+		return branches;
+	};
+
 	return {
 		fetchRepo,
 		fetchRepoFacts: async (owner, repo, token, signal) => {
 			const facts = await fetchRepo(owner, repo, token, signal);
-			const branches = new Map<string, string>();
-			for (let page = 1; page <= MAX_BRANCH_PAGES; page++) {
-				const { body } = await request(
-					`${repoPath(owner, repo)}/branches?per_page=${PAGE_SIZE}&page=${page}`,
-					token,
-					signal,
-				);
-				if (!Array.isArray(body)) throw new Error("the GitHub API's branch list is not a list");
-				for (const entry of body) {
-					const name = field(entry, "name");
-					const sha = field(field(entry, "commit"), "sha");
-					if (typeof name === "string" && typeof sha === "string") branches.set(name, sha);
-				}
-				if (body.length < PAGE_SIZE) break;
-			}
-			return { ...facts, branches };
+			return { ...facts, branches: await fetchBranches(owner, repo, token, signal) };
 		},
+		fetchBranches,
 		tokenScopes: async (token) => {
 			const { response } = await request("/user", token);
 			const header = response.headers.get("x-oauth-scopes");
