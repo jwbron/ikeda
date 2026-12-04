@@ -1,11 +1,11 @@
 ---
 title: "pi and srt notes"
-status: reference, updated 2026-12-03 with the srt facts from G-0.11, G-0.12, G-2a.1, the P2a real pi test and its follow-up, and the pi and srt facts from G-2b.1 and the P2b real pi test. Facts carried over from the previous setup and earlier research, each to be rechecked against the pins before a phase relies on it
+status: reference, updated 2026-12-04 with the srt facts from G-0.11, G-0.12, G-2a.1, the P2a real pi test and its follow-up, the pi and srt facts from G-2b.1 and the P2b real pi test, and pi 1.8.0 CLI prompt-file and `@`-task facts from P8 Unit 1. Facts carried over from the previous setup and earlier research, each to be rechecked against the pins before a phase relies on it
 ---
 
 # pi and srt notes
 
-These are facts the implementation needs that the design and plan do not spell out. Most were observed live in the previous setup or read from older pi and srt sources (pi 0.84, srt 0.0.49 to 0.0.73). The pins are pi 1.7.0 and srt 0.0.83. F-0.1 rechecked every entry against the installed packages on 2026-12-02 (docs/evidence/F-0.1.md): an entry now says verified, refuted, or still unverified with the spike that checks it. Citations use the package-relative paths defined there. When a later phase confirms or refutes an entry, update it here with the version and the evidence path.
+These are facts the implementation needs that the design and plan do not spell out. Most were observed live in the previous setup or read from older pi and srt sources (pi 0.84, srt 0.0.49 to 0.0.73). F-0.1 rechecked every entry against pi 1.7.0 and srt 0.0.83 on 2026-12-02 (docs/evidence/F-0.1.md), and the pin moved to pi 1.8.0 on 2026-12-03 (ledger L-090): an entry now says verified, refuted, or still unverified with the spike or version that checks it. Citations use the package-relative paths defined there. When a later phase confirms or refutes an entry, update it here with the version and the evidence path.
 
 ## srt
 
@@ -108,6 +108,8 @@ Every deny reason tells the agent to report the denial word for word and not to 
 ## Subagents and processes
 
 verified (pi 1.7.0, docs/evidence/F-0.17.md): in `--mode json` pi writes the `session` header, then subscribes before binding extensions (pi-coding-agent dist/modes/print-mode.js:59), so a `session_start` handler's `pi.appendEntry` is the first line after the header, as `entry_appended`, before `agent_start` and any model request. `appendEntry` is not sent to the model (pi-coding-agent dist/core/extensions/types.d.ts:1324), while a `pi.sendMessage` custom message is. A trusted project extension's `session_start` runs before a user-scope one. node's `delete process.env.X` leaves the value in `/proc/<pid>/environ`.
+
+verified from source (pi 1.8.0, P8 Unit 1 `273fb85`): pi's `resolvePromptInput` (`pi-coding-agent dist/core/resource-loader.js:114-128`, called for `--append-system-prompt` at line 503) calls `existsSync(input)` and `readFileSync(input, "utf-8")` whenever a file by that name exists (relative to `process.cwd()` and following symlinks), returning the file's contents instead of literal text. In addition, `pi-coding-agent dist/cli/args.js:61-69` (and line 275) parses any positional argument starting with `@` as a file attachment (`result.fileArgs`, read on the host) even after `--`. `src/subagent/handshake.ts` `buildChildArgs` therefore passes `--append-system-prompt` only as a canonical absolute path to a host-written file (`appendSystemPromptFile`), never free text, and refuses any task whose trimmed start begins with `@`.
 
 Split a child's JSONL output on `\n` only. node's `readline` also splits on U+2028 and U+2029, which can appear inside JSON strings.
 
