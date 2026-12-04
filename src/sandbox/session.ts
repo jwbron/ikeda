@@ -1,6 +1,8 @@
 // One session's sandbox, put together from the P2a parts: the srt backend, the secret-file index, the deny lists, the
 // profiles, the runner every shell command goes through, and the startup checks (the flag probe and the canary). The
-// pi wiring lives in `src/pi/sandbox.ts`. A startup problem is returned, never swallowed, and closes the session.
+// post-command scan (P3a) lives in `src/scan/scan.ts`: the session hands it its context and the runner calls it around
+// each foreground command. The pi wiring lives in `src/pi/sandbox.ts`. A startup problem is returned, never swallowed,
+// and closes the session.
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -33,6 +35,7 @@ import { FileWorker, type FileWorkerDeps } from "../fs/client.ts";
 import { ADDON_DIR } from "../fs/macos-openat.ts";
 import type { FsPolicy } from "../fs/protocol.ts";
 import { computeDenies } from "../paths/denies.ts";
+import { GIT_DIR_MARKERS, GIT_WORKTREE_MARKERS, gitDirKind } from "../paths/gitdirs.ts";
 import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
 import {
 	appData,
@@ -47,6 +50,8 @@ import {
 	unique,
 	within,
 } from "../paths/lists.ts";
+import { stockHookSamples, trustedGitConfigFiles } from "../scan/git-host.ts";
+import { PostCommandScan, type PostCommandScanDeps, type ScanContext, type ScanReport } from "../scan/scan.ts";
 import { nodeStateFs, type StateFs } from "../state/files.ts";
 import { TreeService } from "../state/tree.ts";
 import { type LocalExec, type RunnerDeps, SandboxRunner, sandboxEnv, sessionRuntimeDir } from "./bash.ts";
@@ -72,6 +77,7 @@ import {
 	type ProfileContext,
 	ProfileError,
 	type ProfileKind,
+	protectedWidening,
 	widenedProfile,
 	widenPaths,
 	writableRoots,
@@ -115,7 +121,7 @@ export interface SandboxSessionDeps {
 	close: (reason: string) => void;
 	audit: (kind: string, data: Record<string, Json>) => void;
 	/** Defaults: a worker-thread walk, node's file system, /proc, the node canary host. */
-	walk?: (input: WalkInput) => Promise<WalkResult>;
+	walk?: (input: WalkInput, signal?: AbortSignal) => Promise<WalkResult>;
 	processTable?: ProcessTable;
 	canaryHost?: CanaryHost;
 	anchorFs?: AnchorFs;
@@ -150,6 +156,15 @@ export interface SandboxSessionDeps {
 	trust?: TrustStore;
 	/** Whether a process is alive, for the tree service. Default: signal 0. */
 	alive?: (pid: number) => boolean;
+	/** Shows the reverts of the scan's full walk, which no command result carries (the footer). */
+	reverted?: (report: ScanReport) => void;
+	/** Changes to the post-command scan's settings (its full-walk period, the host git reads). Tests only. */
+	scan?: Partial<
+		Pick<
+			PostCommandScanDeps,
+			"fullWalkEvery" | "walk" | "stockSamples" | "trustedConfigFiles" | "isStub" | "beforeRevert"
+		>
+	>;
 }
 
 const processAlive = (pid: number): boolean => {
@@ -293,6 +308,21 @@ const lstatOrUndefined = (path: string) => {
 	}
 };
 
+/**
+ * The git directories among `path` and its ancestors, by structure (`gitDirKind`): each marker is looked up by name, so
+ * a directory that cannot be listed is still recognized.
+ */
+function gitDirsHolding(path: string, caseInsensitive: boolean): string[] {
+	const found: string[] = [];
+	for (let dir = path; ; dir = posix.dirname(dir)) {
+		const names = [...GIT_DIR_MARKERS, ...GIT_WORKTREE_MARKERS].filter(
+			(name) => lstatOrUndefined(posix.join(dir, name)) !== undefined,
+		);
+		if (gitDirKind(names, caseInsensitive) !== undefined) found.push(dir);
+		if (posix.dirname(dir) === dir) return found;
+	}
+}
+
 const readlinkOrUndefined = (path: string): string | undefined => {
 	try {
 		return readlinkSync(path);
@@ -338,6 +368,8 @@ export class SandboxSession {
 	readonly files: FileWorker;
 	/** The session-tree service, held by this root (`state/tree.ts`). */
 	readonly tree: TreeService;
+	/** The post-command scan around every foreground command (`scan/scan.ts`). */
+	readonly scan: PostCommandScan;
 	/** This process's broker channel (`broker/channel.ts`), once started. */
 	channel: BrokerChannel | undefined;
 	readonly sessionId: string;
@@ -419,12 +451,32 @@ export class SandboxSession {
 			},
 		});
 		this.ledger = createCleanupLedger(() => deps.backend.cleanup());
+		const pathDirs = pathDirectories(deps.env);
+		const gitPath = deps.env.PATH ?? "/usr/bin:/bin";
+		this.scan = new PostCommandScan({
+			context: (widen) => this.scanContext(widen),
+			stateDir: deps.stateDir,
+			sessionId: this.sessionId,
+			home: deps.home,
+			caseInsensitive: this.caseInsensitive,
+			findings: (findings) => this.index.setScanFindings(findings),
+			addRevert: () => this.tree.add("reverts", 1),
+			close: deps.close,
+			audit: deps.audit,
+			stockSamples: (untrusted) =>
+				stockHookSamples(pathDirs, gitPath, { roots: untrusted, caseInsensitive: this.caseInsensitive }),
+			trustedConfigFiles: () => trustedGitConfigFiles(pathDirs, deps.home, deps.env),
+			...(deps.reverted ? { reverted: deps.reverted } : {}),
+			...(deps.now ? { now: deps.now } : {}),
+			...deps.scan,
+		});
 		const table = deps.processTable ?? linuxProcessTable();
 		const runnerDeps: RunnerDeps = {
 			backend: deps.backend,
 			ledger: this.ledger,
 			localExec: deps.localExec,
-			profile: (kind, widen) => this.profile(kind, widen),
+			validateWidening: (widen) => this.validateWidening(widen),
+			profile: (kind, widen, signal) => this.profile(kind, widen, signal),
 			// The broker capability goes to bash commands only, never to the file worker, which has no use for it.
 			env: (marker) =>
 				sandboxEnv(deps.env, {
@@ -437,9 +489,9 @@ export class SandboxSession {
 			close: deps.close,
 			audit: deps.audit,
 			srtSetNames,
+			scan: this.scan,
 		};
 		this.runner = new SandboxRunner(runnerDeps);
-		const pathDirs = pathDirectories(deps.env);
 		this.files = new FileWorker({
 			backend: deps.backend,
 			ledger: this.ledger,
@@ -535,29 +587,43 @@ export class SandboxSession {
 	}
 
 	/**
-	 * The profile of a kind for the next wrap. A widened profile treats its paths as writable roots, for the deny
-	 * lists and for a walk of its own, and refuses a path that overlaps a write-list entry or ikeda's directories.
+	 * The profile of a kind for the next wrap. A widened profile takes the paths `validateWidening` returned, which the
+	 * scan's snapshot walked as writable roots, and treats them as writable roots for the deny lists and for a walk of
+	 * its own. It checks them again with what the snapshot found (a hooks directory that became effective) and throws a
+	 * ProfileError, so the command never runs, when they no longer pass as they are. `signal` aborts that walk, so a
+	 * closing session does not wait for it.
 	 */
-	async profile(kind: ProfileKind, widen?: readonly string[]): Promise<Profile> {
+	async profile(kind: ProfileKind, widen?: readonly string[], signal?: AbortSignal): Promise<Profile> {
 		// srt finds its mandatory denies at process.cwd(). Anywhere but the empty anchor, its placeholders return.
 		if (this.cwd() !== this.paths.anchor)
 			throw new Error(`pi's working directory moved from ikeda's anchor ${this.paths.anchor} to ${this.cwd()}`);
 		const index = await this.index.current();
-		if (kind !== "widened") return this.build(kind, index, this.roots, []);
-		const extra = widenPaths(this.deps.home, widen ?? [], this.caseInsensitive);
-		const guard = this.denies(index, this.roots).writeList;
-		for (const path of extra) {
-			const entry = overlapsWriteList(path, guard, this.caseInsensitive);
-			if (entry !== undefined)
-				throw new ProfileError(`a widened profile may not add ${path}, which overlaps the write-list entry ${entry}`);
+		if (kind === "background") {
+			// Background processes run between scans: every repository made since the last snapshot is denied too.
+			const found = await this.scan.gitInventory();
+			const current: WalkResult = {
+				...index,
+				gitDirs: unique([...index.gitDirs, ...found.gitDirs]),
+				gitConfigs: unique([...index.gitConfigs, ...found.gitConfigs]),
+			};
+			return this.build(kind, current, this.roots, []);
 		}
+		if (kind !== "widened") return this.build(kind, index, this.roots, []);
+		const extra = this.widenedRoots(index, widen ?? []);
+		if (extra.length !== (widen ?? []).length || extra.some((path, i) => path !== widen?.[i]))
+			throw new ProfileError(
+				`a widened profile's paths ${JSON.stringify(extra)} are not the checked ones the scan walked, ${JSON.stringify(widen ?? [])}`,
+			);
 		const run = this.deps.walk ?? walkInWorker;
-		const walked = await run({
-			home: this.deps.home,
-			writableRoots: extra,
-			pruned: [this.paths.userCache],
-			caseInsensitive: this.caseInsensitive,
-		});
+		const walked = await run(
+			{
+				home: this.deps.home,
+				writableRoots: extra,
+				pruned: [this.paths.userCache],
+				caseInsensitive: this.caseInsensitive,
+			},
+			signal,
+		);
 		const merged: WalkResult = {
 			...index,
 			secrets: unique([...index.secrets, ...walked.secrets]),
@@ -567,6 +633,63 @@ export class SandboxSession {
 			gitDirs: unique([...index.gitDirs, ...walked.gitDirs]),
 		};
 		return this.build(kind, merged, unique([...this.roots, ...extra]), widen ?? []);
+	}
+
+	/**
+	 * A widening's paths after the checks its profile makes: never `/`, home or its ancestors, or relative, and never a
+	 * path that is, holds, or lies in a write-list entry. Each must also be an existing directory named by its canonical
+	 * path (no symlink anywhere in it), since the post-command scan walks only directories, and never be or lie in a
+	 * protected path (`protectedWidening`): a git directory the index or the file system shows, a protected
+	 * working-tree name, or an effective hooks directory. Throws ProfileError otherwise.
+	 */
+	private widenedRoots(index: WalkResult, widen: readonly string[]): string[] {
+		const extra = widenPaths(this.deps.home, widen, this.caseInsensitive);
+		const guard = this.denies(index, this.roots).writeList;
+		for (const path of extra) {
+			const entry = overlapsWriteList(path, guard, this.caseInsensitive);
+			if (entry !== undefined)
+				throw new ProfileError(`a widened profile may not add ${path}, which overlaps the write-list entry ${entry}`);
+			const refusal = (why: string) => new ProfileError(`a widened profile may not add ${path}, which ${why}`);
+			const stat = lstatOrUndefined(path);
+			if (!stat?.isDirectory()) throw refusal(stat ? "is not a directory" : "does not exist");
+			let real: string;
+			try {
+				real = realpathSync.native(path);
+			} catch (error) {
+				throw refusal(`cannot be resolved (${error instanceof Error ? error.message : String(error)})`);
+			}
+			if (real !== path) throw refusal(`is not canonical: it resolves to ${real}`);
+			const gitDirs = unique([...this.gitDirs, ...index.gitDirs, ...gitDirsHolding(path, this.caseInsensitive)]);
+			const hooksPaths = this.scan.currentHooksPaths();
+			if (protectedWidening(path, { gitDirs, hooksPaths, caseInsensitive: this.caseInsensitive }))
+				throw refusal("is or lies in a protected path");
+		}
+		return extra;
+	}
+
+	/**
+	 * A widening's paths after the checks of `widenedRoots`, with the index as it is now: the runner calls it once per
+	 * widened command, before its snapshot, and passes the result to both the scan and `profile`. Throws ProfileError.
+	 */
+	async validateWidening(widen: readonly string[]): Promise<string[]> {
+		return this.widenedRoots(await this.index.current(), widen);
+	}
+
+	/**
+	 * What the post-command scan protects and walks: the writable roots (with `widen`, a widened command's paths exactly as
+	 * `validateWidening` returned them, which its profile gets too), `${userCache}` pruned, and every write-list entry and
+	 * policy `denyWrite` path (the scan keeps those under a writable root).
+	 */
+	async scanContext(widen?: readonly string[]): Promise<ScanContext> {
+		const index = await this.index.current();
+		const roots = unique([...this.roots, ...(widen ?? [])]);
+		const denies = this.denies(index, roots);
+		return {
+			roots,
+			pruned: [this.paths.userCache],
+			sessionTmp: this.paths.sessionTmp,
+			explicit: denies.writeList,
+		};
 	}
 
 	private denies(index: WalkResult, roots: readonly string[]) {
@@ -633,7 +756,7 @@ export class SandboxSession {
 			denyWrite: denies.denyWrite,
 			allowedDomains: [...this.deps.policy.registries, ...this.deps.policy.gitHosts, ...this.brokerDomains()],
 			deniedDomains: [...this.deps.policy.deniedDomains],
-			gitConfigs: index.gitConfigs,
+			gitConfigs: denies.gitConfigs,
 			writeList: denies.writeList,
 			caseInsensitive: this.caseInsensitive,
 		};
@@ -817,14 +940,21 @@ export class SandboxSession {
 	}
 
 	/**
-	 * Stops the index and srt, removes this session's directory (and on `quit`, pi's launcher-made TMPDIR, which no
-	 * later session of this pi uses), then leaves the anchor: back to the launch directory, with every file pi wrote to
-	 * the anchor moved there. Returns what moved, for the human. Idempotent.
+	 * Refuses later commands and waits for the started ones to end, a killed foreground command through its review,
+	 * then stops the index, the scan (its walk worker terminated), and srt, removes this session's directory (and on
+	 * `quit`, pi's launcher-made TMPDIR, which no later session of this pi uses), then leaves the anchor: back to the
+	 * launch directory, with every file pi wrote to the anchor moved there. Returns what moved, for the human. Idempotent.
 	 */
 	async stop(options: { quit?: boolean } = {}): Promise<Settled | undefined> {
 		clearInterval(this.lostTimer);
 		this.lostTimer = undefined;
+		this.runner.close();
+		// A scheduled full walk or a command waiting for its turn would hold the drain. The reviews of commands that ran
+		// still run.
+		this.scan.cancelPendingWalks();
+		await this.runner.drain();
 		this.index.stop();
+		await this.scan.stop();
 		try {
 			await this.files.stop();
 			await this.deps.backend.stop();

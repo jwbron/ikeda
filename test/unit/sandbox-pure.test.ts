@@ -23,6 +23,7 @@ import {
 	narrowProfile,
 	type ProfileContext,
 	profileHash,
+	protectedWidening,
 	widenedProfile,
 	writableRoots,
 } from "../../src/sandbox/profiles.ts";
@@ -150,11 +151,16 @@ describe("deny lists", () => {
 		expect(denyWrite).toContain(`${home}/.config/nvim/.envrc`);
 	});
 
-	it("write-denies the hooks of every git directory, there or not, and its config", { tags: ["conformance"] }, () => {
-		const { denyWrite } = computeDenies(
+	it("write-denies the hooks of every git directory, there or not, and lists its config for the background profile only", {
+		tags: ["conformance"],
+	}, () => {
+		const { denyWrite, gitConfigs } = computeDenies(
 			denyContext((path) => path === `${home}/repo/.git/config`, { gitDirs: [`${home}/repo/.git`] }),
 		);
-		expect(denyWrite).toEqual(expect.arrayContaining([`${home}/repo/.git/hooks`, `${home}/repo/.git/config`]));
+		expect(denyWrite).toContain(`${home}/repo/.git/hooks`);
+		// From P3a foreground commands may write .git/config, and the post-command scan checks the change.
+		expect(denyWrite).not.toContain(`${home}/repo/.git/config`);
+		expect(gitConfigs).toEqual([`${home}/repo/.git/config`]);
 	});
 
 	it("write-denies the macos openat addon directory when the ikeda checkout itself is the project, and refuses to widen to it", {
@@ -193,9 +199,8 @@ describe("deny lists", () => {
 			index: { ...index, protectedNames: [`${home}/repo/AGENTS.md`], gitDirs: [`${home}/repo/.git`] },
 		};
 		const darwin = computeDenies(denyContext(() => true, { ...over, lists: { ...lists, platform: "darwin" } }));
-		expect(darwin.denyWrite).toEqual(
-			expect.arrayContaining([`${home}/repo/AGENTS.md`, `${home}/repo/.git/hooks`, `${home}/repo/.git/config`]),
-		);
+		expect(darwin.denyWrite).toEqual(expect.arrayContaining([`${home}/repo/AGENTS.md`, `${home}/repo/.git/hooks`]));
+		expect(darwin.gitConfigs).toContain(`${home}/repo/.git/config`);
 		const linux = computeDenies(denyContext(() => true, over));
 		expect(linux.denyWrite).not.toContain(`${home}/repo/AGENTS.md`);
 	});
@@ -302,8 +307,9 @@ describe("profiles", () => {
 		expect(profileHash(open)).not.toBe(profileHash(narrowProfile(ctx)));
 	});
 
-	it("denies every .git/config to the background profile only", () => {
+	it("denies every .git/config to the background and widened profiles, and leaves it to the narrow one", () => {
 		expect(backgroundProfile(ctx).denyWrite).toContain(`${home}/repo/.git/config`);
+		expect(widenedProfile(ctx, ["/extra"]).denyWrite).toContain(`${home}/repo/.git/config`);
 		expect(narrowProfile(ctx).denyWrite).not.toContain(`${home}/repo/.git/config`);
 	});
 
@@ -342,6 +348,30 @@ describe("profiles", () => {
 		expect(() => widenedProfile(ctx, ["/"])).toThrow(/may not add/);
 		expect(() => widenedProfile(ctx, ["~"])).toThrow(/may not add/);
 		expect(() => widenedProfile(ctx, ["relative"])).toThrow(/may not add/);
+	});
+
+	it("refuses to widen a path that is or lies in a protected working-tree name or a git directory", {
+		tags: ["conformance"],
+	}, () => {
+		for (const path of ["/extra/.pi", "/extra/.pi/extensions", "/extra/.git", "/extra/.git/hooks", "/extra/.husky"])
+			expect(() => widenedProfile(ctx, [path])).toThrow(/is or lies in a protected path/);
+		expect(() => widenedProfile({ ...ctx, caseInsensitive: true }, ["/extra/.GIT/hooks"])).toThrow(/protected path/);
+		expect(widenedProfile(ctx, ["/extra/.pip"]).allowWrite).toContain("/extra/.pip");
+	});
+
+	it("finds a widening in a git directory, a hooks directory, or a protected name with the file system's knowledge", () => {
+		const known = { gitDirs: ["/w/bare.git"], hooksPaths: ["/w/shared-hooks"], caseInsensitive: false };
+		expect(protectedWidening("/w/bare.git", known)).toBe(true);
+		expect(protectedWidening("/w/bare.git/hooks", known)).toBe(true);
+		expect(protectedWidening("/w/bare.git/objects", known)).toBe(true);
+		expect(protectedWidening("/w/shared-hooks", known)).toBe(true);
+		expect(protectedWidening("/w/shared-hooks/sub", known)).toBe(true);
+		expect(protectedWidening("/w/r/.vscode", known)).toBe(true);
+		expect(protectedWidening("/w/other", known)).toBe(false);
+		// A protected name right under / keeps its first character.
+		expect(protectedWidening("/.husky/sub", known)).toBe(true);
+		expect(protectedWidening("/.husky", known)).toBe(true);
+		expect(protectedWidening("/w", known)).toBe(false);
 	});
 
 	it("hashes a profile stably, whatever the list order", () => {

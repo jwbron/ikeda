@@ -7,6 +7,7 @@
 // are fixed in `sandbox/srt.ts`. `allowLocalBinding` is ignored on linux (G-0.15) and stays off on macos until the human
 // decides loopback parity.
 import { createHash } from "node:crypto";
+import { isProtectedWritePath, type ProtectedContext } from "../paths/gitdirs.ts";
 import { expandPath, trimTrailingSlashes, unique, withinDeny } from "../paths/lists.ts";
 
 export type ProfileKind = "narrow" | "background" | "widened";
@@ -34,7 +35,10 @@ export interface ProfileContext {
 	denyWrite: string[];
 	allowedDomains: string[];
 	deniedDomains: string[];
-	/** Every existing `.git/config` under the writable roots, denied to the background profile. */
+	/**
+	 * Every existing `.git/config` under the writable roots, denied to the background and widened profiles: background
+	 * processes run between scans, and the post-command scan checks a narrow command's change (P3a).
+	 */
 	gitConfigs: string[];
 	/** Every write-list entry and ikeda's own directories, from `computeDenies`: what a widening may not overlap. */
 	writeList: string[];
@@ -94,7 +98,10 @@ const base = (ctx: ProfileContext, kind: ProfileKind, allowWrite: string[], deny
 	deniedDomains: unique(ctx.deniedDomains),
 });
 
-/** Foreground commands: write only the writable roots, read everything but the read list. */
+/**
+ * Foreground commands: write only the writable roots, read everything but the read list. `.git/config` is writable,
+ * and the post-command scan reverts a change outside `git/config-allow.ts` (P3a).
+ */
 export const narrowProfile = (ctx: ProfileContext): Profile => base(ctx, "narrow", ctx.roots, ctx.denyWrite);
 
 /** Long-running processes: as narrow, and every existing `.git/config` read-only, since they run between scans. */
@@ -124,10 +131,26 @@ export const overlapsWriteList = (
 	writeList.find((entry) => withinDeny(entry, path, caseInsensitive) || withinDeny(path, entry, caseInsensitive));
 
 /**
+ * Whether a widened path is or lies in a protected path: a component that is `.git` or a protected working-tree name
+ * (`isProtectedWritePath` from `/`), a git directory in `ctx.gitDirs` or anything in one, or an effective hooks
+ * directory. The post-command scan protects only what lies under a writable root, so a widened root there would leave
+ * the protected path itself unchecked. With `caseInsensitive` case changes nothing.
+ */
+export function protectedWidening(path: string, ctx: ProtectedContext): boolean {
+	const ci = ctx.caseInsensitive;
+	const parts = trimTrailingSlashes(path).split("/");
+	if (parts.some((part) => (ci ? part.toLowerCase() : part) === ".git")) return true;
+	if (ctx.gitDirs.some((dir) => withinDeny(path, dir, ci))) return true;
+	return isProtectedWritePath(path, "/", ctx, "dir");
+}
+
+/**
  * One approved command: the narrow profile plus specific paths. Never `/`, the home directory, or an ancestor of it,
- * and never a path that is, holds, or lies in a write-list entry (a persistence surface). The caller passes denies
+ * never a path that is, holds, or lies in a write-list entry (a persistence surface), and never a path whose name makes
+ * it protected (`protectedWidening`, by name only here: the session checks the file system too). The caller passes denies
  * computed with the widened paths among the writable roots, so protected names under them stay denied. Together these
- * keep widening from opening a protected path.
+ * keep widening from opening a protected path. Every existing `.git/config` stays read-only, as in the background
+ * profile: the narrow profile alone may change one, for the post-command scan to check.
  */
 export function widenedProfile(ctx: ProfileContext, paths: readonly string[]): Profile {
 	const extra = widenPaths(ctx.home, paths, ctx.caseInsensitive);
@@ -135,8 +158,10 @@ export function widenedProfile(ctx: ProfileContext, paths: readonly string[]): P
 		const entry = overlapsWriteList(path, ctx.writeList, ctx.caseInsensitive);
 		if (entry !== undefined)
 			throw new ProfileError(`a widened profile may not add ${path}, which overlaps the write-list entry ${entry}`);
+		if (protectedWidening(path, { gitDirs: [], hooksPaths: [], caseInsensitive: ctx.caseInsensitive }))
+			throw new ProfileError(`a widened profile may not add ${path}, which is or lies in a protected path`);
 	}
-	return base(ctx, "widened", [...ctx.roots, ...extra], ctx.denyWrite);
+	return base(ctx, "widened", [...ctx.roots, ...extra], [...ctx.denyWrite, ...ctx.gitConfigs]);
 }
 
 /** A stable hash of a profile, recorded with each wrap. */

@@ -9,6 +9,10 @@
 // profile refused can be rerun widened from a dialog, without the judge, because the human typed it.
 //
 // `powershell` is a built-in on every platform (F-0.1) and is overridden to refuse.
+//
+// After each command the post-command scan's reverts (P3a, `scan/scan.ts`) are appended to its result, which then
+// reads as an error naming each reverted path, and shown in the footer. A git command that failed on a kernel-denied
+// protected file gets the hint that the human updates it.
 
 import { randomBytes } from "node:crypto";
 import {
@@ -19,8 +23,9 @@ import {
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import type { Json } from "../audit/log.ts";
-import { refusalHint } from "../sandbox/bash.ts";
+import { gitProtectedHint, refusalHint } from "../sandbox/bash.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
+import { formatScanReport, type ScanReport } from "../scan/scan.ts";
 import type { SessionState } from "../state/session.ts";
 
 /** What the wiring needs from the runtime. */
@@ -30,6 +35,15 @@ export interface SandboxRuntime {
 	sandbox(): SandboxSession | undefined;
 	close(reason: string): void;
 	audit(kind: string, data: Record<string, Json>): void;
+	/** Shows the scan's reverts in the footer. */
+	noticeReverts(report: ScanReport): void;
+}
+
+/** The hints for a finished command's output, each once, in order. */
+function hintsFor(command: string, output: string, exitCode: number | null): string[] {
+	return [refusalHint(output, exitCode), gitProtectedHint(command, output, exitCode)].filter(
+		(hint): hint is string => hint !== undefined,
+	);
 }
 
 export const localExec = (): BashOperations["exec"] => createLocalBashOperations().exec;
@@ -81,17 +95,32 @@ export function registerSandboxTools(pi: ExtensionAPI, runtime: SandboxRuntime, 
 				exposeSessionEnvironment: false,
 				operations: operationsFor(session, toolCallId, undefined, (id) => refusedBeforeWrap.add(id)),
 			});
+			const scanned = (): string | undefined => {
+				const report = session.runner.records.get(toolCallId)?.scan;
+				if (report && report.reverts.length > 0) runtime.noticeReverts(report);
+				return formatScanReport(report);
+			};
+			const command = typeof args.command === "string" ? args.command : "";
+			let result: Awaited<ReturnType<typeof perCall.execute>>;
 			try {
-				const result = await perCall.execute(toolCallId, args, signal, onUpdate, ctx);
-				const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-				const hint = refusalHint(text, session.runner.records.get(toolCallId)?.exitCode ?? 0);
-				if (!hint) return result;
-				return { ...result, content: [...result.content, { type: "text" as const, text: `\n\n${hint}` }] };
+				result = await perCall.execute(toolCallId, args, signal, onUpdate, ctx);
 			} catch (error) {
 				const text = error instanceof Error ? error.message : String(error);
-				const hint = refusalHint(text, session.runner.records.get(toolCallId)?.exitCode ?? 1);
-				throw new Error(hint ? `${text}\n\n${hint}` : text);
+				const extra = [...hintsFor(command, text, session.runner.records.get(toolCallId)?.exitCode ?? 1)];
+				const reverts = scanned();
+				if (reverts) extra.push(reverts);
+				throw new Error([text, ...extra].join("\n\n"));
 			}
+			const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+			const extra = hintsFor(command, text, session.runner.records.get(toolCallId)?.exitCode ?? 0);
+			const reverts = scanned();
+			// A revert denies the command's change to a protected path, so the result reads as an error.
+			if (reverts) throw new Error([text, ...extra, reverts].join("\n\n"));
+			if (extra.length === 0) return result;
+			return {
+				...result,
+				content: [...result.content, ...extra.map((hint) => ({ type: "text" as const, text: `\n\n${hint}` }))],
+			};
 		},
 	});
 
@@ -165,6 +194,14 @@ function userBashOperations(session: SandboxSession, runtime: SandboxRuntime, ct
 					options.onData(data);
 				},
 			});
+			const report = session.runner.records.get(id)?.scan;
+			const reverts = formatScanReport(report);
+			if (report && reverts) {
+				runtime.noticeReverts(report);
+				options.onData(Buffer.from(`\n${reverts}\n`));
+			}
+			const gitHint = gitProtectedHint(command, output, narrow.exitCode);
+			if (gitHint) options.onData(Buffer.from(`\n${gitHint}\n`));
 			if (!refusalHint(output, narrow.exitCode) || !ctx.hasUI || options.signal?.aborted) return narrow;
 			const answer = await ctx.ui.input(
 				"ikeda: the sandbox refused part of this command, which may have had partial effects. Rerun it widened? Enter the paths to make writable, separated by spaces, or leave empty to keep the refusal.",
@@ -180,7 +217,14 @@ function userBashOperations(session: SandboxSession, runtime: SandboxRuntime, ct
 			if (paths.length === 0) return narrow;
 			options.onData(Buffer.from(`\nikeda: rerunning widened with ${paths.join(", ")}\n`));
 			try {
-				return await operationsFor(session, `${id}-widened`, paths).exec(command, cwd, options);
+				const widened = await operationsFor(session, `${id}-widened`, paths).exec(command, cwd, options);
+				const widenedReport = session.runner.records.get(`${id}-widened`)?.scan;
+				const widenedReverts = formatScanReport(widenedReport);
+				if (widenedReport && widenedReverts) {
+					runtime.noticeReverts(widenedReport);
+					options.onData(Buffer.from(`\n${widenedReverts}\n`));
+				}
+				return widened;
 			} catch (error) {
 				options.onData(Buffer.from(`ikeda: ${error instanceof Error ? error.message : String(error)}\n`));
 				return narrow;

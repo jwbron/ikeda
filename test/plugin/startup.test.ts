@@ -174,11 +174,11 @@ describe("/ikeda", () => {
 		expect(h.ui.notices[0]).toContain('"kind":"startup","status":"closed"');
 	});
 
-	it("policy shows the effective policy, and restore is a stub", async () => {
+	it("policy shows the effective policy, and restore says there is no quarantine without a sandbox", async () => {
 		const h = await start({});
 		await h.session.prompt("/ikeda policy");
 		await h.session.prompt("/ikeda restore");
 		expect(h.ui.notices[0]).toContain('"mode": "auto"');
-		expect(h.ui.notices[1]).toMatch(/not built yet/);
+		expect(h.ui.notices[1]).toMatch(/no sandbox, so nothing was quarantined/);
 	});
 });

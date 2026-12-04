@@ -11,7 +11,9 @@ import {
 	isProtectedGitPath,
 	isProtectedWorkingTreeName,
 	isProtectedWritePath,
+	MAX_INCLUDE_DEPTH,
 	redirectTarget,
+	trustedHooksPathValues,
 	verifyGitRedirect,
 } from "../../src/paths/gitdirs.ts";
 import type { EntryType } from "../../src/paths/index.ts";
@@ -285,6 +287,12 @@ describe("isProtectedWritePath", () => {
 		expect(isProtectedWritePath("/w/r/lib/.git", "/w/r", ctx, "dir")).toBe(false);
 	});
 
+	it("protects a name right under the root /, whose relative path starts after its single slash", () => {
+		expect(isProtectedWritePath("/.husky/sub", "/", ctx, "dir")).toBe(true);
+		expect(isProtectedWritePath("/.envrc", "/", ctx, "file")).toBe(true);
+		expect(isProtectedWritePath("/husky/sub", "/", ctx, "dir")).toBe(false);
+	});
+
 	it("does not count names above the root", () => {
 		expect(isProtectedWritePath("/h/.claude/projects/p/src/a.ts", "/h/.claude/projects/p", ctx, "file")).toBe(false);
 	});
@@ -449,6 +457,145 @@ describe("hooksPathOf and effectiveHooksPaths", () => {
 		expect(() => effectiveHooksPaths(["[core]\n\thooksPath = a\n"], options, loop)).toThrow(/symlinks/);
 		const failing = memoryFs(["/w/r/"], new Map([["/w/r", "EACCES"]]));
 		expect(() => effectiveHooksPaths(["[core]\n\thooksPath = hooks\n"], options, failing)).toThrow(/EACCES/);
+	});
+});
+
+describe("trustedHooksPathValues", () => {
+	/**
+	 * Config files in memory: a missing one throws ENOENT, as git finds it absent. `links` maps a symlink's path to its
+	 * target, and `dirs` adds directories that hold no config.
+	 */
+	const files = (texts: Record<string, string>, links: Record<string, string> = {}, dirs: string[] = []) => ({
+		...memoryFs([...Object.keys(texts), ...dirs.map((dir) => `${dir}/`)], new Map(), new Map(Object.entries(links))),
+		readFile: (path: string) => {
+			const text = texts[path];
+			if (text === undefined) throw Object.assign(new Error(`no ${path}`), { code: "ENOENT" });
+			return text;
+		},
+	});
+	const trusted = { home: "/h", untrusted: ["/w"], caseInsensitive: false };
+
+	it("follows include.path and every includeIf whatever its condition, from ~/, absolute, and relative paths", () => {
+		const fs = files({
+			"/etc/gitconfig": "[core]\n\thooksPath = /etc/hooks\n",
+			"/h/.gitconfig": '[include]\n\tpath = ~/.gitconfig.local\n[includeIf "gitdir:/w/oss/"]\n\tpath = oss.cfg\n',
+			"/h/.gitconfig.local": "[core]\n\thooksPath = ~/hooks\n[include]\n\tpath = /opt/shared.cfg\n",
+			"/h/oss.cfg": "[core]\n\thooksPath = .githooks\n",
+			"/opt/shared.cfg": "[user]\n\tname = x\n",
+		});
+		expect(trustedHooksPathValues(["/etc/gitconfig", "/h/.gitconfig", "/h/missing"], fs, trusted)).toEqual([
+			"/etc/hooks",
+			"~/hooks",
+			".githooks",
+		]);
+	});
+
+	it("throws on a config file or include where commands may write", () => {
+		expect(() => trustedHooksPathValues(["/w/repo/.gitconfig"], files({}), trusted)).toThrow(/cannot trust/);
+		const fs = files({ "/h/.gitconfig": "[include]\n\tpath = /w/repo/shared.cfg\n" });
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], fs, trusted)).toThrow(/cannot trust/);
+	});
+
+	it("resolves a symlinked config or include before checking it, and throws when it resolves where commands may write", () => {
+		const include = files(
+			{ "/h/.gitconfig": "[include]\n\tpath = ~/linked.cfg\n", "/w/repo/shared.cfg": "[core]\n\thooksPath = /x\n" },
+			{ "/h/linked.cfg": "/w/repo/shared.cfg" },
+		);
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], include, trusted)).toThrow(
+			/\/h\/linked\.cfg, which resolves to \/w\/repo\/shared\.cfg, where a command may write/,
+		);
+		const top = files({ "/w/dots/gitconfig": "[user]\n\tname = x\n" }, { "/h/.gitconfig": "/w/dots/gitconfig" });
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], top, trusted)).toThrow(/cannot trust/);
+		// A link resolving outside the writable roots is read from its target.
+		const safe = files(
+			{ "/h/.gitconfig": "[include]\n\tpath = ~/linked.cfg\n", "/opt/real.cfg": "[core]\n\thooksPath = /opt/hooks\n" },
+			{ "/h/linked.cfg": "/opt/real.cfg" },
+		);
+		expect(trustedHooksPathValues(["/h/.gitconfig"], safe, trusted)).toEqual(["/opt/hooks"]);
+	});
+
+	it("resolves a .. after a symlink in an include from the symlink's target, as the kernel does when git opens it", () => {
+		// ~/link/../shared.cfg: the kernel goes to /opt/conf/sub, then up to /opt/conf. Folding first would read ~/shared.cfg.
+		const physical = files(
+			{
+				"/h/.gitconfig": "[include]\n\tpath = link/../shared.cfg\n",
+				"/opt/conf/shared.cfg": "[core]\n\thooksPath = /opt/hooks\n",
+				"/h/shared.cfg": "[core]\n\thooksPath = /h/lexical-hooks\n",
+			},
+			{ "/h/link": "/opt/conf/sub" },
+			["/opt/conf/sub"],
+		);
+		expect(trustedHooksPathValues(["/h/.gitconfig"], physical, trusted)).toEqual(["/opt/hooks"]);
+		// The same include, where the symlink's target lies where commands may write: the lexical path looks trusted.
+		const planted = files(
+			{
+				"/h/.gitconfig": "[include]\n\tpath = link/../shared.cfg\n",
+				"/w/repo/shared.cfg": "[core]\n\thooksPath = /x\n",
+				"/h/shared.cfg": "[user]\n\tname = x\n",
+			},
+			{ "/h/link": "/w/repo/sub" },
+			["/w/repo/sub"],
+		);
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], planted, trusted)).toThrow(
+			/link\/\.\.\/shared\.cfg, which resolves to \/w\/repo\/shared\.cfg, where a command may write/,
+		);
+		// A walk that passes through a writable root on its way out, where a command could retarget what it passes.
+		const through = files(
+			{ "/h/.gitconfig": "[include]\n\tpath = /w/repo/sub/../../../opt/x.cfg\n", "/opt/x.cfg": "[user]\n" },
+			{},
+			["/w/repo/sub"],
+		);
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], through, trusted)).toThrow(/goes through \/w, where/);
+	});
+
+	it("reads nothing from an include through a missing directory, which the kernel never folds away", () => {
+		// ~/missing/../other.cfg: git's open fails with ENOENT at ~/missing, so ~/other.cfg is not read.
+		const fs = files({
+			"/h/.gitconfig": "[include]\n\tpath = missing/../other.cfg\n[core]\n\thooksPath = /etc/hooks\n",
+			"/h/other.cfg": "[core]\n\thooksPath = /h/lexical-hooks\n",
+		});
+		expect(trustedHooksPathValues(["/h/.gitconfig"], fs, trusted)).toEqual(["/etc/hooks"]);
+		// Through a file instead of a directory, git's open fails with ENOTDIR.
+		const notDir = files({
+			"/h/.gitconfig": "[include]\n\tpath = other.cfg/../other.cfg\n",
+			"/h/other.cfg": "[core]\n\thooksPath = /h/lexical-hooks\n",
+		});
+		expect(trustedHooksPathValues(["/h/.gitconfig"], notDir, trusted)).toEqual([]);
+		// A trailing / or /. asks for a directory, so a regular file there fails with ENOTDIR too.
+		for (const include of ["other.cfg/", "other.cfg/."]) {
+			const trailing = files({
+				"/h/.gitconfig": `[include]\n\tpath = ${include}\n`,
+				"/h/other.cfg": "[core]\n\thooksPath = /h/lexical-hooks\n",
+			});
+			expect(trustedHooksPathValues(["/h/.gitconfig"], trailing, trusted)).toEqual([]);
+			// The same trailing / or /. in a symlink's target asks for a directory too.
+			const linked = files(
+				{
+					"/h/.gitconfig": "[include]\n\tpath = linked.cfg\n",
+					"/h/other.cfg": "[core]\n\thooksPath = /h/lexical-hooks\n",
+				},
+				{ "/h/linked.cfg": include },
+			);
+			expect(trustedHooksPathValues(["/h/.gitconfig"], linked, trusted)).toEqual([]);
+		}
+		// A missing directory where commands may write still throws: a command could make it.
+		const planted = files({ "/h/.gitconfig": "[include]\n\tpath = /w/missing/../../h/other.cfg\n" });
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], planted, trusted)).toThrow(/goes through \/w, where/);
+	});
+
+	it("throws on an include it cannot resolve, and on includes deeper than git follows", () => {
+		const other = files({ "/h/.gitconfig": "[include]\n\tpath = ~other/cfg\n" });
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], other, trusted)).toThrow(/cannot follow/);
+		const loop = files({ "/h/.gitconfig": "[include]\n\tpath = ~/.gitconfig\n" });
+		expect(() => trustedHooksPathValues(["/h/.gitconfig"], loop, trusted)).toThrow(
+			new RegExp(`deeper than ${MAX_INCLUDE_DEPTH}`),
+		);
+	});
+
+	it("gives every inherited value to effectiveHooksPaths when the repository sets none, and none when it does", () => {
+		const options = { worktree: "/w/r", gitDir: "/w/r/.git", home: "/h", inherited: ["/etc/hooks", "~/hooks"] };
+		expect(effectiveHooksPaths(["[user]\n\tname = x\n"], options, noLinks)).toEqual(["/etc/hooks", "/h/hooks"]);
+		expect(effectiveHooksPaths(["[core]\n\thooksPath = /own\n"], options, noLinks)).toEqual(["/own"]);
 	});
 });
 

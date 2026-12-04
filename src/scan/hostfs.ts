@@ -31,7 +31,15 @@
 // with one link is renamed. A file with more than one link, or one on another file system than the quarantine
 // (EXDEV), is copied (at most `maxBytes`) from its verified descriptor into a new file the slot did not hold, which is
 // synced and closed, and only then is the source name unlinked, so the quarantine never shares an inode with a file
-// outside it. A directory, a symlink, or anything else moves only by rename, and EXDEV refuses it.
+// outside it. A directory, a symlink, or anything else moves only by rename, and EXDEV refuses it. Before a directory
+// moves, its tree is walked without following a symlink, and each regular file in it with more than one link is
+// replaced in place by an independent copy (at most `maxBytes` in all, and `MAX_QUARANTINE_TREE_ENTRIES` entries), so
+// no hard link left outside the quarantine shares an inode with what it holds.
+//
+// A creation (`safeCreateNew`, for `/ikeda restore`) never replaces anything: a file is opened with O_CREAT and O_EXCL
+// relative to its verified parent, and a directory is built under a temporary name in the same parent and renamed into
+// place only while nothing is at its name (a rename never replaces a regular file or a non-empty directory). What a
+// failed creation made is removed, so a retry finds the name free.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -41,6 +49,9 @@ const { O_RDONLY, O_WRONLY, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_CREAT, O_EXCL
 
 /** The largest file `safeReadFile` reads and `safeMoveToQuarantine` copies, unless the caller gives another. */
 export const MAX_SAFE_READ_BYTES = 16 * 1024 * 1024;
+
+/** The most entries `safeMoveToQuarantine` walks in a directory it moves, to copy out its hard-linked files. */
+export const MAX_QUARANTINE_TREE_ENTRIES = 100_000;
 
 const COPY_CHUNK_BYTES = 64 * 1024;
 
@@ -103,6 +114,11 @@ function unlinkIn(dirFd: number, name: string, directory: boolean): void {
 function renameIn(fromFd: number, fromName: string, toFd: number, toName: string): void {
 	if (!onDarwin()) fs.renameSync(procPath(fromFd, fromName), procPath(toFd, toName));
 	else macosOpenAt().renameAt(fromFd, fromName, toFd, toName);
+}
+
+/** The names in the directory open at `dirFd`. */
+function listIn(dirFd: number): string[] {
+	return onDarwin() ? macosOpenAt().readdirAt(dirFd) : fs.readdirSync(procPath(dirFd, "."));
 }
 
 /** Removes an entry after a failed operation, keeping the operation's own error as the one reported. */
@@ -373,6 +389,20 @@ export function safeWriteFile(root: string, relPath: string, bytes: Uint8Array, 
 	});
 }
 
+/**
+ * Makes the directory `relPath` below `root` with `mode`, relative to its verified parent. A directory already there is
+ * left as it is, and anything else there (a symlink included) is refused. The parent must exist.
+ */
+export function safeMakeDir(root: string, relPath: string, mode = 0o755): void {
+	withParent(root, relPath, (parent) => {
+		const existing = lstatIn(parent.fd, parent.path, parent.name);
+		if (existing?.isSymbolicLink()) throw new HostFsRefused(`${parent.display} is a symlink`);
+		if (existing !== undefined && !existing.isDirectory())
+			throw new HostFsRefused(`${parent.display} is not a directory`);
+		if (existing === undefined) mkdirIn(parent.fd, parent.name, mode & 0o777);
+	});
+}
+
 /** Removes the file, symlink (as a link), or empty directory at `relPath` below `root`. */
 export function safeRemove(root: string, relPath: string): void {
 	withParent(root, relPath, (parent) => {
@@ -463,8 +493,82 @@ function quarantineRegularFile(parent: Parent, slot: Slot, maxBytes: number): vo
 }
 
 export interface SafeQuarantineOptions {
-	/** The largest file copied when a rename cannot move it, in bytes. Defaults to `MAX_SAFE_READ_BYTES`. */
+	/**
+	 * The largest file copied when a rename cannot move it, and the most bytes copied out of a directory's hard-linked
+	 * files, in bytes. Defaults to `MAX_SAFE_READ_BYTES`.
+	 */
 	maxBytes?: number;
+	/** The most entries walked in a directory. Defaults to `MAX_QUARANTINE_TREE_ENTRIES`. */
+	maxEntries?: number;
+}
+
+/** What is left of the limits on the copies one directory's quarantine makes. */
+interface TreeBudget {
+	bytes: number;
+	entries: number;
+}
+
+/**
+ * Replaces the regular file `name` (open as a directory entry under `dirFd`) with an independent copy when it has more
+ * than one link: the bytes go to a new file beside it, which is synced and renamed over the name, so the other links
+ * keep the old inode. The copy counts against `budget`.
+ */
+function isolateLinkedFile(dirFd: number, dirPath: string, name: string, display: string, budget: TreeBudget): void {
+	const parent: Parent = { fd: dirFd, path: dirPath, name, display };
+	const { fd, stat } = openRegularIn(parent, O_RDONLY);
+	try {
+		if (stat.nlink <= 1n) return;
+		if (stat.size > BigInt(budget.bytes))
+			throw new HostFsRefused(`${display} has hard links and holds more than the ${budget.bytes} bytes left to copy`);
+		const temp = tempName();
+		let tempFd: number | undefined = openIn(dirFd, temp, O_WRONLY | O_CREAT | O_EXCL, 0o600);
+		let placed = false;
+		try {
+			const out = tempFd;
+			let copied = 0;
+			readChunks(fd, budget.bytes, display, (chunk) => {
+				writeAll(out, chunk);
+				copied += chunk.length;
+			});
+			fs.fchmodSync(out, Number(stat.mode & 0o777n));
+			fs.fsyncSync(out);
+			tempFd = undefined;
+			fs.closeSync(out);
+			const now = lstatIn(dirFd, dirPath, name);
+			if (now === undefined || !sameFile(now, stat))
+				throw new HostFsRefused(`${display} changed while it was copied out of its hard links`);
+			renameIn(dirFd, temp, dirFd, name);
+			placed = true;
+			budget.bytes -= copied;
+		} finally {
+			if (tempFd !== undefined) closeQuietly(tempFd);
+			if (!placed) removeQuietly(dirFd, temp, false);
+		}
+	} finally {
+		closeQuietly(fd);
+	}
+}
+
+/**
+ * Walks the directory open at `dirFd` (at `dirPath`) without following a symlink, and replaces every regular file in
+ * it with more than one link by an independent copy (`isolateLinkedFile`). Refuses a tree past the budget's entries.
+ */
+function isolateHardLinks(dirFd: number, dirPath: string, display: string, budget: TreeBudget): void {
+	for (const name of listIn(dirFd)) {
+		budget.entries -= 1;
+		if (budget.entries < 0) throw new HostFsRefused(`${display} holds more entries than ikeda walks to quarantine it`);
+		const here = path.join(dirPath, name);
+		const stat = lstatIn(dirFd, dirPath, name);
+		if (stat === undefined) continue;
+		if (stat.isDirectory()) {
+			const childFd = openChildDir(dirFd, dirPath, name, here);
+			try {
+				isolateHardLinks(childFd, here, here, budget);
+			} finally {
+				closeQuietly(childFd);
+			}
+		} else if (stat.isFile() && stat.nlink > 1n) isolateLinkedFile(dirFd, dirPath, name, here, budget);
+	}
 }
 
 /**
@@ -484,6 +588,15 @@ export function safeMoveToQuarantine(
 		return withParent(root, relPath, (parent) => {
 			const source = lstatIn(parent.fd, parent.path, parent.name);
 			if (source === undefined) throw noEntry(parent.display, "rename");
+			if (source.isDirectory()) {
+				const dirFd = openChildDir(parent.fd, parent.path, parent.name, parent.display);
+				try {
+					const budget = { bytes: maxBytes, entries: options.maxEntries ?? MAX_QUARANTINE_TREE_ENTRIES };
+					isolateHardLinks(dirFd, path.join(parent.path, parent.name), parent.display, budget);
+				} finally {
+					closeQuietly(dirFd);
+				}
+			}
 			const slot = makeSlot(quarantineFd, quarantineDir);
 			let moved = false;
 			try {
@@ -511,4 +624,128 @@ export function safeMoveToQuarantine(
 	} finally {
 		closeQuietly(quarantineFd);
 	}
+}
+
+/** What `safeCreateNew` makes: a regular file, or a directory with what it holds. Modes are permission bits. */
+export type NewEntry =
+	| { type: "file"; mode: number; bytes: () => Uint8Array }
+	| { type: "dir"; mode: number; entries: ReadonlyArray<readonly [string, NewEntry]> };
+
+const somethingThere = (display: string): HostFsRefused =>
+	new HostFsRefused(`something is at ${display} now: move it away first`);
+
+/**
+ * Creates the file `name` in the directory open at `dirFd` with O_CREAT and O_EXCL, so it never replaces anything, and
+ * writes, chmods, and syncs it. A failure after the create removes the file, when it is still the one created.
+ */
+function createFileIn(
+	dirFd: number,
+	dirPath: string,
+	name: string,
+	file: { mode: number; bytes: () => Uint8Array },
+	display: string,
+): void {
+	let fd: number | undefined;
+	try {
+		fd = openIn(dirFd, name, O_WRONLY | O_CREAT | O_EXCL, 0o600);
+	} catch (error) {
+		if (codeOf(error) === "EEXIST") throw somethingThere(display);
+		throw error;
+	}
+	let created: fs.BigIntStats | undefined;
+	try {
+		created = fs.fstatSync(fd, { bigint: true });
+		writeAll(fd, file.bytes());
+		fs.fchmodSync(fd, file.mode & 0o777);
+		fs.fsyncSync(fd);
+		const done = fd;
+		fd = undefined;
+		fs.closeSync(done);
+	} catch (error) {
+		if (fd !== undefined) closeQuietly(fd);
+		// Only the file this call created is removed, which it knows by its fstat.
+		const now = created === undefined ? undefined : lstatIn(dirFd, dirPath, name);
+		if (now !== undefined && created !== undefined && sameFile(now, created)) removeQuietly(dirFd, name, false);
+		throw error;
+	}
+}
+
+/** Fills the new directory open at `dirFd` (at `dirPath`) with `entries`, each made new, and sets its mode last. */
+function fillDir(dirFd: number, dirPath: string, entry: Extract<NewEntry, { type: "dir" }>): void {
+	for (const [name, child] of entry.entries) {
+		if (components(name).length !== 1) throw new HostFsRefused(`${JSON.stringify(name)} is not one path component`);
+		const here = path.join(dirPath, name);
+		if (child.type === "file") {
+			createFileIn(dirFd, dirPath, name, child, here);
+			continue;
+		}
+		mkdirIn(dirFd, name, 0o700);
+		const childFd = openChildDir(dirFd, dirPath, name, here);
+		try {
+			fillDir(childFd, here, child);
+		} finally {
+			closeQuietly(childFd);
+		}
+	}
+	fs.fchmodSync(dirFd, entry.mode & 0o777);
+}
+
+/** Removes `name` in the directory open at `dirFd` and everything under it, never following a symlink. Best effort. */
+function removeTreeQuietly(dirFd: number, dirPath: string, name: string): void {
+	try {
+		const stat = lstatIn(dirFd, dirPath, name);
+		if (stat === undefined) return;
+		if (stat.isDirectory()) {
+			const here = path.join(dirPath, name);
+			const childFd = openChildDir(dirFd, dirPath, name, here);
+			try {
+				fs.fchmodSync(childFd, 0o700);
+				for (const inner of listIn(childFd)) removeTreeQuietly(childFd, here, inner);
+			} finally {
+				closeQuietly(childFd);
+			}
+		}
+		unlinkIn(dirFd, name, stat.isDirectory());
+	} catch {
+		// What could not be removed stays under its temporary name, which blocks nothing.
+	}
+}
+
+/**
+ * Creates `entry` at `relPath` below `root`, never replacing anything there: a file with O_CREAT and O_EXCL, and a
+ * directory built under a temporary name in the same parent, then renamed into place while nothing is at its name.
+ * Throws HostFsRefused when something is there, and removes whatever it made when it fails. The parent must exist.
+ */
+export function safeCreateNew(root: string, relPath: string, entry: NewEntry): void {
+	withParent(root, relPath, (parent) => {
+		if (lstatIn(parent.fd, parent.path, parent.name) !== undefined) throw somethingThere(parent.display);
+		if (entry.type === "file") {
+			createFileIn(parent.fd, parent.path, parent.name, entry, parent.display);
+			return;
+		}
+		const temp = tempName();
+		mkdirIn(parent.fd, temp, 0o700);
+		let placed = false;
+		try {
+			const tempPath = path.join(parent.path, temp);
+			const tempFd = openChildDir(parent.fd, parent.path, temp, tempPath);
+			try {
+				fillDir(tempFd, tempPath, entry);
+			} finally {
+				closeQuietly(tempFd);
+			}
+			if (lstatIn(parent.fd, parent.path, parent.name) !== undefined) throw somethingThere(parent.display);
+			try {
+				renameIn(parent.fd, temp, parent.fd, parent.name);
+			} catch (error) {
+				const code = codeOf(error);
+				if (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR" || code === "EISDIR")
+					throw somethingThere(parent.display);
+				throw error;
+			}
+			placed = true;
+		} finally {
+			if (!placed) removeTreeQuietly(parent.fd, parent.path, temp);
+		}
+	});
 }

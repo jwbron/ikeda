@@ -1,7 +1,8 @@
 // The pi wiring of P2a over a fake backend (docs/plan.md P2a): bash and `!` commands go through the runner and leave a
 // wrap record, a bash result without one closes the session, powershell refuses, a lost SandboxManager closes, a
 // refused `!` command offers a widened rerun, and parallel calls each get their own wrap and one cleanup.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
@@ -75,6 +76,8 @@ describe("an active session", () => {
 		]);
 		expect(backend.cleanups).toBe(6);
 		expect(h.runtime.sandbox()?.ledger.outstanding).toBe(0);
+		// The post-command scan admitted them one at a time and reviewed each on its own.
+		expect(h.runtime.sandbox()?.scan.scans).toBe(5);
 	});
 
 	it("rebuilds the secret-file index at each user turn", async () => {
@@ -322,7 +325,9 @@ describe("user ! commands", () => {
 
 	it("offer a widened rerun after a refusal, audited as user-bash-widen", async () => {
 		const { backend, sandbox } = fakeSandbox();
-		const h = await start({ sandbox, inputs: ["/var/tmp/ikeda-widen-target"] });
+		// A widening names an existing directory by its canonical path.
+		const target = realpathSync(mkdtempSync(join(tmpdir(), "ikeda-widen-target-")));
+		const h = await start({ sandbox, inputs: [target] });
 		const command = 'echo "x: Read-only file system"; exit 1';
 		const answer = await userBash(h, command);
 		const result = await answer?.operations?.exec(command, h.cwd, { onData: () => undefined });
@@ -333,6 +338,7 @@ describe("user ! commands", () => {
 		expect(backend.wraps.filter((id) => id.startsWith("user-"))).toHaveLength(2);
 		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
 		expect(log).toContain('"trigger":"user-bash-widen"');
+		rmSync(target, { recursive: true, force: true });
 	});
 
 	it("keep the refusal when the human gives no paths, and refuse a widening to /", async () => {

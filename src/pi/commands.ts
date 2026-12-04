@@ -1,5 +1,6 @@
-// The /ikeda command: doctor, log, mode, policy, restore. Each works whatever the session state. In P1 `restore` is
-// a stub (P3a fills it), and doctor reports what P1 can check.
+// The /ikeda command: doctor, log, mode, policy, restore. Each works whatever the session state, and doctor reports
+// what P1 can check. `restore` lists the post-command scan's quarantine, or puts one entry back (P3a, `scan/scan.ts`):
+// only the human runs it, since the scan cannot tell the agent's write from the human's own.
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { pinnedPiPath } from "../paths/state.ts";
 import { policyPaths } from "../policy/load.ts";
@@ -62,8 +63,33 @@ async function policy(_args: string, runtime: Runtime): Promise<string> {
 	return `policy files: ${files}\neffective policy:\n${JSON.stringify(startup.policy.effective, null, 2)}`;
 }
 
-async function restore(): Promise<string> {
-	return "restore is not built yet (it arrives with the protected-name scan in P3a)";
+async function restore(args: string, runtime: Runtime): Promise<string> {
+	await runtime.ready;
+	const quarantine = runtime.quarantine();
+	if (!quarantine) return "restore: this session has no sandbox, so nothing was quarantined";
+	const id = args.trim();
+	if (!id) {
+		const entries = quarantine.list();
+		if (entries.length === 0) return "restore: the quarantine of this session is empty";
+		return [
+			"quarantined by the post-command scan (restore one with /ikeda restore <id>):",
+			...entries.map(
+				(entry) =>
+					`${entry.id}  ${entry.time}  ${entry.original}  ${entry.reason}${entry.restored ? "  (restored)" : ""}`,
+			),
+		].join("\n");
+	}
+	try {
+		const left = await quarantine.restore(id);
+		const entry = quarantine.list().find((candidate) => candidate.id === id);
+		runtime.audit("quarantine_restore", { id, path: entry?.original ?? null, by: "human" });
+		return [
+			`restored ${entry?.original ?? id} from the quarantine`,
+			...left.map((path) => `left in the quarantine (a symlink, which ikeda does not restore): ${path}`),
+		].join("\n");
+	} catch (error) {
+		return `restore ${id} failed: ${error instanceof Error ? error.message : String(error)}`;
+	}
 }
 
 const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = { doctor, log, mode, policy, restore };

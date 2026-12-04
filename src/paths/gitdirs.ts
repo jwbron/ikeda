@@ -14,7 +14,10 @@
 // `verifyGitRedirect`, which walks the path as written from `/` without following any symlink, so neither a symlink in
 // the target nor a `..` after one can leave the repository. `checkRedirectLexical` is a pre-check on the text only.
 //
-// The effective `core.hooksPath` refuses any config holding an include, which ikeda does not follow, and a relative
+// The effective `core.hooksPath` refuses a repository config holding an include, which ikeda does not follow there.
+// The system and global configs are read with every include followed, each path resolved one component at a time as
+// the kernel does when git opens it, never folded first (`trustedHooksPathValues`), and since an
+// `includeIf` condition is not evaluated, each value they set counts when the repository sets none. A relative
 // value names two directories: the working tree's root, where most hooks run, and the git directory, where
 // receive-side hooks run, and the caller protects both. Each is given twice: folded lexically, and resolved on the file
 // system one component at a time from `/`, following each symlink and taking a `..` after one from its target, as the
@@ -144,6 +147,9 @@ export function findGitDirs(root: string, fs: GitDirFs, options: FindGitDirsOpti
 
 const foldedSet = (names: readonly string[], ci: boolean) => new Set(names.map((name) => fold(name, ci)));
 
+/** The part of `inner` below `outer` (both without trailing slashes, `inner` strictly inside), `/` as `outer` included. */
+const below = (inner: string, outer: string): string => inner.slice(outer === "/" ? 1 : outer.length + 1);
+
 /**
  * Whether `path` is a protected entry of a git directory in `gitDirs` (every git directory under the writable roots):
  * `hooks`, `config.worktree`, `commondir`, `worktrees/<n>/{config.worktree,commondir,gitdir}`,
@@ -159,8 +165,7 @@ export function isProtectedGitPath(path: string, gitDirs: readonly string[], cas
 	const inside = (inner: string, outer: string) => withinDeny(inner, outer, ci) && fold(inner, ci) !== fold(outer, ci);
 	for (const gitDir of gitDirs) {
 		if (!inside(path, gitDir)) continue;
-		const parts = trimTrailingSlashes(path)
-			.slice(trimTrailingSlashes(gitDir).length + 1)
+		const parts = below(trimTrailingSlashes(path), trimTrailingSlashes(gitDir))
 			.split("/")
 			.map((part) => fold(part, ci));
 		const [first = "", name = "", entry = ""] = parts;
@@ -201,7 +206,7 @@ export function isProtectedWritePath(path: string, root: string, ctx: ProtectedC
 	const top = trimTrailingSlashes(root);
 	const inner = trimTrailingSlashes(path);
 	if (!withinDeny(inner, top, ci) || fold(inner, ci) === fold(top, ci)) return false;
-	const parts = inner.slice(top.length + 1).split("/");
+	const parts = below(inner, top).split("/");
 	if (parts.some((part) => isProtectedWorkingTreeName(part, ci))) return true;
 	const last = parts[parts.length - 1] ?? "";
 	return fold(last, ci) === ".git" && type !== "dir";
@@ -229,6 +234,87 @@ export interface HooksPathOptions {
 	/** The git directory, where git runs receive-side hooks (and every hook of a bare repository). */
 	gitDir: string;
 	home: string;
+	/**
+	 * Every `core.hooksPath` value the system and global configs set (`trustedHooksPathValues`), each taken as effective
+	 * when `configs` set none, since a conditional include there may decide which one git takes.
+	 */
+	inherited?: readonly string[];
+}
+
+/** The file system `trustedHooksPathValues` reads config files with, and resolves their paths through (`HooksPathFs`). */
+export interface TrustedConfigFs extends HooksPathFs {
+	/** A file's text. Throws an error with the code ENOENT when it does not exist. */
+	readFile(path: string): string;
+}
+
+export interface TrustedConfigOptions {
+	home: string;
+	/** Where a command may write (the writable roots): a config file there is not trusted. */
+	untrusted: readonly string[];
+	caseInsensitive: boolean;
+}
+
+/** The deepest chain of includes git follows. */
+export const MAX_INCLUDE_DEPTH = 10;
+
+/**
+ * Every `core.hooksPath` value the system and global config `files` set, in order, with every include followed:
+ * `include.path` and `includeIf.<condition>.path` whatever the condition, so the values are all git could take. As git
+ * does, a missing file adds nothing, `~/` is the home directory, and a relative include is relative to the directory of
+ * the file holding it as git names that file, components kept in their written order. Each path is resolved as the
+ * kernel resolves it when git opens it (`openablePath`: symlinks followed one component at a time, a `..` after one taken
+ * from its target, never folded first, and a missing component before the last opening nothing), and only then checked
+ * and read, from where it resolves. Throws, so the caller
+ * fails closed, on a path whose walk enters `untrusted` anywhere or that resolves there (a command could write what it
+ * sets, or retarget a component it passes through), an include naming another user's home (`~user/`) or git's install
+ * prefix (`%(prefix)/`), includes deeper than `MAX_INCLUDE_DEPTH`, a file that does not parse, and any read error but
+ * ENOENT.
+ */
+export function trustedHooksPathValues(
+	files: readonly string[],
+	fs: TrustedConfigFs,
+	options: TrustedConfigOptions,
+): string[] {
+	const values: string[] = [];
+	const read = (file: string, depth: number): void => {
+		if (depth > MAX_INCLUDE_DEPTH)
+			throw new Error(`ikeda cannot follow git config includes deeper than ${MAX_INCLUDE_DEPTH}, at ${file}`);
+		const visited: string[] = [];
+		const real = openablePath(file, fs, (here) => visited.push(here));
+		for (const path of real === undefined ? visited : [real, ...visited])
+			if (options.untrusted.some((root) => withinDeny(path, root, options.caseInsensitive)))
+				throw new Error(
+					`ikeda cannot trust the git config ${file}, which ${path === file ? "lies" : path === real ? `resolves to ${path},` : `goes through ${path},`} where a command may write`,
+				);
+		// git opens nothing there, as for a missing file.
+		if (real === undefined) return;
+		let text: string;
+		try {
+			text = fs.readFile(real);
+		} catch (error) {
+			if (isNoEntry(error)) return;
+			throw error;
+		}
+		for (const entry of parseGitConfig(text)) {
+			if (isIncludeDirective(entry)) {
+				if (entry.value === null) continue;
+				read(includeTarget(entry.value, file, options.home), depth + 1);
+			} else if (entry.name === "core.hookspath" && entry.value !== null) values.push(entry.value);
+		}
+	};
+	for (const file of files) read(file, 0);
+	return values;
+}
+
+/**
+ * The path an include in `file` names, as git builds it before opening it: `~` expanded, a relative value appended to the
+ * directory of `file` as written. Nothing is folded, so a `..` after a symlink is left for `openablePath`.
+ */
+function includeTarget(value: string, file: string, home: string): string {
+	if (value === "~" || value.startsWith("~/")) return `${home}${value.slice(1)}`;
+	if (value.startsWith("~") || value.startsWith("%(prefix)/"))
+		throw new Error(`ikeda cannot follow the git config include ${JSON.stringify(value)} in ${file}`);
+	return value.startsWith("/") ? value : `${posix.dirname(file)}/${value}`;
 }
 
 /** The file system `effectiveHooksPaths` resolves symlinks with, injected so tests can give it a tree in memory. */
@@ -245,15 +331,23 @@ const MAX_SYMLINKS = 40;
 /**
  * Where the kernel would take an absolute path, as written (`..` not folded): walked from `/` one component at a time
  * with `lstat`, a symlink replaced by its target (relative to the directory holding it) and a `..` stepping back from
- * where the walk is. From the first component that is missing or not a directory on, nothing on the file system can be
- * followed, and the rest is folded lexically. More than `MAX_SYMLINKS` symlinks throw, and so does any file system error
- * but ENOENT.
+ * where the walk is. The walk stops at the first component that is missing or not a directory, and `rest` holds the
+ * components after it, and `dir` says whether the walk ended on a directory. `mustBeDir` says whether the path ends in
+ * `/` or `/.`, as written or through a symlink target expanded last (`linked.cfg -> other.cfg/.`), so the kernel asks
+ * for a directory there. More than `MAX_SYMLINKS` symlinks throw, and so does any file system error but ENOENT. `visit`
+ * is called with every path the walk looks up, in order.
  */
-function physicalPath(path: string, fs: HooksPathFs): string {
+function walkPhysical(
+	path: string,
+	fs: HooksPathFs,
+	visit?: (here: string) => void,
+): { walked: string; rest: string[]; dir: boolean; mustBeDir: boolean } {
 	if (!path.startsWith("/")) throw new Error(`ikeda cannot resolve ${path}: it is not absolute`);
 	const split = (text: string) => text.split("/").filter((part) => part !== "" && part !== ".");
 	const pending = split(path).reverse();
 	const walked: string[] = [];
+	const endsInDir = (text: string) => text.endsWith("/") || text.endsWith("/.");
+	let mustBeDir = endsInDir(path);
 	let links = 0;
 	while (pending.length > 0) {
 		const part = pending.pop() as string;
@@ -262,6 +356,7 @@ function physicalPath(path: string, fs: HooksPathFs): string {
 			continue;
 		}
 		const here = `/${[...walked, part].join("/")}`;
+		visit?.(here);
 		let type: EntryType;
 		try {
 			type = fs.lstatType(here);
@@ -274,28 +369,57 @@ function physicalPath(path: string, fs: HooksPathFs): string {
 			if (links > MAX_SYMLINKS) throw new Error(`ikeda cannot resolve ${path}: more than ${MAX_SYMLINKS} symlinks`);
 			const target = fs.readlink(here);
 			if (target.startsWith("/")) walked.length = 0;
+			if (pending.length === 0 && endsInDir(target)) mustBeDir = true;
 			pending.push(...split(target).reverse());
 			continue;
 		}
 		walked.push(part);
-		if (type !== "dir") return posix.resolve(`/${walked.join("/")}`, ...pending.reverse());
+		if (type !== "dir") return { walked: `/${walked.join("/")}`, rest: pending.reverse(), dir: false, mustBeDir };
 	}
-	return `/${walked.join("/")}`;
+	return { walked: `/${walked.join("/")}`, rest: [], dir: true, mustBeDir };
+}
+
+/**
+ * Where the kernel would take an absolute path (`walkPhysical`), for a hooks directory that may not exist yet: from the
+ * first component that is missing or not a directory on, nothing on the file system can be followed, and the rest is
+ * folded lexically.
+ */
+export function physicalPath(path: string, fs: HooksPathFs): string {
+	const { walked, rest } = walkPhysical(path, fs);
+	return rest.length === 0 ? walked : posix.resolve(walked, ...rest);
+}
+
+/**
+ * Where the kernel would take an absolute path (`walkPhysical`) when git opens it, or undefined when the open would fail
+ * with ENOENT or ENOTDIR: a component before the last that is missing or not a directory, which the kernel never folds
+ * away (`missing/../other.cfg` opens nothing), or a path ending in `/` or `/.` whose target is not a directory
+ * (`other.cfg/` opens nothing), as written or through a symlink's target (`linked.cfg -> other.cfg/.`).
+ */
+function openablePath(path: string, fs: HooksPathFs, visit: (here: string) => void): string | undefined {
+	const { walked, rest, dir, mustBeDir } = walkPhysical(path, fs, visit);
+	if (rest.length > 0) return undefined;
+	return dir || !mustBeDir ? walked : undefined;
 }
 
 /**
  * The directories the effective `core.hooksPath` names, from config texts in git's reading order (system, global,
- * repository, `config.worktree`), absolute, or none when no config sets it. As git does, `~/` is the home directory, a
- * relative value is relative to where a hook runs, and an empty one is that directory itself. Since hooks run in the
- * working tree's root and receive-side hooks in the git directory, a relative or empty value gives both. Each
- * directory comes lexically normalized and resolved through `fs` (`physicalPath`), once when the two agree. A value
- * naming another user's home (`~user/`) or git's install prefix (`%(prefix)/`), a config holding an include, and one
- * that does not parse throw, so the caller fails closed.
+ * repository, `config.worktree`), absolute, or none when no config sets it. When `configs` set none, every value in
+ * `options.inherited` counts. As git does, `~/` is the home directory, a relative value is relative to where a hook
+ * runs, and an empty one is that directory itself. Since hooks run in the working tree's root and receive-side hooks in
+ * the git directory, a relative or empty value gives both. Each directory comes lexically normalized and resolved
+ * through `fs` (`physicalPath`), once when the two agree. A value naming another user's home (`~user/`) or git's
+ * install prefix (`%(prefix)/`), a config holding an include, and one that does not parse throw, so the caller fails
+ * closed.
  */
 export function effectiveHooksPaths(configs: readonly string[], options: HooksPathOptions, fs: HooksPathFs): string[] {
 	let value: string | undefined;
 	for (const text of configs) value = hooksPathOf(text) ?? value;
-	if (value === undefined) return [];
+	const values = value === undefined ? (options.inherited ?? []) : [value];
+	return [...new Set(values.flatMap((one) => hooksPathDirs(one, options, fs)))];
+}
+
+/** The directories one `core.hooksPath` value names, lexical and resolved (`effectiveHooksPaths`). */
+function hooksPathDirs(value: string, options: HooksPathOptions, fs: HooksPathFs): string[] {
 	let written: string[];
 	if (value === "~" || value.startsWith("~/")) written = [`${options.home}/${value.slice(1)}`];
 	else if (value.startsWith("~") || value.startsWith("%(prefix)/"))

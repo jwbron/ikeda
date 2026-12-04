@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { type LocalExec, type RunnerDeps, SandboxRunner } from "../../src/sandbox/bash.ts";
 import { runCanary } from "../../src/sandbox/canary.ts";
 import { createCleanupLedger } from "../../src/sandbox/cleanup.ts";
-import type { Profile } from "../../src/sandbox/profiles.ts";
+import { type Profile, ProfileError } from "../../src/sandbox/profiles.ts";
 import type { SandboxBackend } from "../../src/sandbox/srt.ts";
 
 const profile: Profile = {
@@ -35,6 +35,9 @@ function fixture(
 		killed?: boolean;
 		killTree?: RunnerDeps["killTree"];
 		profile?: RunnerDeps["profile"];
+		scan?: RunnerDeps["scan"];
+		validateWidening?: RunnerDeps["validateWidening"];
+		isDirectory?: RunnerDeps["isDirectory"];
 	} = {},
 ): Fixture {
 	let cleanups = 0;
@@ -57,6 +60,7 @@ function fixture(
 		backend,
 		ledger,
 		localExec: exec,
+		validateWidening: over.validateWidening ?? (async (widen) => [...widen]),
 		profile: over.profile ?? (async () => profile),
 		env: (marker) => {
 			const env = { PATH: "/bin", IKEDA_SANDBOX_MARKER: marker };
@@ -67,6 +71,9 @@ function fixture(
 		close: (reason) => closes.push(reason),
 		audit: (kind, data) => audits.push({ kind, data }),
 		srtSetNames: (wrapped) => (wrapped.includes("--setenv HTTP_PROXY") ? ["HTTP_PROXY"] : []),
+		...(over.scan ? { scan: over.scan } : {}),
+		// The tests' working directories are not on disk.
+		isDirectory: over.isDirectory ?? (() => true),
 	};
 	return {
 		runner: new SandboxRunner(deps),
@@ -233,6 +240,132 @@ describe("a closed runner", () => {
 		f.runner.close();
 		await expect(f.runner.exec("late", "x", "/p", opts)).rejects.toThrow(/session is closed/);
 		expect(profiles).toBe(0);
+	});
+});
+
+describe("the post-command scan around a command", () => {
+	/** A scan that records what the runner asked of it. */
+	const recordingScan = () => {
+		const calls: string[] = [];
+		const scan: NonNullable<RunnerDeps["scan"]> = {
+			begin: async (id) => {
+				calls.push(`begin ${id}`);
+			},
+			covered: (id) => {
+				calls.push(`covered ${id}`);
+			},
+			end: async (id, clean) => {
+				calls.push(`end ${id} ${clean}`);
+				return { reverts: [], kept: [] };
+			},
+			cancel: (id) => {
+				calls.push(`cancel ${id}`);
+			},
+		};
+		return { scan, calls };
+	};
+
+	it("lets the next command in without a review when the profile or the wrap failed before the command ran", async () => {
+		const refused = recordingScan();
+		const f = fixture(async () => ({ exitCode: 0 }), {
+			scan: refused.scan,
+			profile: async () => {
+				throw new ProfileError("a widened profile may not add /x");
+			},
+		});
+		await expect(f.runner.exec("p", "x", "/p", opts, "widened", ["/x"])).rejects.toThrow(/may not add/);
+		expect(refused.calls).toEqual(["begin p", "cancel p"]);
+		const unwrapped = recordingScan();
+		const g = fixture(async () => ({ exitCode: 0 }), {
+			scan: unwrapped.scan,
+			wrap: async () => {
+				throw new Error("bwrap failed");
+			},
+		});
+		await expect(g.runner.exec("w", "x", "/p", opts)).rejects.toThrow("bwrap failed");
+		expect(unwrapped.calls).toEqual(["begin w", "covered w", "cancel w"]);
+	});
+
+	it("reviews a command that was handed to the shell, also when it failed", async () => {
+		const ran = recordingScan();
+		const f = fixture(
+			async () => {
+				throw new Error("spawn failed");
+			},
+			{ scan: ran.scan },
+		);
+		await expect(f.runner.exec("r", "x", "/p", opts)).rejects.toThrow("spawn failed");
+		expect(ran.calls).toEqual(["begin r", "covered r", "end r true"]);
+	});
+
+	it("lets the next command in without a review when its working directory is missing before it is handed over", async () => {
+		const missing = recordingScan();
+		let execs = 0;
+		const f = fixture(
+			async () => {
+				execs++;
+				return { exitCode: 0 };
+			},
+			{ scan: missing.scan, isDirectory: (path) => path !== "/gone" },
+		);
+		await expect(f.runner.exec("m", "x", "/gone", opts)).rejects.toThrow(/Working directory does not exist: \/gone/);
+		expect(execs).toBe(0);
+		expect(missing.calls).toEqual(["begin m", "covered m", "cancel m"]);
+		// The wrap counted, and its count went back.
+		expect(f.cleanups()).toBe(1);
+		expect(f.closes).toEqual([]);
+		// One that pi's exec refuses after the runner's check passed may have come after a spawn, so it is reviewed.
+		const raced = recordingScan();
+		const g = fixture(
+			async (_command, cwd) => {
+				throw new Error(`Working directory does not exist: ${cwd}`);
+			},
+			{ scan: raced.scan },
+		);
+		await expect(g.runner.exec("r", "x", "/p", opts)).rejects.toThrow(/Working directory does not exist/);
+		expect(raced.calls).toEqual(["begin r", "covered r", "end r true"]);
+	});
+
+	it("checks a widening once and hands exactly the checked paths to the snapshot and the profile", async () => {
+		const begun: Array<readonly string[] | undefined> = [];
+		const profiled: Array<readonly string[] | undefined> = [];
+		const scan = recordingScan().scan;
+		let checks = 0;
+		const f = fixture(async () => ({ exitCode: 0 }), {
+			scan: {
+				...scan,
+				begin: async (id, widen) => {
+					begun.push(widen);
+					return scan.begin(id, widen);
+				},
+			},
+			validateWidening: async (widen) => {
+				checks++;
+				return widen.map((path) => path.replace(/^~/, "/h"));
+			},
+			profile: async (_kind, widen) => {
+				profiled.push(widen);
+				return profile;
+			},
+		});
+		await f.runner.exec("w", "x", "/p", opts, "widened", ["~/extra"]);
+		expect(checks).toBe(1);
+		expect(begun).toEqual([["/h/extra"]]);
+		expect(profiled).toEqual([["/h/extra"]]);
+		expect(begun[0]).toBe(profiled[0]);
+	});
+
+	it("refuses a widening its check refuses before any snapshot, without closing the session", async () => {
+		const refused = recordingScan();
+		const f = fixture(async () => ({ exitCode: 0 }), {
+			scan: refused.scan,
+			validateWidening: async () => {
+				throw new ProfileError("a widened profile may not add /x");
+			},
+		});
+		await expect(f.runner.exec("p", "x", "/p", opts, "widened", ["/x"])).rejects.toThrow(/may not add/);
+		expect(refused.calls).toEqual([]);
+		expect(f.closes).toEqual([]);
 	});
 });
 

@@ -7,6 +7,8 @@ import { macosOpenAt } from "../../src/fs/macos-openat.ts";
 import {
 	HostFsRefused,
 	MAX_SAFE_READ_BYTES,
+	type NewEntry,
+	safeCreateNew,
 	safeMoveToQuarantine,
 	safeReadFile,
 	safeRemove,
@@ -385,6 +387,41 @@ describe("safeMoveToQuarantine", () => {
 		expect(fs.readFileSync(dest, "utf8")).toBe("outside");
 	});
 
+	it("copies each hard-linked file of a directory into its own inode before moving it, without following symlinks", () => {
+		const { root, outside, quarantine } = layout();
+		fs.mkdirSync(path.join(root, ".vscode/sub"), { recursive: true });
+		fs.writeFileSync(path.join(root, ".vscode/sub/settings.json"), "planted");
+		fs.chmodSync(path.join(root, ".vscode/sub/settings.json"), 0o640);
+		fs.linkSync(path.join(root, ".vscode/sub/settings.json"), path.join(root, "sibling"));
+		fs.writeFileSync(path.join(root, ".vscode/plain"), "one link");
+		const plainIno = fs.statSync(path.join(root, ".vscode/plain")).ino;
+		fs.symlinkSync(outside, path.join(root, ".vscode/out"));
+		const dest = safeMoveToQuarantine(root, ".vscode", quarantine);
+		const held = path.join(dest, "sub/settings.json");
+		expect(fs.existsSync(path.join(root, ".vscode"))).toBe(false);
+		expect(fs.statSync(held).nlink).toBe(1);
+		expect(fs.statSync(held).mode & 0o777).toBe(0o640);
+		expect(fs.statSync(path.join(root, "sibling")).nlink).toBe(1);
+		fs.writeFileSync(path.join(root, "sibling"), "changed through the link left outside");
+		expect(fs.readFileSync(held, "utf8")).toBe("planted");
+		// A file with one link moves as it is, and the symlink is not followed.
+		expect(fs.statSync(path.join(dest, "plain")).ino).toBe(plainIno);
+		expect(fs.readlinkSync(path.join(dest, "out"))).toBe(outside);
+		expect(fs.readdirSync(outside)).toEqual(["victim"]);
+	});
+
+	it("refuses a directory whose hard-linked files pass the byte or entry limit, leaving it and no slot", () => {
+		const { root, quarantine } = layout();
+		fs.mkdirSync(path.join(root, ".pi"));
+		fs.writeFileSync(path.join(root, ".pi/x.ts"), "0123456789");
+		fs.linkSync(path.join(root, ".pi/x.ts"), path.join(root, "sibling"));
+		expect(() => safeMoveToQuarantine(root, ".pi", quarantine, { maxBytes: 9 })).toThrow(/bytes left to copy/);
+		expect(() => safeMoveToQuarantine(root, ".pi", quarantine, { maxEntries: 0 })).toThrow(/more entries/);
+		expect(fs.readFileSync(path.join(root, ".pi/x.ts"), "utf8")).toBe("0123456789");
+		expect(fs.readdirSync(path.join(root, ".pi"))).toEqual(["x.ts"]);
+		expect(fs.readdirSync(quarantine)).toEqual([]);
+	});
+
 	it("copies a file the rename cannot move across file systems (EXDEV), then unlinks the source", () => {
 		const { root, quarantine } = layout();
 		fs.writeFileSync(path.join(root, ".envrc"), "export X=1");
@@ -474,6 +511,108 @@ describe("safeMoveToQuarantine", () => {
 	});
 });
 
+describe("safeCreateNew", () => {
+	const file = (text: string, mode = 0o644): NewEntry => ({ type: "file", mode, bytes: () => Buffer.from(text) });
+	const temps = (dir: string) => fs.readdirSync(dir).filter((name) => name.startsWith(".ikeda-"));
+
+	it("creates a file and a directory tree with their modes", () => {
+		const { root } = layout();
+		safeCreateNew(root, ".envrc", file("export X=1", 0o600));
+		safeCreateNew(root, ".vscode", {
+			type: "dir",
+			mode: 0o750,
+			entries: [
+				["settings.json", file("{}")],
+				["sub", { type: "dir", mode: 0o755, entries: [["a", file("a")]] }],
+			],
+		});
+		expect(fs.readFileSync(path.join(root, ".envrc"), "utf8")).toBe("export X=1");
+		expect(fs.statSync(path.join(root, ".envrc")).mode & 0o777).toBe(0o600);
+		expect(fs.statSync(path.join(root, ".vscode")).mode & 0o777).toBe(0o750);
+		expect(fs.readFileSync(path.join(root, ".vscode/sub/a"), "utf8")).toBe("a");
+		expect(temps(root)).toEqual([]);
+	});
+
+	it("never replaces a file that appears between its check and its create", () => {
+		const { root } = layout();
+		const target = path.join(root, ".envrc");
+		const lstat = fs.lstatSync;
+		let raced = false;
+		vi.spyOn(fs, "lstatSync").mockImplementation(((at: fs.PathLike, options?: fs.StatSyncOptions) => {
+			if (!raced && String(at).endsWith("/.envrc")) {
+				raced = true;
+				fs.writeFileSync(target, "theirs");
+				return undefined;
+			}
+			return lstat(at, options);
+		}) as typeof fs.lstatSync);
+		expect(() => safeCreateNew(root, ".envrc", file("ours"))).toThrow(/something is at/);
+		expect(raced).toBe(true);
+		expect(fs.readFileSync(target, "utf8")).toBe("theirs");
+	});
+
+	it("never replaces a file that appears at a directory's name while it is built, and removes what it built", () => {
+		const { root } = layout();
+		const target = path.join(root, ".vscode");
+		const entry: NewEntry = {
+			type: "dir",
+			mode: 0o755,
+			entries: [
+				[
+					"settings.json",
+					{
+						type: "file",
+						mode: 0o644,
+						bytes: () => {
+							fs.writeFileSync(target, "theirs");
+							return Buffer.from("{}");
+						},
+					},
+				],
+			],
+		};
+		expect(() => safeCreateNew(root, ".vscode", entry)).toThrow(/something is at/);
+		expect(fs.readFileSync(target, "utf8")).toBe("theirs");
+		expect(temps(root)).toEqual([]);
+	});
+
+	it("removes a partly built directory when a file fails, so a retry finds the name free", () => {
+		const { root } = layout();
+		const failing: NewEntry = {
+			type: "dir",
+			mode: 0o555,
+			entries: [
+				["a", file("a")],
+				[
+					"b",
+					{
+						type: "file",
+						mode: 0o644,
+						bytes: () => {
+							throw new Error("injected read failure");
+						},
+					},
+				],
+			],
+		};
+		expect(() => safeCreateNew(root, ".pi", failing)).toThrow(/injected read failure/);
+		expect(fs.readdirSync(root)).toEqual([]);
+		safeCreateNew(root, ".pi", { type: "dir", mode: 0o755, entries: [["a", file("a")]] });
+		expect(fs.readFileSync(path.join(root, ".pi/a"), "utf8")).toBe("a");
+	});
+
+	it("refuses an entry name that is not one plain component, and a symlink on the way", () => {
+		const { root, outside } = layout();
+		expect(() => safeCreateNew(root, ".pi", { type: "dir", mode: 0o755, entries: [["../x", file("x")]] })).toThrow(
+			refused,
+		);
+		expect(fs.readdirSync(root)).toEqual([]);
+		fs.symlinkSync(outside, path.join(root, "link"));
+		expect(() => safeCreateNew(root, "link/.envrc", file("x"))).toThrow(refused);
+		expect(fs.readdirSync(outside)).toEqual(["victim"]);
+	});
+});
+
 describe("descriptor ownership", () => {
 	type Operation = (dirs: ReturnType<typeof layout>) => void;
 	const operations: Array<[string, Operation]> = [
@@ -488,6 +627,35 @@ describe("descriptor ownership", () => {
 				fs.linkSync(path.join(outside, "victim"), path.join(root, "a/f"));
 				safeMoveToQuarantine(root, "a/f", quarantine);
 			},
+		],
+		[
+			"safeMoveToQuarantine of a directory holding a hard link",
+			({ root, quarantine }) => {
+				fs.linkSync(path.join(root, "a/f"), path.join(root, "sibling"));
+				safeMoveToQuarantine(root, "a", quarantine);
+			},
+		],
+		[
+			"safeCreateNew of a file",
+			({ root }) => safeCreateNew(root, "a/g", { type: "file", mode: 0o644, bytes: () => Buffer.from("g") }),
+		],
+		[
+			"safeCreateNew of a directory",
+			({ root }) =>
+				safeCreateNew(root, "a/d", {
+					type: "dir",
+					mode: 0o755,
+					entries: [
+						[
+							"sub",
+							{
+								type: "dir",
+								mode: 0o755,
+								entries: [["g", { type: "file", mode: 0o644, bytes: () => Buffer.from("g") }]],
+							},
+						],
+					],
+				}),
 		],
 	];
 	const prepared = () => {

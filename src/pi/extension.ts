@@ -10,6 +10,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { Json } from "../audit/log.ts";
 import { builtinProblems, decideToolCall, type IsOwn } from "../gate/ownership.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
+import type { Quarantine } from "../scan/quarantine.ts";
+import type { ScanReport } from "../scan/scan.ts";
 import { takeNonce } from "../startup/ready.ts";
 import type { Mode } from "../state/modes.ts";
 import { footer, reduceSession, type SessionState } from "../state/session.ts";
@@ -32,6 +34,12 @@ export interface Runtime {
 	sandbox(): SandboxSession | undefined;
 	/** Closes the session for good, aborting every running sandboxed command. */
 	close(reason: string): void;
+	/** The footer text: the session state, and the scan's latest reverts. */
+	footerText(): string;
+	/** Shows the scan's reverts in the footer. */
+	noticeReverts(report: ScanReport): void;
+	/** The session's quarantine (`/ikeda restore`), whatever the session state, once the sandbox was built. */
+	quarantine(): { list: Quarantine["list"]; restore: (id: string) => Promise<string[]> } | undefined;
 	audit(kind: string, data: Record<string, Json>): void;
 	/**
 	 * Aborts every running command and stops the sandbox, whatever the state. On `quit` pi's own temp directory goes
@@ -67,6 +75,10 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	let sandbox: SandboxSession | undefined;
 	let lastCtx: ExtensionContext | undefined;
 	let started = false;
+	/** The scan's latest reverts, shown after the state in the footer. */
+	let revertNotice: string | undefined;
+	let revertTotal = 0;
+	const footerText = () => (revertNotice ? `${footer(state)} | ${revertNotice}` : footer(state));
 	/** Closes requested before startup finished, applied once it has. */
 	const early: string[] = [];
 
@@ -84,6 +96,35 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		});
 	};
 
+	/**
+	 * After a close: a scheduled full walk and the commands waiting for their turn are cancelled first, so they do not
+	 * hold the drain. Once the started commands have ended (a killed foreground command through its post-command scan),
+	 * the scan stops, its walk worker terminated. The quarantine stays for `/ikeda restore`.
+	 */
+	const stopScan = () => {
+		const closing = sandbox;
+		if (!closing) return;
+		closing.scan.cancelPendingWalks();
+		closing.runner
+			.drain()
+			.then(() => closing.scan.stop())
+			.catch((error: unknown) => {
+				audit("scan_stop_failed", { error: error instanceof Error ? error.message : String(error) });
+			});
+	};
+
+	const noticeReverts = (report: ScanReport) => {
+		revertTotal += report.reverts.length;
+		const last = report.reverts[report.reverts.length - 1];
+		if (!last) return;
+		revertNotice = `reverted ${revertTotal} protected change${revertTotal === 1 ? "" : "s"}, last ${last.path} (/ikeda restore)`;
+		try {
+			lastCtx?.ui.setStatus(STATUS_KEY, footerText());
+		} catch {
+			// The footer is best effort. The tool result or the audit log names the revert too.
+		}
+	};
+
 	const close = (reason: string) => {
 		if (!started) {
 			early.push(reason);
@@ -97,10 +138,11 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		sandbox?.files.close();
 		// No more rebuilds at user turns or on the timer: nothing will wrap again.
 		sandbox?.index.stop();
+		stopScan();
 		// Nothing will reach the broker channel or the tree service again either, so neither waits for the shutdown.
 		closeChannels();
 		try {
-			lastCtx?.ui.setStatus(STATUS_KEY, footer(state));
+			lastCtx?.ui.setStatus(STATUS_KEY, footerText());
 		} catch {
 			// The footer is best effort.
 		}
@@ -117,7 +159,12 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 					(async (checks) => {
 						const factory = deps.sandbox;
 						if (!factory) return [];
-						sandbox = factory({ policy: checks.policy, close, audit: (kind, data) => checks.audit?.write(kind, data) });
+						sandbox = factory({
+							policy: checks.policy,
+							close,
+							audit: (kind, data) => checks.audit?.write(kind, data),
+							noticeReverts,
+						});
 						return sandbox.start();
 					}),
 			),
@@ -146,6 +193,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 				sandbox?.runner.close();
 				sandbox?.files.close();
 				sandbox?.index.stop();
+				stopScan();
 				closeChannels();
 				done.state = state;
 			}
@@ -163,9 +211,18 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		sandbox: () => (state.status === "closed" ? undefined : sandbox),
 		close,
 		audit,
+		footerText,
+		noticeReverts,
+		quarantine: () => {
+			const scan = sandbox?.scan;
+			if (!scan) return undefined;
+			return { list: () => scan.quarantine.list(), restore: (id) => scan.restore(id) };
+		},
 		shutdown: async (reason) => {
 			detachSignals?.();
 			await ready;
+			// No new command is admitted, and `stop` waits for the started ones (a killed foreground command through its
+			// post-command scan) before it stops the scan and tears the sandbox down.
 			sandbox?.runner.close();
 			const settled = await sandbox?.stop({ quit: reason === "quit" });
 			const lines = [
@@ -197,7 +254,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	const showFooter = async (ctx: ExtensionContext) => {
 		lastCtx = ctx;
 		await ready;
-		ctx.ui.setStatus(STATUS_KEY, footer(runtime.state()));
+		ctx.ui.setStatus(STATUS_KEY, footerText());
 	};
 
 	const isOwn = ownExtension(deps.extensionPath);
@@ -260,7 +317,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		const reason = "reason" in current ? current.reason : "";
 		audit("tool_blocked", { tool: event.toolName, toolCallId: event.toolCallId, reason });
 		try {
-			ctx.ui.setStatus(STATUS_KEY, footer(current));
+			ctx.ui.setStatus(STATUS_KEY, footerText());
 		} catch {
 			// The footer is best effort. The block below is what matters.
 		}

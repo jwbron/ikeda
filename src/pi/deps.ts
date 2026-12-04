@@ -22,6 +22,7 @@ import { piTmpRoot, stateDir } from "../paths/state.ts";
 import { credentialFileDenies, type Exists, type LoadedPolicy, type ReadText } from "../policy/load.ts";
 import { SandboxSession, type SandboxSessionDeps } from "../sandbox/session.ts";
 import { SrtBackend } from "../sandbox/srt.ts";
+import type { ScanReport } from "../scan/scan.ts";
 import type { ReadyFs } from "../startup/ready.ts";
 import { localExec } from "./sandbox.ts";
 import { processSignals, type SignalHost } from "./signals.ts";
@@ -32,6 +33,8 @@ export interface SandboxRequest {
 	policy: LoadedPolicy;
 	close: (reason: string) => void;
 	audit: (kind: string, data: Record<string, Json>) => void;
+	/** Shows the post-command scan's reverts in the footer: those of a full walk, which no command result carries. */
+	noticeReverts?: (report: ScanReport) => void;
 }
 
 export type SandboxFactory = (request: SandboxRequest) => SandboxSession;
@@ -162,7 +165,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 		findOnPath: (name) => findOnPath(name),
 		isExecutable,
 		signals: processSignals,
-		sandbox: ({ policy, close, audit }) =>
+		sandbox: ({ policy, close, audit, noticeReverts }) =>
 			new SandboxSession({
 				backend: new SrtBackend({ platform: process.platform }),
 				localExec: localExec(),
@@ -182,6 +185,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 				launchDir: process.cwd(),
 				close,
 				audit,
+				...(noticeReverts ? { reverted: noticeReverts } : {}),
 			}),
 	};
 }

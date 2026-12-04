@@ -15,8 +15,10 @@
 // scan catches a new protected file instead.
 //
 // Also: other sessions' directories (read), the configuration inside the shared toolchain caches (`CACHE_CONFIG`),
-// ikeda's macos openat addon directory (write, `fs/macos-openat.ts`), and every git directory's hooks (absent included)
-// and config, which srt used to deny at its anchor (`sandbox/prewrap.ts`).
+// ikeda's macos openat addon directory (write, `fs/macos-openat.ts`), and every git directory's hooks (absent
+// included), which srt used to deny at its anchor (`sandbox/prewrap.ts`). From P3a each repository's `config` is
+// writable by foreground commands, whose changes the post-command scan checks against `git/config-allow.ts`, and
+// `gitConfigs` lists them for the background profile, which keeps them read-only (`sandbox/profiles.ts`).
 import { posix } from "node:path";
 import type { WalkResult } from "./index.ts";
 import {
@@ -51,9 +53,9 @@ export interface DenyContext {
 	exists: (path: string) => boolean;
 	sandbox: SandboxPaths;
 	/**
-	 * Git directories whose `hooks` are denied whether or not they exist, and whose `config` is denied when it exists:
-	 * the project's own and every one the index found. srt denied these at its anchor, which is no longer the project
-	 * (`SandboxPaths.anchor`). `.git/config` stays read-only to every profile until P3a's scan can revert a change.
+	 * Git directories whose `hooks` are denied whether or not they exist, and whose existing `config` the background
+	 * profile denies: the project's own and every one the index found. srt denied these at its anchor, which is no
+	 * longer the project (`SandboxPaths.anchor`).
 	 */
 	gitDirs: readonly string[];
 	/**
@@ -72,6 +74,8 @@ export interface Denies {
 	 * Every write-list entry before the filter to the writable roots: what a widening may never be, hold, or lie in.
 	 */
 	writeList: string[];
+	/** Every existing git directory's `config` under the writable roots, read-only to the background profile only. */
+	gitConfigs: string[];
 }
 
 export class GlobInListError extends Error {}
@@ -137,10 +141,12 @@ export function computeDenies(ctx: DenyContext): Denies {
 	const denyWrite = unique([
 		...writeAnyway,
 		...ctx.index.protectedNames.filter((path) => underWritable(path) && ctx.exists(path)),
-		...gitDirs.map((dir) => posix.join(dir, "config")).filter((path) => underWritable(path) && ctx.exists(path)),
 		...SRT_SHARED_TMP.filter(ctx.exists),
 	]);
-	const result = { denyRead, allowRead, denyWrite };
+	const gitConfigs = unique([...ctx.index.gitConfigs, ...gitDirs.map((dir) => posix.join(dir, "config"))]).filter(
+		(path) => underWritable(path) && ctx.exists(path),
+	);
+	const result = { denyRead, allowRead, denyWrite, gitConfigs };
 	assertNoGlobs(result);
 	return { ...result, writeList };
 }

@@ -67,7 +67,12 @@ export class FakeBackend implements SandboxBackend {
 
 /** A harness sandbox option with a fake backend. The backend is returned for assertions. */
 export function fakeSandbox(
-	options: { fileWorker?: boolean; workerSettings?: SandboxSessionDeps["fileWorker"]; lostCheckMs?: number } = {},
+	options: {
+		fileWorker?: boolean;
+		workerSettings?: SandboxSessionDeps["fileWorker"];
+		lostCheckMs?: number;
+		walk?: SandboxSessionDeps["walk"];
+	} = {},
 ): {
 	backend: FakeBackend;
 	sandbox: NonNullable<HarnessOptions["sandbox"]>;
@@ -100,6 +105,7 @@ export function fakeSandbox(
 				cwd: () => cwd,
 				close: request.close,
 				audit: request.audit,
+				...(request.noticeReverts ? { reverted: request.noticeReverts } : {}),
 				processTable: { withMarker: () => [], kill: () => undefined, pause: async () => undefined },
 				skipCanary: true,
 				// The worker runs unsandboxed here (the fake wrap returns the command as is). Tests that call a file tool
@@ -107,6 +113,7 @@ export function fakeSandbox(
 				skipFileWorker: !options.fileWorker,
 				...(options.workerSettings ? { fileWorker: options.workerSettings } : {}),
 				...(options.lostCheckMs === undefined ? {} : { lostCheckMs: options.lostCheckMs }),
+				...(options.walk ? { walk: options.walk } : {}),
 			});
 		},
 	};

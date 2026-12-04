@@ -266,6 +266,26 @@ export function walkInWorker(input: WalkInput, signal?: AbortSignal): Promise<Wa
 	});
 }
 
+/** What the post-command scan found under the writable roots (`scan/scan.ts`), kept beside each walk's result. */
+export interface ScanFindings {
+	secrets: string[];
+	protectedNames: string[];
+	gitDirs: string[];
+	gitConfigs: string[];
+}
+
+/** A walk's result with the scan's findings added. */
+export const withFindings = (result: WalkResult, findings: ScanFindings | undefined): WalkResult =>
+	findings === undefined
+		? result
+		: {
+				...result,
+				secrets: unique([...result.secrets, ...findings.secrets]),
+				protectedNames: unique([...result.protectedNames, ...findings.protectedNames]),
+				gitDirs: unique([...result.gitDirs, ...findings.gitDirs]),
+				gitConfigs: unique([...result.gitConfigs, ...findings.gitConfigs]),
+			};
+
 export interface SecretIndexOptions {
 	input: () => WalkInput;
 	/** One walk. The signal aborts it when the index stops or the walk times out. */
@@ -297,6 +317,10 @@ export class SecretIndex {
 	private readonly options: SecretIndexOptions;
 	private first: Promise<WalkResult> | undefined;
 	private latest: WalkResult | undefined;
+	/** The latest walk's own result, before the scan's findings were added. */
+	private walked: WalkResult | undefined;
+	/** The post-command scan's latest findings, which replace the previous ones. */
+	private findings: ScanFindings | undefined;
 	private running: Promise<void> | undefined;
 	/** The rebuild the current user turn started, which callers wait for. */
 	private turn: Promise<void> | undefined;
@@ -374,6 +398,19 @@ export class SecretIndex {
 		this.turn = turn;
 	}
 
+	/**
+	 * Takes the post-command scan's findings under the writable roots (new secret files, protected names, and git
+	 * directories), which every later result carries until the scan replaces them, so the next wrap and the file worker
+	 * see a file a command created without waiting for the next walk ([G-0.13]). Tells `onRebuild` when a result exists.
+	 */
+	setScanFindings(findings: ScanFindings): void {
+		if (this.stopped) return;
+		this.findings = findings;
+		if (this.walked === undefined || this.failure !== undefined) return;
+		this.latest = withFindings(this.walked, findings);
+		this.options.onRebuild?.(this.latest);
+	}
+
 	/** Stops for good: clears the timer, aborts a running walk (terminating its worker), and ignores later calls. */
 	stop(): void {
 		this.stopped = true;
@@ -399,7 +436,8 @@ export class SecretIndex {
 				if (this.stopped) return;
 				this.builds++;
 				const rebuilt = this.latest !== undefined;
-				this.latest = { ...result, secrets: unique(result.secrets) };
+				this.walked = { ...result, secrets: unique(result.secrets) };
+				this.latest = withFindings(this.walked, this.findings);
 				if (rebuilt) this.options.onRebuild?.(this.latest);
 			})
 			.catch((error: unknown) => {

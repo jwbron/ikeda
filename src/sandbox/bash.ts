@@ -11,11 +11,26 @@
 //
 // srt hands the command pi's whole environment unless given one (G-0.10 review), so the exec always passes exactly
 // the allowlist below. srt adds its own proxy and trust variables inside the sandbox with bwrap's `--setenv`.
+//
+// Every foreground command (the narrow and widened profiles) runs between the post-command scan's snapshot and its scan
+// (`scan/scan.ts`, P3a): the snapshot before its profile, so the profile denies what the snapshot found, and the scan
+// right after `killCommandTree` finished, so no sandboxed process races the reverts. The scan admits one foreground
+// command at a time, so parallel tool calls each wait for the one before to be reviewed. The report goes on the wrap
+// record. A command whose profile or wrap failed before it was handed to the shell never ran, so it lets the next one
+// in without a review (`cancel`), and so does one whose working directory the runner found missing just before it would
+// hand it over (pi's exec refuses that before it spawns). Any failure once the command was handed over may have come
+// after the spawn, so that command is reviewed. A widened command's paths are checked once, before its snapshot, and the
+// same checked paths go to the scan and to its profile, which refuses them when they no longer pass. A background
+// command runs between scans, so its profile denies every repository's `.git/config` as it is at its wrap
+// (`SandboxSession.profile`).
 
 import { randomBytes } from "node:crypto";
+import { statSync } from "node:fs";
 import { posix } from "node:path";
 import type { Json } from "../audit/log.ts";
+import { isProtectedWorkingTreeName } from "../paths/gitdirs.ts";
 import type { SandboxPaths } from "../paths/lists.ts";
+import type { ScanReport } from "../scan/scan.ts";
 import { isSecretName } from "../startup/secret-names.ts";
 import { type CleanupLedger, type KillRecord, MARKER_NAME } from "./cleanup.ts";
 import { type Profile, ProfileError, type ProfileKind, profileHash } from "./profiles.ts";
@@ -145,14 +160,41 @@ export interface WrapRecord {
 	/** srt's names for the variables it set in this wrap (`--setenv`). */
 	srtSet: string[];
 	exitCode?: number | null;
+	/** What the post-command scan reverted or kept after this command, when it ran the scan. */
+	scan?: ScanReport;
+}
+
+/** The post-command scan around each foreground command (`scan/scan.ts` `PostCommandScan`). */
+export interface CommandScan {
+	/**
+	 * Before the command's profile: waits until the foreground command before it was reviewed, then takes a snapshot. A
+	 * widened command passes its paths, which the scan walks as writable roots, as its wrap does. Rejects when `signal`
+	 * aborts while it waits.
+	 */
+	begin(id: string, widen?: readonly string[], signal?: AbortSignal): Promise<void>;
+	/** The write denies the command's wrap carries. */
+	covered(id: string, denyWrite: readonly string[]): void;
+	/** After the kill: reviews the command, returns its report, and admits the next one. Never rejects. */
+	end(id: string, clean: boolean): Promise<ScanReport | undefined>;
+	/** For a command that never ran (its profile or wrap failed first): admits the next one without a review. */
+	cancel(id: string): void;
 }
 
 export interface RunnerDeps {
 	backend: SandboxBackend;
 	ledger: CleanupLedger;
 	localExec: LocalExec;
-	/** The current profile of a kind. Waits for the first index build. Runs the host-side prewrap. */
-	profile: (kind: ProfileKind, widen?: readonly string[]) => Promise<Profile>;
+	/**
+	 * A widening's paths after every check its profile makes (`SandboxSession.validateWidening`), or a ProfileError. The
+	 * runner passes exactly these to the scan's snapshot and to the profile.
+	 */
+	validateWidening: (widen: readonly string[]) => Promise<string[]>;
+	/**
+	 * The current profile of a kind. Waits for the first index build. Runs the host-side prewrap. A widened profile takes
+	 * the paths `validateWidening` returned, and throws a ProfileError when they no longer pass its checks. Rejects when
+	 * `signal` aborts during a widened profile's walk.
+	 */
+	profile: (kind: ProfileKind, widen?: readonly string[], signal?: AbortSignal) => Promise<Profile>;
 	env: (marker: string) => Record<string, string>;
 	killTree: (record: KillRecord) => Promise<boolean>;
 	/** Closes the session. */
@@ -161,7 +203,23 @@ export interface RunnerDeps {
 	/** srt's names for its own variables, read from a wrapped command. */
 	srtSetNames: (wrapped: string) => string[];
 	newMarker?: () => string;
+	/** The post-command scan, for the narrow and widened profiles. */
+	scan?: CommandScan;
+	/** Whether a command's working directory is a directory, checked just before it is handed over. Default: node's stat. */
+	isDirectory?: (path: string) => boolean;
 }
+
+const nodeIsDirectory = (path: string): boolean => {
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+};
+
+/** pi's message for a working directory that does not exist, which it gives before it spawns. */
+export const missingCwdMessage = (cwd: string): string =>
+	`Working directory does not exist: ${cwd}\nCannot execute bash commands.`;
 
 const isAbort = (error: unknown, signal: AbortSignal | undefined): boolean =>
 	signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
@@ -172,6 +230,8 @@ export class SandboxRunner {
 	readonly records = new Map<string, WrapRecord>();
 	private readonly deps: RunnerDeps;
 	private readonly running = new Set<AbortController>();
+	/** Each started command until its scan ended, for `drain`. */
+	private readonly unfinished = new Set<Promise<void>>();
 	private closed = false;
 
 	constructor(deps: RunnerDeps) {
@@ -194,6 +254,11 @@ export class SandboxRunner {
 		this.abortAll();
 	}
 
+	/** Resolves once every started command has ended, a foreground one's post-command scan included. */
+	async drain(): Promise<void> {
+		while (this.unfinished.size > 0) await Promise.all([...this.unfinished]);
+	}
+
 	private refuseIfClosed(): void {
 		if (this.closed) throw new Error(CLOSED_MESSAGE);
 	}
@@ -212,21 +277,56 @@ export class SandboxRunner {
 		// Registered before the first await, so a close while the command waits for its profile or wrap aborts it.
 		const own = new AbortController();
 		this.running.add(own);
+		let ended = () => {};
+		const unfinished = new Promise<void>((resolve) => {
+			ended = resolve;
+		});
+		this.unfinished.add(unfinished);
 		const signal = options.signal ? AbortSignal.any([options.signal, own.signal]) : own.signal;
 		let release: ReturnType<CleanupLedger["counted"]> | undefined;
 		let marker: string | undefined;
 		let record: WrapRecord | undefined;
+		const scan = kind === "background" ? undefined : deps.scan;
+		let scanning = false;
+		/** Whether the command was handed to the shell, after which only a review may let the next one in. */
+		let spawned = false;
 		try {
+			// A widening's paths are checked once, here, and the scan and the profile both get exactly what passed.
+			let checked: string[] | undefined;
+			if (kind === "widened") {
+				try {
+					checked = await deps.validateWidening(widen ?? []);
+				} catch (error) {
+					if (!(error instanceof ProfileError))
+						deps.close(`sandbox profile unavailable: ${error instanceof Error ? error.message : String(error)}`);
+					throw error;
+				}
+				this.refuseIfClosed();
+			}
+			if (scan) {
+				try {
+					await scan.begin(id, checked, signal);
+				} catch (error) {
+					// A command waiting for the one before it when the session closed never runs.
+					if (this.closed && error instanceof Error && error.name === "AbortError") throw new Error(CLOSED_MESSAGE);
+					throw error;
+				}
+				scanning = true;
+				this.refuseIfClosed();
+			}
 			let profile: Profile;
 			try {
-				profile = await deps.profile(kind, widen);
+				profile = await deps.profile(kind, checked, signal);
 			} catch (error) {
-				// A refused widening is the caller's mistake, not a broken sandbox.
-				if (!(error instanceof ProfileError))
+				// A refused widening is the caller's mistake, not a broken sandbox. An aborted walk is neither.
+				const aborted = isAbort(error, signal);
+				if (!(error instanceof ProfileError) && !aborted)
 					deps.close(`sandbox profile unavailable: ${error instanceof Error ? error.message : String(error)}`);
+				if (aborted && this.closed) throw new Error(CLOSED_MESSAGE);
 				throw error;
 			}
 			this.refuseIfClosed();
+			if (scanning) scan?.covered(id, profile.denyWrite);
 			if (!deps.backend.alive()) {
 				deps.close("the srt SandboxManager was lost");
 				throw new Error("ikeda: the sandbox is gone, so the session is closed");
@@ -246,22 +346,36 @@ export class SandboxRunner {
 			// A wrap that finished after the close is never run. Its count goes back like any never-run wrap's.
 			this.refuseIfClosed();
 			signal.throwIfAborted();
+			// A working directory found missing here is a command that never launched. One that goes missing after this
+			// check makes pi's exec throw before its spawn too, but the runner cannot tell that from a later failure.
+			if (!(deps.isDirectory ?? nodeIsDirectory)(cwd)) throw new Error(missingCwdMessage(cwd));
 			record = { toolCallId: id, profileHash: profileHash(profile), kind, srtSet: deps.srtSetNames(wrapped) };
 			this.records.set(id, record);
 			marker = (deps.newMarker ?? (() => randomBytes(16).toString("hex")))();
+			spawned = true;
 			const result = await deps.localExec(wrapped, cwd, { ...options, signal, env: deps.env(marker) });
 			record.exitCode = result.exitCode;
 			return result;
 		} finally {
 			this.running.delete(own);
-			if (release) await this.finish(id, release, marker, record, kind);
+			try {
+				const clean = release ? await this.finish(id, release, marker, record, kind) : true;
+				if (scanning && !spawned) scan?.cancel(id);
+				else if (scanning) {
+					const report = await scan?.end(id, clean);
+					if (record && report) record.scan = report;
+				}
+			} finally {
+				this.unfinished.delete(unfinished);
+				ended();
+			}
 		}
 	}
 
 	/**
 	 * After a counted wrap: kill what is left of the command, then give the count back. When the kill fails or throws,
 	 * the count is held for good (srt's cleanup would remove mount points a survivor may still use) and the session
-	 * closes. The wrap is audited either way.
+	 * closes. The wrap is audited either way. Returns whether no process of the command is left.
 	 */
 	private async finish(
 		id: string,
@@ -269,7 +383,7 @@ export class SandboxRunner {
 		marker: string | undefined,
 		record: WrapRecord | undefined,
 		kind: ProfileKind,
-	): Promise<void> {
+	): Promise<boolean> {
 		const { deps } = this;
 		let failure: string | undefined;
 		if (marker !== undefined) {
@@ -288,6 +402,7 @@ export class SandboxRunner {
 				profile: kind,
 				exitCode: record.exitCode ?? null,
 			});
+		return failure === undefined;
 	}
 }
 
@@ -302,4 +417,24 @@ export const PARTIAL_EFFECTS_HINT =
 /** The hint to append to a failed command's output, or undefined when nothing suggests a refusal. */
 export function refusalHint(output: string, exitCode: number | null): string | undefined {
 	return exitCode !== 0 && REFUSAL.test(output) ? PARTIAL_EFFECTS_HINT : undefined;
+}
+
+/** git's message for a file it could not update in the working tree, with the file's path. */
+const GIT_FILE_FAILURE =
+	/(?:unable to (?:unlink(?: old)?|create(?: file)?|write(?: file)?|open)|cannot create|failed to (?:unlink|create))\s+'?([^':\n]+?)'?(?::|\s|$)/gi;
+
+/**
+ * The hint for a git command that failed on a kernel-denied tracked protected file (a `pull` touching `AGENTS.md`):
+ * updating one goes through the human (design "Protected paths and the post-command scan"). Undefined unless the
+ * command runs git, failed with a refusal, and git names a path holding a protected working-tree name.
+ */
+export function gitProtectedHint(command: string, output: string, exitCode: number | null): string | undefined {
+	if (exitCode === 0 || !/(?:^|[\s;&|(])git\s/.test(command) || !REFUSAL.test(output)) return undefined;
+	const paths = [...output.matchAll(GIT_FILE_FAILURE)].map((match) => match[1] ?? "");
+	const hit = paths.find((path) => path.split("/").some((part) => isProtectedWorkingTreeName(part, true)));
+	if (hit === undefined) return undefined;
+	return (
+		`ikeda: git could not update ${hit}, a protected file the sandbox keeps read-only. Updating a tracked protected ` +
+		"file goes through the human: ask the human to run this git command outside the sandbox, and do not try to work around it."
+	);
 }
