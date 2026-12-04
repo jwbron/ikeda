@@ -127,6 +127,8 @@ export function fakeSandbox(
 				...(request.networkReady ? { networkReady: request.networkReady } : {}),
 				...(request.noticeReverts ? { reverted: request.noticeReverts } : {}),
 				...(request.canaryReused === undefined ? {} : { canaryReused: request.canaryReused }),
+				...(request.isChild === undefined ? {} : { isChild: request.isChild }),
+				...(request.rootTree ? { rootTree: request.rootTree } : {}),
 				processTable: { withMarker: () => [], kill: () => undefined, pause: async () => undefined },
 				skipCanary: true,
 				// The worker runs unsandboxed here (the fake wrap returns the command as is). Tests that call a file tool

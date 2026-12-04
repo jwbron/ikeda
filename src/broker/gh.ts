@@ -26,7 +26,9 @@
 // rather than data the tree was not marked for. Any other read is recorded in the tree (`floor/visibility.ts`
 // `markReadVisibility`) before any of its data is asked for, with the credential.
 //
-// Writes (`pr create`, `pr comment`, `issue comment`) wait for the tree's launch visibility, read the repository's
+// Writes (`pr create`, `pr comment`, `issue comment`) from a subagent are refused with 403 as soon as they are parsed,
+// since the policy's `subagents.offMachineWrites` is `deny` (`floor/repo.ts` `CHILD_OFF_MACHINE_WRITE`). Any other
+// write waits for the tree's launch visibility, read the repository's
 // facts (`github-facts.ts`), for `pr create` require `--head` to be a branch already pushed to the same repository, and
 // for `pr comment` require the number to name a pull request, not an issue. Then the floor, the visibility rule (a
 // public target after a private read goes to the human in the root, trigger `private-to-public`, and is refused in a
@@ -43,7 +45,7 @@ import { createGunzip } from "node:zlib";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { Json } from "../audit/log.ts";
-import { checkGithubApiFloor } from "../floor/repo.ts";
+import { CHILD_OFF_MACHINE_WRITE, checkGithubApiFloor } from "../floor/repo.ts";
 import { checkVisibilityWrite, markReadVisibility, type Visibility } from "../floor/visibility.ts";
 import type { TreeStore } from "../net/decider.ts";
 import {
@@ -195,7 +197,7 @@ export interface GhBrokerDeps {
 	credential: (signal: AbortSignal) => Promise<string | undefined>;
 	tree: GhBrokerTree;
 	review: GhWriteReview;
-	/** Whether this pi process is a subagent: its private-to-public writes are refused. */
+	/** Whether this pi process is a subagent: every write it makes is refused (`subagents.offMachineWrites`). */
 	isChild: boolean;
 	/** The policy's `ci.paths`. */
 	extraCiPaths: () => readonly string[];
@@ -406,6 +408,10 @@ export class GhBroker {
 		let token: string | undefined;
 		try {
 			operation = await this.operation(req, controller.signal);
+			// A subagent's write is an off-machine write, which `subagents.offMachineWrites: deny` refuses before anything
+			// else, the credential included.
+			if (operation.kind !== "read" && this.deps.isChild)
+				throw new GhBrokerRefusal(403, `gh ${operation.op} is refused: ${CHILD_OFF_MACHINE_WRITE}`);
 			token = await this.deps.credential(controller.signal).catch((error: unknown) => {
 				if (controller.signal.aborted) throw controller.signal.reason;
 				throw new GhBrokerRefusal(

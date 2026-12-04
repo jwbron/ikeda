@@ -16,10 +16,18 @@
 // literals, `localhost`, other `ikeda.internal` names, denied domains, WebSocket upgrades (an `Upgrade` or any
 // `Sec-WebSocket-*` header), and a GET, HEAD, or OPTIONS carrying a body the request does not show
 // (`info.unshownBody`) are refused. Every host, a policy registry included, passes its first contact (`ask`) first.
-// Only an unauthenticated GET (no `authorization`, `proxy-authorization`, or `cookie` header) can pass unjudged. Every
-// other method, HEAD included, is judged on every call as an off-machine write, its body read and shown whole: a body
-// over `MAX_JUDGED_BODY_BYTES`, or one whose base64 form is over the judge's field limit, is refused, so the judge never
-// allows a body it saw only part of. A GET is judged when it carries credentials, when its URL is over
+// Only an unauthenticated GET (no `authorization`, `proxy-authorization`, or `cookie` header) can pass unjudged. In a
+// subagent (`isChild`) every other method, HEAD included, is an off-machine write the policy's
+// `subagents.offMachineWrites: deny` refuses (`floor/repo.ts` `CHILD_OFF_MACHINE_WRITE`) as soon as `decide` reads
+// its method: before `decide`'s own first-contact check, its budgets, and the judge, so nothing is judged or charged
+// for it. The method comes too late to spare the host its first contact, though. srt's proxy runs its host filter,
+// which calls the ask callback (`ask`), before the request decider for every connection: at an HTTPS CONNECT, before
+// it resolves the tunnel's target and before TLS termination shows any method, and at a plain-HTTP request too (srt
+// 0.0.83 dist/sandbox/http-proxy.js:292 and :600, then `filterRequest` at :707). A first contact is judged before
+// the name is resolved (R-3), so a child's first contact with a host is judged and recorded even when the only request
+// it then sends is refused here. In the root every other method, HEAD included, is judged on every call as an
+// off-machine write, its body read and shown whole: a body over `MAX_JUDGED_BODY_BYTES`, or one whose base64 form is
+// over the judge's field limit, is refused, so the judge never allows a body it saw only part of. A GET is judged when it carries credentials, when its URL is over
 // `MAX_UNJUDGED_URL_BYTES`, or when its client-chosen bytes (`clientChosenBytes`) would pass the host's allowance or the
 // tree's. A policy registry is exempt from the host allowance for a plain GET (at most `REGISTRY_PLAIN_EXTRA_BYTES` of
 // query and headers), never from the tree's. The check and the charge of a GET are one atomic step of the tree service
@@ -37,28 +45,22 @@
 // checked on entry and again before a verdict is recorded, a charge is made, or an allow is returned, so traffic stops
 // at the close and not only once the session's processes are gone. Anything that throws refuses.
 import { isIP } from "node:net";
+import { CHILD_OFF_MACHINE_WRITE } from "../floor/repo.ts";
 import { UNTRUSTED_FIELD_BYTES, utf8Length } from "../judge/prompt.ts";
 import type { AskAnswer, RequestDecision } from "../sandbox/network.ts";
-import { type BudgetCharge, readKey, type TreeService } from "../state/tree.ts";
+import type { BudgetCharge } from "../state/tree.ts";
 import { canonicalHost, hostKeyName, isDnsName, isLocalhostName, isReservedName, matchesDeniedDomain } from "./host.ts";
 
-/** The tree service as the network plane uses it: `state/tree.ts` `TreeClient`, or the root's own service. */
+/**
+ * The tree service as the network plane uses it: `state/remote-tree.ts` `SharedTree`, the root's own service or, in a
+ * child, the root's over the tree socket.
+ */
 export interface TreeStore {
 	get(key: string): Promise<unknown>;
 	set(key: string, value: unknown): Promise<void>;
 	add(key: string, amount: number): Promise<number>;
 	/** Charges every counter together if each stays within its limit, and returns the keys that would not. Atomic. */
 	chargeIfWithin(charges: readonly BudgetCharge[]): Promise<string[]>;
-}
-
-/** The root's own tree service (`state/tree.ts` `TreeService`) as a `TreeStore`. */
-export function treeStoreOf(tree: Pick<TreeService, "snapshot" | "set" | "add" | "chargeIfWithin">): TreeStore {
-	return {
-		get: async (key) => readKey(tree.snapshot(), key),
-		set: async (key, value) => tree.set(key, value),
-		add: async (key, amount) => tree.add(key, amount),
-		chargeIfWithin: async (charges) => tree.chargeIfWithin(charges),
-	};
 }
 
 /** The user policy's `network` block, as far as the plane uses it. */
@@ -129,6 +131,11 @@ export interface NetworkDeciderDeps {
 	 * the root does (P8). A judged request is asked through the judge instead.
 	 */
 	beforeAllow?: () => Promise<string | undefined>;
+	/**
+	 * Whether this pi process is a subagent, whose every request but a GET is refused as an off-machine write
+	 * (`subagents.offMachineWrites: deny`).
+	 */
+	isChild?: boolean;
 }
 
 /** What srt's proxy hands `filterRequest` beside the request (srt `RequestInfo`), as far as the plane uses it. */
@@ -451,6 +458,8 @@ export class NetworkDecider {
 		if (isUpgrade(request.headers, raw ?? []))
 			return deny(`ikeda refused ${shown}: WebSocket and other protocol upgrades are not supported`);
 		const method = request.method.toUpperCase();
+		if (method !== "GET" && this.deps.isChild === true)
+			return deny(`ikeda refused ${method} ${shown}: ${CHILD_OFF_MACHINE_WRITE}`);
 		if (info?.unshownBody) {
 			let hidden: boolean;
 			try {

@@ -31,8 +31,10 @@
 // is, and refuses every request when it could not be: a configured credential that fails never falls back to an
 // anonymous upstream.
 //
-// Writes (`git-receive-pack`): the command list and the pack are read whole, within `maxPushBytes`. An atomic push is
-// refused: ikeda cannot promise the upstream applies the regenerated push atomically. A push waits until the session
+// Writes (`git-receive-pack`): the command list and the pack are read whole, within `maxPushBytes`. In a subagent
+// every push is refused there, before any check or upstream call, since the policy's `subagents.offMachineWrites` is
+// `deny` (`floor/repo.ts` `CHILD_OFF_MACHINE_WRITE`). An atomic push is refused: ikeda cannot promise the upstream
+// applies the regenerated push atomically. A push waits until the session
 // tree's launch visibility is recorded (`launchVisibilitySeeded`), and is refused when it could not be. Then the
 // repository's default branch, visibility, and branches are read from the API, the host-side mirror is refreshed, and
 // the pack is indexed and analyzed there (`scan/git-broker-worker.ts`), all under the repository's mirror lock, which
@@ -58,7 +60,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import type { Json } from "../audit/log.ts";
-import { checkGitPushFloor, isCiPath } from "../floor/repo.ts";
+import { CHILD_OFF_MACHINE_WRITE, checkGitPushFloor, isCiPath } from "../floor/repo.ts";
 import {
 	checkVisibilityWrite,
 	markReadVisibility,
@@ -244,7 +246,7 @@ export interface GitBrokerDeps {
 	stateDir: string;
 	sessionId: string;
 	branchesFs: BranchesFs;
-	/** Whether this pi process is a subagent: its CI and private-to-public pushes are refused. */
+	/** Whether this pi process is a subagent: every push it makes is refused (`subagents.offMachineWrites`). */
 	isChild: boolean;
 	/** The policy's `ci.paths`. */
 	extraCiPaths: () => readonly string[];
@@ -925,6 +927,11 @@ export class GitBroker {
 				}),
 			);
 		};
+		// A subagent's push is an off-machine write, which `subagents.offMachineWrites: deny` refuses whatever it holds.
+		if (this.deps.isChild) {
+			refuseAll(`this push is refused: ${CHILD_OFF_MACHINE_WRITE}`);
+			return;
+		}
 		// ikeda's own command list never asks for an atomic push, so one the client asked for is refused, not dropped.
 		if (prelude.capabilities.includes("atomic")) {
 			refuseAll(

@@ -7,6 +7,7 @@
 // are fixed in `sandbox/srt.ts`. `allowLocalBinding` is ignored on linux (G-0.15) and stays off on macos until the human
 // decides loopback parity.
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { isProtectedWritePath, type ProtectedContext } from "../paths/gitdirs.ts";
 import { expandPath, hasGlob, trimTrailingSlashes, unique, within, withinDeny } from "../paths/lists.ts";
 import type { MarkerReads } from "./cleanup.ts";
@@ -55,6 +56,21 @@ export interface RootsInput {
 	projectKind: "git" | "workspace" | "none";
 	/** The common git directory when the project root is a linked worktree. */
 	commonGitDir: string | undefined;
+	/**
+	 * Whether this process is a subagent, whose linked worktree's common git directory is never writable whole: only its
+	 * `objects` and the subagent's own worktree record (`ownWorktreeRecord`) are, so it commits on its own detached HEAD
+	 * and never writes the shared refs, `HEAD`, `packed-refs`, `index`, or another worktree's record, present or absent.
+	 */
+	isChild: boolean;
+	/** A subagent's own record in its common git directory (`<commonGitDir>/worktrees/<name>`), when it is known. */
+	ownWorktreeRecord: string | undefined;
+	/**
+	 * ikeda's sessions directory (`SandboxPaths.sessions`), as named and canonical. An `allowWrite` entry that is, holds,
+	 * or lies in it is refused: no policy makes the sessions directory or another session's directory writable.
+	 */
+	sessionsDirs: readonly string[];
+	/** An `allowWrite` entry's canonical path (symlinks resolved), compared with `sessionsDirs` beside its own spelling. */
+	canonical: (path: string) => string;
 	sessionTmp: string;
 	userCache: string;
 	userState: string;
@@ -74,19 +90,87 @@ export const tooBroad = (path: string, home: string, caseInsensitive: boolean): 
 
 /**
  * The writable roots: the project root when it is a git repository or a workspace, the common git directory of a
- * linked worktree, the session temp directory, the toolchain caches, the tool state, and `allowWrite`. The project
- * root is never `/` or the home directory: launched there, writes go through widening.
+ * linked worktree (in a subagent only its `objects` and its own worktree record, `RootsInput.isChild`), the session
+ * temp directory, the toolchain caches, the tool state, and `allowWrite`. The project root is never `/` or the home
+ * directory: launched there, writes go through widening. Throws a ProfileError for an `allowWrite` entry that holds a
+ * glob character (srt expands one, so no overlap check would see the paths it reaches), that is relative after `~/`
+ * expansion (srt would resolve it against the working directory, so a `process.chdir` would change what it names), that
+ * is too broad, that is, holds, or lies in ikeda's sessions directory, as named or canonical, or, in a writer subagent,
+ * that overlaps its common git directory anywhere but at or inside `objects` or its own worktree record
+ * (`childGitOverlaps`): an entry that is exactly `<commonGitDir>/objects` or `<commonGitDir>/worktrees/<own>`, or lies
+ * inside one, is allowed.
  */
 export function writableRoots(input: RootsInput): string[] {
 	const ci = input.caseInsensitive;
 	const projectRoot = trimTrailingSlashes(input.projectRoot);
 	const commonGitDir = input.commonGitDir && trimTrailingSlashes(input.commonGitDir);
 	const project = input.projectKind !== "none" && !tooBroad(projectRoot, input.home, ci) ? [projectRoot] : [];
-	const common = commonGitDir && !tooBroad(commonGitDir, input.home, ci) ? [commonGitDir] : [];
+	const common =
+		commonGitDir && !tooBroad(commonGitDir, input.home, ci)
+			? input.isChild
+				? childGitRoots(commonGitDir, input.ownWorktreeRecord)
+				: [commonGitDir]
+			: [];
+	const globbed = input.allowWrite.filter(hasGlob);
+	if (globbed.length > 0) throw new ProfileError(`allowWrite may not hold a glob character: ${globbed.join(", ")}`);
 	const extra = input.allowWrite.map((path) => expandPath(input.home, path));
+	const relative = extra.filter((path) => !path.startsWith("/"));
+	if (relative.length > 0) throw new ProfileError(`allowWrite paths must be absolute: ${relative.join(", ")}`);
 	const broad = extra.filter((path) => tooBroad(path, input.home, ci));
 	if (broad.length > 0) throw new ProfileError(`allowWrite may not name / or the home directory: ${broad.join(", ")}`);
+	const sessions = input.sessionsDirs.map((path) => trimTrailingSlashes(path));
+	const inSessions = extra.filter((path) =>
+		unique([path, input.canonical(path)]).some((spelling) => overlapsWriteList(spelling, sessions, ci) !== undefined),
+	);
+	if (inSessions.length > 0)
+		throw new ProfileError(
+			`allowWrite may not name, hold, or lie in ikeda's sessions directory ${sessions[0] ?? ""}: ${inSessions.join(", ")}`,
+		);
+	if (input.isChild && commonGitDir) {
+		const inGit = extra.filter((path) => childGitOverlaps(path, commonGitDir, input));
+		if (inGit.length > 0)
+			throw new ProfileError(
+				`a subagent's allowWrite may not overlap its common git directory ${commonGitDir} outside objects and its own worktree record: ${inGit.join(", ")}`,
+			);
+	}
 	return unique([...project, ...common, input.sessionTmp, input.userCache, input.userState, ...extra]);
+}
+
+/**
+ * A subagent's writable part of its linked worktree's common git directory: `objects`, where its commits go, and its
+ * own worktree record when it is one exactly at `<commonGitDir>/worktrees/<name>`, where its HEAD and index are.
+ */
+function childGitRoots(commonGitDir: string, ownWorktreeRecord: string | undefined): string[] {
+	const record = ownWorktreeRecord && trimTrailingSlashes(ownWorktreeRecord);
+	const own =
+		record !== undefined &&
+		posix.dirname(record) === posix.join(commonGitDir, "worktrees") &&
+		![".", ".."].includes(posix.basename(record)) &&
+		!hasGlob(record)
+			? [record]
+			: [];
+	return [posix.join(commonGitDir, "objects"), ...own];
+}
+
+/**
+ * Whether a writer subagent's `allowWrite` entry, as named or canonical, is, holds, or lies in its common git
+ * directory, as named or canonical, without lying inside that directory's `objects` or the subagent's own worktree
+ * record (`childGitRoots`): such an entry would make the shared refs, `HEAD`, `index`, or a sibling's record writable.
+ */
+function childGitOverlaps(path: string, commonGitDir: string, input: RootsInput): boolean {
+	const ci = input.caseInsensitive;
+	const [, own] = childGitRoots(commonGitDir, input.ownWorktreeRecord);
+	const ownName = own !== undefined ? posix.basename(own) : undefined;
+	return unique([path, input.canonical(path)]).some((spelling) =>
+		unique([commonGitDir, trimTrailingSlashes(input.canonical(commonGitDir))]).some((common) => {
+			if (!withinDeny(spelling, common, ci) && !withinDeny(common, spelling, ci)) return false;
+			const allowed = [
+				posix.join(common, "objects"),
+				...(ownName !== undefined ? [posix.join(common, "worktrees", ownName)] : []),
+			];
+			return !allowed.some((root) => withinDeny(spelling, root, ci));
+		}),
+	);
 }
 
 const base = (ctx: ProfileContext, kind: ProfileKind, allowWrite: string[], denyWrite: string[]): Profile => ({

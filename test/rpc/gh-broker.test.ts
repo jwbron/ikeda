@@ -643,6 +643,39 @@ describe("gh broker writes", () => {
 		},
 	);
 
+	it(
+		"in a child, every write is refused with 403 citing subagents.offMachineWrites, and nothing is sent",
+		conformance,
+		async () => {
+			let credentialAsked = 0;
+			await h.restart({
+				isChild: true,
+				credential: async () => {
+					credentialAsked++;
+					return PAT;
+				},
+			});
+			for (const argv of [
+				["pr", "create", "-t", "T", "-H", "feat"],
+				["pr", "comment", "1", "-b", "hi"],
+				["issue", "comment", "1", "-b", "hi"],
+			]) {
+				const refused = await gh(argv);
+				expect(refused.status).toBe(403);
+				expect(String(refused.json.error)).toBe(
+					`ikeda gh broker: gh ${argv[0]} ${argv[1]} is refused: it is an off-machine write from a subagent, and the policy's subagents.offMachineWrites is deny, so the human pushes a subagent's work`,
+				);
+			}
+			// Refused as soon as it was parsed: no credential, no fact, no judge, no dialog, nothing upstream.
+			expect(credentialAsked).toBe(0);
+			expect(h.api.requests).toHaveLength(0);
+			expect(h.judged).toHaveLength(0);
+			expect(h.dialogs).toHaveLength(0);
+			// A read still passes.
+			expect((await gh(["pr", "view", "1"])).status).toBe(200);
+		},
+	);
+
 	it("in a child, a public write after a private read is refused without a dialog", conformance, async () => {
 		await h.restart({ isChild: true });
 		expect((await gh(["issue", "view", "1", "-R", "priv/repo"])).status).toBe(200);

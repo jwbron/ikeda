@@ -11,6 +11,11 @@ const strings = Type.Array(Type.String());
 export const FsPolicySchema = Type.Object({
 	/** Read denies, whether or not they exist: the read list, app data, credential files, index matches, policy. */
 	readDeny: strings,
+	/**
+	 * Read denies no `readAllow` entry re-allows: the policy's own `denyRead`, which beats every re-allow, also one that
+	 * is or lies in it. Each is in `readDeny` too.
+	 */
+	readDenyExplicit: Type.Optional(strings),
 	/** Paths re-allowed inside a read deny: the writable roots and `appDataAllow`, as srt binds them back. */
 	readAllow: strings,
 	/** The writable roots. A write must land inside one. */

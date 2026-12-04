@@ -1345,6 +1345,50 @@ describe("counting and closing", () => {
 	});
 
 	it(
+		"waits for a delayed count from the root's tree service and closes at the third revert before the scan returns",
+		conformance,
+		async () => {
+			const l = layout();
+			let total = 0;
+			const r = rig(l, {
+				// A child's count, answered by the root's tree service a while later.
+				addRevert: () => new Promise((resolve) => setTimeout(() => resolve(++total), 50)),
+			});
+			await run(l, r, "printf a > .envrc");
+			await run(l, r, "printf b > .envrc");
+			expect(total).toBe(2);
+			expect(r.closes).toEqual([]);
+			const report = await run(l, r, "printf c > .envrc");
+			// Closed when the scan returned, not later.
+			expect(reverted(report)).toEqual([join(l.repo, ".envrc")]);
+			expect(total).toBe(3);
+			expect(r.closes).toEqual([expect.stringMatching(/reverted 3 changes to protected paths/)]);
+		},
+	);
+
+	it.each([
+		["rejects", () => Promise.reject(new Error("tree: no answer"))],
+		[
+			"rejects after a delay",
+			() => new Promise<number>((_, reject) => setTimeout(() => reject(new Error("tree: no answer")), 50)),
+		],
+		[
+			"throws",
+			() => {
+				throw new Error("tree: no answer");
+			},
+		],
+	])("closes the session before the scan returns when a revert's count %s", conformance, async (_what, addRevert) => {
+		const l = layout();
+		const r = rig(l, { addRevert });
+		const report = await run(l, r, "printf a > .envrc");
+		expect(reverted(report)).toEqual([join(l.repo, ".envrc")]);
+		expect(r.closes).toEqual([
+			`ikeda could not count the revert of ${join(l.repo, ".envrc")} in the session tree (tree: no answer), so the revert limit cannot be enforced`,
+		]);
+	});
+
+	it(
 		"never counts reverts inside the session temp directory: five runs of a fixture that makes repositories there",
 		conformance,
 		async () => {

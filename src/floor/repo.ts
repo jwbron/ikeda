@@ -7,8 +7,16 @@
 // branch the session tree did not create (or one whose upstream tip ikeda cannot match to its own last push), a merge,
 // and an administration change. A CI configuration change goes to the human in the root (trigger `ci-change`) and is
 // refused in a child. Everything else goes on to the judge.
+//
+// A subagent's off-machine write never reaches the floor: under the policy's `subagents.offMachineWrites`, which is
+// `deny` in v0 (design "Subagents"), the brokers and the network plane refuse every one a child makes, with
+// `CHILD_OFF_MACHINE_WRITE` as the reason, and the human pushes a child's work.
 import { posix } from "node:path";
 import { isValidBranchName } from "../git/config-allow.ts";
+
+/** Why a subagent's off-machine write is refused, under the policy's `subagents.offMachineWrites: deny`. */
+export const CHILD_OFF_MACHINE_WRITE =
+	"it is an off-machine write from a subagent, and the policy's subagents.offMachineWrites is deny, so the human pushes a subagent's work";
 
 /** CI configuration paths, from the repository root. A path matches when it is one of these or under one. */
 export const BUILTIN_CI_PATHS = [

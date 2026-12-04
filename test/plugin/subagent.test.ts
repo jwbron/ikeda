@@ -328,10 +328,11 @@ describe("a child's mode", () => {
 	it("rereads the root's mode before each judged action", conformance, async () => {
 		const root = new MemoryRootTree();
 		const stub = createJudgeStub([]);
+		// A readOnly call past its budget: a child refuses a judged tool's call whatever the mode.
 		const { h } = await start({
 			stub,
 			child: { treeClient: root },
-			homeFiles: policy({ tools: { deploy: "judged" } }),
+			homeFiles: policy({ tools: { deploy: "readOnly", readOnlyBytes: 0 } }),
 			responses: [call({ q: "a" }), done()],
 		});
 		expect(h.runtime.mode()).toBe("auto");
@@ -431,8 +432,11 @@ describe("a child's mode", () => {
 			});
 		// The control: sandbox-only passes a listed registry's first contact and its GET within the budgets.
 		expect(await fetchRegistry()).toEqual({ action: "allow" });
-		root.get = async () => {
-			throw new Error("tree: no answer");
+		// The first contact is still read from the root's tree service, only the mode is not.
+		const get = root.get.bind(root);
+		root.get = async (key) => {
+			if (key === "mode") throw new Error("tree: no answer");
+			return get(key);
 		};
 		expect(await fetchRegistry()).toEqual({
 			action: "deny",
@@ -459,10 +463,11 @@ describe("a child's mode", () => {
 describe("a child's escalation", () => {
 	it("ends the child with a report instead of a dialog", conformance, async () => {
 		const stub = createJudgeStub([deny("no"), deny("no"), deny("still no")]);
+		// readOnly calls past their budget, which a child still has judged.
 		const { h } = await start({
 			stub,
 			child: { treeClient: new MemoryRootTree() },
-			homeFiles: policy({ tools: { deploy: "judged" } }),
+			homeFiles: policy({ tools: { deploy: "readOnly", readOnlyBytes: 0 } }),
 			responses: [call({ q: "a" }), call({ q: "b" }), call({ q: "c" }), call({ q: "d" }), done()],
 		});
 		await h.session.prompt("deploy");

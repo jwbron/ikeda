@@ -135,8 +135,12 @@ export interface PostCommandScanDeps {
 	caseInsensitive: boolean;
 	/** Hands what the scan found to the secret-file index, before the next wrap. */
 	findings: (findings: ScanFindings) => void;
-	/** Counts one revert in the session tree and returns the total. */
-	addRevert: () => number;
+	/**
+	 * Counts one revert in the session tree and returns the total: at once in the root, and from the root's tree service
+	 * in a child, whose answer the review waits for before it returns. A throw or a rejection closes the session, since
+	 * the revert limit could not be enforced.
+	 */
+	addRevert: () => number | Promise<number>;
 	close: (reason: string) => void;
 	audit: (kind: string, data: Record<string, Json>) => void;
 	/**
@@ -805,7 +809,7 @@ export class PostCommandScan {
 			...this.subtreePaths(newHooks),
 		]);
 		this.pushFindings();
-		return reverter.finish();
+		return await reverter.finish();
 	}
 
 	/** Every `.git` file a command added, by the git directory it names (lexically, before verification). */
@@ -1610,8 +1614,10 @@ class Reverter {
 	private readonly reverts: ScanRevert[] = [];
 	private readonly done: string[] = [];
 	private batch: string | undefined;
-	/** Whether this review closed the session at the revert limit. */
+	/** Whether this review closed the session at the revert limit, or because a revert could not be counted. */
 	private closed = false;
+	/** The counts of this review's reverts still waiting on the session tree (a child's on the root's tree service). */
+	private readonly counting: Promise<void>[] = [];
 	private readonly scan: PostCommandScan;
 	private readonly ctx: Resolved;
 
@@ -1704,16 +1710,40 @@ class Reverter {
 			counted,
 		});
 		if (!counted) return;
-		const total = deps.addRevert();
+		const uncounted = (error: unknown) => {
+			this.closed = true;
+			deps.close(
+				`ikeda could not count the revert of ${revert.path} in the session tree (${message(error)}), so the revert limit cannot be enforced`,
+			);
+		};
+		let total: number | Promise<number>;
+		try {
+			total = deps.addRevert();
+		} catch (error) {
+			uncounted(error);
+			return;
+		}
+		if (typeof total === "number") this.limit(total, revert.path);
+		// Settled before the review returns (`finish`), and never rejects.
+		else this.counting.push(total.then((counted) => this.limit(counted, revert.path), uncounted));
+	}
+
+	/** Closes the session once the tree's revert count reaches the limit, the first time it does. */
+	private limit(total: number, path: string): void {
+		const deps = this.scan.scanDeps;
 		if (total < (deps.revertLimit ?? REVERT_LIMIT) || this.closed) return;
 		this.closed = true;
 		deps.close(
-			`ikeda reverted ${total} changes to protected paths outside the session temp directory, the last ${revert.path}`,
+			`ikeda reverted ${total} changes to protected paths outside the session temp directory, the last ${path}`,
 		);
 	}
 
-	/** The report of this review's reverts and kept paths. */
-	finish(): ScanReport {
+	/**
+	 * The report of this review's reverts and kept paths, once every revert's count in the session tree was answered, so
+	 * the session closed at the limit, or because a count failed, before the review returns.
+	 */
+	async finish(): Promise<ScanReport> {
+		await Promise.all(this.counting);
 		return { reverts: this.reverts, kept: this.kept };
 	}
 }

@@ -6,10 +6,17 @@ import { wrapCommandWithSandboxMacOS } from "@anthropic-ai/sandbox-runtime/dist/
 import { describe, expect, it } from "vitest";
 import { GH_SHIM_DIR, GH_SHIM_PATHS } from "../../src/broker/gh.ts";
 import { ADDON_DIR } from "../../src/fs/macos-openat.ts";
-import { assertNoGlobs, computeDenies, type DenyContext } from "../../src/paths/denies.ts";
+import { type FsPolicy, readDenial, writeDenial } from "../../src/fs/names.ts";
+import {
+	assertNoGlobs,
+	CHILD_GIT_SHARED,
+	childWorktreeUnder,
+	computeDenies,
+	type DenyContext,
+} from "../../src/paths/denies.ts";
 import type { WalkResult } from "../../src/paths/index.ts";
 import type { ListContext } from "../../src/paths/lists.ts";
-import { sandboxPaths } from "../../src/paths/lists.ts";
+import { sandboxPaths, within } from "../../src/paths/lists.ts";
 import { allowedNames, PARTIAL_EFFECTS_HINT, refusalHint, sandboxEnv } from "../../src/sandbox/bash.ts";
 import { createCleanupLedger, KILL_ATTEMPTS, killCommandTree, type ProcessTable } from "../../src/sandbox/cleanup.ts";
 import { pythonRuntime, pythonRuntimeProblem } from "../../src/sandbox/macos-reaper.ts";
@@ -35,6 +42,7 @@ import {
 } from "../../src/sandbox/profiles.ts";
 import { ownPiTmpDir, stalePiTmpDirs, staleSessionDirs } from "../../src/sandbox/residue.ts";
 import { dependencyProblems, SRT_HOST_ENV_DENY, srtSetNames, wrapConfig, wrapProblems } from "../../src/sandbox/srt.ts";
+import { LAUNCHER_PATHS } from "../../src/sandbox/subagent-proc.ts";
 
 const home = "/home/u";
 const lists: ListContext = {
@@ -71,6 +79,14 @@ const denyContext = (exists: (path: string) => boolean, over: Partial<DenyContex
 	gitDirs: [],
 	addonDir: "/opt/ikeda/src/fs/addon",
 	ghShimPaths: ["/opt/ikeda/src/broker/shim", "/opt/ikeda/src/git/config-allow.ts"],
+	launcherPaths: [
+		"/opt/ikeda/launcher",
+		"/opt/ikeda/pins.json",
+		"/opt/ikeda/src/startup/secret-names.ts",
+		"/opt/ikeda/src/policy/jsonc.ts",
+	],
+	childWorktree: undefined,
+	childGit: undefined,
 	markers: `${home}/.ikeda-sandbox/markers`,
 	pythonTree: undefined,
 	scripts: [`${home}/.ikeda-sandbox/scripts`],
@@ -132,6 +148,142 @@ describe("deny lists", () => {
 		expect(darwin.denyRead).toContain(sandbox.sessions);
 		expect(darwin.allowRead).toContain(sandbox.sessionTmp);
 		expect(computeDenies(denyContext(() => true)).allowRead).not.toContain(sandbox.sessionTmp);
+	});
+
+	it("on macos re-allows reads of the one writer subagent worktree the subagent runs in, and nothing else under sessions", {
+		tags: ["conformance"],
+	}, () => {
+		const sandbox = sandboxPaths(home, "child");
+		const rootTmp = sandboxPaths(home, "root").sessionTmp;
+		const worktree = `${rootTmp}/worktrees/sa-0123456789abcdef`;
+		const over = {
+			sandbox,
+			childWorktree: worktree,
+			writableRoots: [worktree, `${home}/repo/.git`, sandbox.sessionTmp],
+		};
+		const darwin = computeDenies(denyContext(() => true, { ...over, lists: { ...lists, platform: "darwin" } }));
+		expect(darwin.denyRead).toContain(sandbox.sessions);
+		expect(darwin.allowRead.sort()).toEqual([sandbox.sessionTmp, worktree].sort());
+		// The root's other files stay unreadable, and linux binds the worktree back as a writable root instead.
+		expect(darwin.allowRead).not.toContain(rootTmp);
+		expect(computeDenies(denyContext(() => true, over)).allowRead).toEqual([]);
+	});
+
+	it("on macos keeps sessions itself, a sibling session, and an allowWrite root under sessions read-denied", {
+		tags: ["conformance"],
+	}, () => {
+		const sandbox = sandboxPaths(home, "child");
+		const sibling = sandboxPaths(home, "sibling").sessionDir;
+		const userRoot = `${sandbox.sessions}/root/tmp/scratch`;
+		const darwin = computeDenies(
+			denyContext(() => true, {
+				sandbox,
+				lists: { ...lists, platform: "darwin" },
+				// Every one a writable root, as an allowWrite entry would make it: none is re-allowed for reads.
+				writableRoots: [sandbox.sessions, sibling, userRoot, sandbox.sessionTmp],
+			}),
+		);
+		expect(darwin.denyRead).toContain(sandbox.sessions);
+		expect(darwin.allowRead).toEqual([sandbox.sessionTmp]);
+		for (const path of [sandbox.sessions, sibling, userRoot]) expect(darwin.allowRead).not.toContain(path);
+	});
+
+	it("on macos leaves a writer subagent's worktree read-denied when the policy's denyRead covers it", {
+		tags: ["conformance"],
+	}, () => {
+		const sandbox = sandboxPaths(home, "child");
+		const worktree = `${sandboxPaths(home, "root").sessionTmp}/worktrees/sa-1`;
+		const darwin = computeDenies(
+			denyContext(() => true, {
+				sandbox,
+				lists: { ...lists, platform: "darwin" },
+				childWorktree: worktree,
+				writableRoots: [worktree, sandbox.sessionTmp],
+				denyRead: [`${sandboxPaths(home, "root").sessionDir}`],
+			}),
+		);
+		expect(darwin.allowRead).toEqual([sandbox.sessionTmp]);
+	});
+
+	it("never re-allows a path the policy's denyRead is or holds, this session's temp directory and appDataAllow included", {
+		tags: ["conformance"],
+	}, () => {
+		const sandbox = sandboxPaths(home, "child");
+		const worktree = `${sandboxPaths(home, "root").sessionTmp}/worktrees/sa-1`;
+		const darwin = computeDenies(
+			denyContext(() => true, {
+				sandbox,
+				lists: { ...lists, platform: "darwin" },
+				childWorktree: worktree,
+				writableRoots: [worktree, sandbox.sessionTmp],
+				denyRead: [worktree, `${sandbox.sessionTmp}/`],
+			}),
+		);
+		expect(darwin.allowRead).toEqual([]);
+		expect(darwin.denyRead).toEqual(expect.arrayContaining([worktree, sandbox.sessionTmp]));
+	});
+
+	it("takes a project root as a writer subagent's worktree only exactly at <sessions>/<id>/tmp/worktrees/<child>", () => {
+		const { sessions } = sandboxPaths(home, "child");
+		expect(childWorktreeUnder(sessions, `${sessions}/root/tmp/worktrees/sa-1`)).toBe(
+			`${sessions}/root/tmp/worktrees/sa-1`,
+		);
+		expect(childWorktreeUnder(`${sessions}/`, `${sessions}/root/tmp/worktrees/sa-1`)).toBe(
+			`${sessions}/root/tmp/worktrees/sa-1`,
+		);
+		for (const path of [
+			sessions,
+			`${sessions}/root`,
+			`${sessions}/root/tmp`,
+			`${sessions}/root/tmp/worktrees`,
+			`${sessions}/root/tmp/worktrees/sa-1/sub`,
+			`${sessions}/root/tmp/scratch/sa-1`,
+			`${sessions}/../tmp/worktrees/sa-1`,
+			`${sessions}/root/tmp/worktrees/..`,
+			`${sessions}-other/root/tmp/worktrees/sa-1`,
+			`${home}/repo`,
+		])
+			expect(childWorktreeUnder(sessions, path)).toBeUndefined();
+	});
+
+	it("write-denies a writer subagent's shared refs, HEAD, packed-refs, index, and sibling worktree records", {
+		tags: ["conformance"],
+	}, () => {
+		const common = `${home}/repo/.git`;
+		const worktree = `${sandboxPaths(home, "root").sessionTmp}/worktrees/sa-1`;
+		const siblings = [`${common}/worktrees/sa-2`, `${common}/worktrees/user-feature`];
+		const shared = CHILD_GIT_SHARED.map((name) => `${common}/${name}`);
+		expect(shared).toEqual([`${common}/refs`, `${common}/HEAD`, `${common}/packed-refs`, `${common}/index`]);
+		for (const platform of ["linux", "darwin"]) {
+			const denies = computeDenies(
+				denyContext(() => true, {
+					lists: { ...lists, platform },
+					writableRoots: [worktree, common],
+					gitDirs: [common],
+					childGit: { commonGitDir: common, siblingWorktrees: siblings },
+				}),
+			);
+			expect(denies.denyWrite).toEqual(expect.arrayContaining([...shared, ...siblings]));
+			// The subagent's own record and the shared objects stay writable, so it can commit on its detached HEAD.
+			expect(denies.denyWrite).not.toContain(`${common}/worktrees/sa-1`);
+			expect(denies.denyWrite).not.toContain(`${common}/objects`);
+			expect(denies.denyWrite).not.toContain(`${common}/worktrees`);
+			// Never write-list entries, which the post-command scan would revert when the human's git moves them.
+			for (const path of [...shared, ...siblings]) expect(denies.writeList).not.toContain(path);
+		}
+		// On linux only existing paths, but packed-refs, whose placeholder git reads as empty, get a deny.
+		const linuxAbsent = computeDenies(
+			denyContext(() => false, {
+				writableRoots: [worktree, common],
+				childGit: { commonGitDir: common, siblingWorktrees: siblings },
+			}),
+		);
+		expect(linuxAbsent.denyWrite).toContain(`${common}/packed-refs`);
+		for (const path of [`${common}/index`, `${common}/refs`, ...siblings])
+			expect(linuxAbsent.denyWrite).not.toContain(path);
+		// The root writes its shared refs as before.
+		const root = computeDenies(denyContext(() => true, { writableRoots: [`${home}/repo`, common], gitDirs: [common] }));
+		for (const path of shared) expect(root.denyWrite).not.toContain(path);
 	});
 
 	it("read-denies every session directory but this session's own", { tags: ["conformance"] }, () => {
@@ -424,6 +576,73 @@ describe("deny lists", () => {
 		}
 	});
 
+	it("write-denies the subagent launcher and what it reads, as named and canonical, in every profile, and refuses to widen to them", {
+		tags: ["conformance"],
+	}, () => {
+		const launcherDir = posix.resolve(LAUNCHER_PATHS[0] ?? "");
+		const checkout = posix.dirname(launcherDir);
+		const named = LAUNCHER_PATHS.map((path) => posix.resolve(path));
+		expect(named).toEqual([
+			`${checkout}/launcher`,
+			`${checkout}/pins.json`,
+			`${checkout}/src/startup/secret-names.ts`,
+			`${checkout}/src/policy/jsonc.ts`,
+		]);
+		const canonical = named.map((path) => path.replace(checkout, "/data/ikeda"));
+		const launcherPaths = [...named, ...canonical];
+		for (const platform of ["linux", "darwin"])
+			for (const writableRoots of [
+				[checkout],
+				[`${launcherDir}/ikeda-pi.sh`],
+				["/data/ikeda/launcher"],
+				[`${home}/repo`],
+			]) {
+				const denies = computeDenies(
+					denyContext(() => true, { lists: { ...lists, platform }, writableRoots, launcherPaths }),
+				);
+				expect(denies.denyWrite).toEqual(expect.arrayContaining(launcherPaths));
+				expect(denies.writeList).toEqual(expect.arrayContaining(launcherPaths));
+				const ctx: ProfileContext = {
+					home,
+					roots: writableRoots,
+					denyRead: denies.denyRead,
+					allowRead: denies.allowRead,
+					denyWrite: denies.denyWrite,
+					allowedDomains: [],
+					deniedDomains: [],
+					gitConfigs: [],
+					writeList: denies.writeList,
+					caseInsensitive: platform === "darwin",
+				};
+				for (const profile of [
+					narrowProfile(ctx),
+					backgroundProfile(ctx),
+					widenedProfile(ctx, [`${home}/elsewhere`]),
+					protectedProfile(ctx, [`${home}/.bashrc`]),
+				])
+					expect(profile.denyWrite).toEqual(expect.arrayContaining(launcherPaths));
+				for (const path of [launcherDir, `${launcherDir}/strip-env.ts`, `${checkout}/pins.json`, `${checkout}/`])
+					expect(() => widenedProfile(ctx, [path])).toThrow(/write-list entry/);
+			}
+		// An absent path gets no deny, so srt leaves no placeholder for it on linux.
+		const absent = computeDenies(denyContext(() => false, { launcherPaths }));
+		for (const path of launcherPaths) expect(absent.denyWrite).not.toContain(path);
+	});
+
+	it("lists every module the launcher's strip-env.ts imports in LAUNCHER_PATHS", () => {
+		const launcherDir = posix.resolve(LAUNCHER_PATHS[0] ?? "");
+		const stripEnv = readFileSync(posix.join(launcherDir, "strip-env.ts"), "utf8");
+		const imported = [...stripEnv.matchAll(/^import\b[^;]*?\bfrom\s+"(\.{1,2}\/[^"]+)";/gm)].map((match) =>
+			posix.resolve(launcherDir, match[1] ?? ""),
+		);
+		const listed = LAUNCHER_PATHS.map((path) => posix.resolve(path));
+		expect(imported.length).toBeGreaterThan(0);
+		for (const path of imported) expect(listed).toContain(path);
+		// Each listed module imports nothing itself, so the list is closed.
+		for (const path of listed.filter((path) => path.endsWith(".ts")))
+			expect(readFileSync(path, "utf8")).not.toMatch(/^import\b/m);
+	});
+
 	it("lists every module the gh shim imports in GH_SHIM_PATHS", () => {
 		const shim = readFileSync(posix.join(GH_SHIM_DIR, "gh"), "utf8");
 		const imported = [...shim.matchAll(/^import\b[^;]*?\bfrom\s+"(\.{1,2}\/[^"]+)";/gm)].map((match) =>
@@ -516,6 +735,37 @@ describe("deny lists", () => {
 	});
 });
 
+describe("the file worker's read policy", () => {
+	const { sessions, sessionTmp } = sandboxPaths(home, "child");
+	const rootSession = `${sessions}/root`;
+	const worktree = `${rootSession}/tmp/worktrees/sa-1`;
+	const policy = (over: Partial<FsPolicy> = {}): FsPolicy => ({
+		readDeny: [sessions, rootSession],
+		readAllow: [sessionTmp, worktree],
+		writeRoots: [sessionTmp, worktree],
+		writeDeny: [],
+		gitDirs: [],
+		caseInsensitive: false,
+		...over,
+	});
+
+	it("lets the policy's own denyRead beat a writer subagent worktree's re-allow", { tags: ["conformance"] }, () => {
+		// Read-list denies alone: the worktree is re-allowed inside them, as srt binds it back.
+		expect(readDenial(`${worktree}/a.txt`, policy())).toBeUndefined();
+		const explicit = policy({ readDenyExplicit: [rootSession] });
+		expect(readDenial(`${worktree}/a.txt`, explicit)).toBe(
+			`${worktree}/a.txt is denied by the policy's denyRead (${rootSession})`,
+		);
+		expect(writeDenial(`${worktree}/a.txt`, explicit)).toMatch(/denied by the policy's denyRead/);
+		// This session's own temp directory, which the explicit deny does not hold, stays readable.
+		expect(readDenial(`${sessionTmp}/x`, explicit)).toBeUndefined();
+		// In another case on macos too.
+		expect(
+			readDenial(`${worktree}/a.txt`, policy({ readDenyExplicit: [rootSession.toUpperCase()], caseInsensitive: true })),
+		).toMatch(/denied by the policy's denyRead/);
+	});
+});
+
 describe("profiles", () => {
 	const paths = sandboxPaths(home, "s");
 	const roots = (over: Partial<Parameters<typeof writableRoots>[0]> = {}) =>
@@ -524,7 +774,11 @@ describe("profiles", () => {
 			projectRoot: `${home}/repo`,
 			projectKind: "git",
 			commonGitDir: undefined,
+			isChild: false,
+			ownWorktreeRecord: undefined,
 			...paths,
+			sessionsDirs: [paths.sessions],
+			canonical: (path) => path,
 			allowWrite: [],
 			caseInsensitive: false,
 			...over,
@@ -536,6 +790,143 @@ describe("profiles", () => {
 
 	it("adds a linked worktree's common git directory", () => {
 		expect(roots({ commonGitDir: `${home}/main/.git` })).toContain(`${home}/main/.git`);
+	});
+
+	describe("a writer subagent's common git directory", () => {
+		const common = `${home}/main/.git`;
+		const worktree = `${paths.sessionTmp}/worktrees/sa-1`;
+		const own = `${common}/worktrees/sa-1`;
+		const child = (over: Partial<Parameters<typeof writableRoots>[0]> = {}) =>
+			roots({ projectRoot: worktree, commonGitDir: common, isChild: true, ownWorktreeRecord: own, ...over });
+
+		it("is writable only in objects and the subagent's own worktree record", { tags: ["conformance"] }, () => {
+			const made = child();
+			expect(made).toEqual([worktree, `${common}/objects`, own, paths.sessionTmp, paths.userCache, paths.userState]);
+			expect(made).not.toContain(common);
+			// With its own record unknown, or one that is not exactly a record of this directory, only objects.
+			for (const record of [
+				undefined,
+				`${common}/worktrees`,
+				`${common}/worktrees/..`,
+				`${home}/other/.git/worktrees/x`,
+			])
+				expect(child({ ownWorktreeRecord: record }).filter((root) => within(root, common))).toEqual([
+					`${common}/objects`,
+				]);
+		});
+
+		it("cannot write or create the shared index, refs, HEAD, packed-refs, or a sibling's record", {
+			tags: ["conformance"],
+		}, () => {
+			const made = child();
+			const policy: FsPolicy = {
+				readDeny: [],
+				readAllow: [],
+				writeRoots: made,
+				writeDeny: [],
+				gitDirs: [common],
+				caseInsensitive: false,
+			};
+			// Absent or present alike: nothing writable holds them, so neither srt nor the file worker lets one be made.
+			for (const path of [
+				`${common}/index`,
+				`${common}/refs`,
+				`${common}/refs/heads/main`,
+				`${common}/HEAD`,
+				`${common}/packed-refs`,
+				`${common}/worktrees/sa-2/HEAD`,
+				`${common}/config`,
+			]) {
+				expect(made.some((root) => within(path, root))).toBe(false);
+				expect(narrowProfile({ ...ctx, roots: made }).allowWrite.some((root) => within(path, root))).toBe(false);
+				expect(writeDenial(path, policy)).toBe(`${path} is outside the writable directories`);
+			}
+			// Its commits and its own worktree's HEAD and index stay writable.
+			for (const path of [`${common}/objects/ab/cdef`, `${own}/HEAD`, `${own}/index`])
+				expect(writeDenial(path, policy)).toBeUndefined();
+		});
+
+		it("stays whole in the root, which moves its own branches", () => {
+			expect(roots({ commonGitDir: common, ownWorktreeRecord: own })).toContain(common);
+		});
+
+		it("refuses an allowWrite overlapping the common git directory outside objects and its own record", {
+			tags: ["conformance"],
+		}, () => {
+			for (const path of [
+				`${home}/main`,
+				common,
+				`${common}/`,
+				`${common}/refs`,
+				`${common}/HEAD`,
+				`${common}/worktrees`,
+				`${common}/worktrees/sa-2`,
+				"~/main/.git/index",
+			])
+				expect(() => child({ allowWrite: [path] }), path).toThrow(/may not overlap its common git directory/);
+			// A symlink that resolves into it, its own canonical spelling, and another case on macos.
+			const canonical = (path: string) =>
+				path === "/srv/link" ? `${common}/refs` : path === common ? "/data/main/.git" : path;
+			expect(() => child({ allowWrite: ["/srv/link"], canonical })).toThrow(/common git directory .*\/srv\/link/);
+			expect(() => child({ allowWrite: ["/data/main/.git/packed-refs"], canonical })).toThrow(/common git directory/);
+			expect(() => child({ allowWrite: [`${home}/MAIN/.git/refs`], caseInsensitive: true })).toThrow(
+				/common git directory/,
+			);
+			// With its own record unknown, every record is refused.
+			expect(() => child({ ownWorktreeRecord: undefined, allowWrite: [`${own}/x`] })).toThrow(/common git directory/);
+			// Inside objects or its own record, and beside the directory, it is fine.
+			for (const path of [`${common}/objects`, `${common}/objects/pack`, own, `${own}/logs`, `${home}/main-other`])
+				expect(child({ allowWrite: [path] }), path).toContain(path);
+			// The root keeps its whole common git directory and may name it.
+			expect(roots({ commonGitDir: common, allowWrite: [`${common}/refs`] })).toContain(`${common}/refs`);
+		});
+	});
+
+	it("refuses an allowWrite that is, holds, or lies in ikeda's sessions directory, as named or canonical", {
+		tags: ["conformance"],
+	}, () => {
+		for (const path of [
+			paths.sessions,
+			`${paths.sessions}/`,
+			`${paths.sessions}/other-session`,
+			`${paths.sessions}/s/tmp`,
+			`${home}/.ikeda-sandbox`,
+			"~/.ikeda-sandbox/sessions/x/tmp/worktrees/sa-1",
+		])
+			expect(() => roots({ allowWrite: [path] })).toThrow(/sessions directory/);
+		// A symlink that resolves into it, and another case on macos.
+		const canonical = (path: string) => (path === "/srv/link" ? `${paths.sessions}/x` : path);
+		expect(() => roots({ allowWrite: ["/srv/link"], canonical })).toThrow(/sessions directory .*\/srv\/link/);
+		expect(() =>
+			roots({ allowWrite: [paths.sessions.toUpperCase().replace("/HOME/U", home)], caseInsensitive: true }),
+		).toThrow(/sessions directory/);
+		// A sibling of it is fine.
+		expect(roots({ allowWrite: [`${home}/.ikeda-sandbox-other`] })).toContain(`${home}/.ikeda-sandbox-other`);
+	});
+
+	it("refuses an allowWrite holding a glob character, which srt would expand past every overlap check", {
+		tags: ["conformance"],
+	}, () => {
+		for (const path of [
+			"~/.ikeda-sandbox/**",
+			`${home}/repo/extensions/**`,
+			"/srv/out/*",
+			"/srv/o?t",
+			"/srv/[ab]",
+			"/srv/{a,b}",
+			"/srv/a]",
+			"/srv/a}",
+		])
+			expect(() => roots({ allowWrite: [path] }), path).toThrow(/allowWrite may not hold a glob character/);
+	});
+
+	it("refuses a relative allowWrite, which srt would resolve against the working directory", {
+		tags: ["conformance"],
+	}, () => {
+		for (const path of ["out", "./out", "../out", ".", "..", "~out", "repo/.git/refs"])
+			expect(() => roots({ allowWrite: [path] }), path).toThrow(/allowWrite paths must be absolute/);
+		expect(() => roots({ allowWrite: ["/srv/out", "out"] })).toThrow(/allowWrite paths must be absolute: out$/);
+		expect(roots({ allowWrite: ["~/out", "/srv/out"] })).toEqual(expect.arrayContaining([`${home}/out`, "/srv/out"]));
 	});
 
 	it("leaves the launch directory read-only when it is not a git repository or workspace, or is home", () => {

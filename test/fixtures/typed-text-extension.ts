@@ -13,6 +13,7 @@ import { buildJudgePrompt } from "../../src/judge/prompt.ts";
 import { hostDeps } from "../../src/pi/deps.ts";
 import { installIkeda, type Runtime } from "../../src/pi/extension.ts";
 import { nodeStateFs } from "../../src/state/files.ts";
+import { LocalTree } from "../../src/state/remote-tree.ts";
 import { TreeService } from "../../src/state/tree.ts";
 
 export default function typedTextProbe(pi: ExtensionAPI): void {
@@ -47,6 +48,7 @@ export default function typedTextProbe(pi: ExtensionAPI): void {
 	const sandbox = () =>
 		({
 			tree,
+			sharedTree: new LocalTree(tree),
 			treeReadPrivate: () => tree.snapshot().privateData,
 			start: async () => ["the typed-text probe builds only the session tree"],
 			runner: { close: () => undefined, drain: idle },

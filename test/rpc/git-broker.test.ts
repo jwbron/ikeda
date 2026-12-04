@@ -189,7 +189,7 @@ interface Harness {
 interface BrokerChanges {
 	limits?: Partial<GitBrokerLimits>;
 	upstream?: Partial<GitUpstream>;
-	deps?: Partial<Pick<GitBrokerDeps, "launchVisibilitySeeded" | "worker">>;
+	deps?: Partial<Pick<GitBrokerDeps, "launchVisibilitySeeded" | "worker" | "isChild">>;
 }
 
 let h: Harness;
@@ -316,7 +316,7 @@ beforeEach(async () => {
 			stateDir,
 			sessionId: "session-1",
 			branchesFs: nodeBranchesFs,
-			isChild: false,
+			isChild: changes.deps?.isChild ?? false,
 			extraCiPaths: () => [],
 			audit: (kind, data) => audits.push({ kind, data }),
 			now: Date.now,
@@ -541,6 +541,33 @@ describe("the git broker", () => {
 			expect(again.stderr).toMatch(/an update of the default branch is refused/);
 			expect(receivePackBodies()).toEqual([]);
 			expect(h.server.refUpdates).toEqual([]);
+		},
+	);
+
+	it(
+		"in a child, refuses every push, a CI change included, with ng lines citing subagents.offMachineWrites",
+		conformance,
+		async () => {
+			repo("r");
+			const work = await clone("o/r");
+			await h.restart({ deps: { isChild: true } });
+			await ok(work, "checkout", "--quiet", "-b", "feature");
+			await commit(work, { "src/a.ts": "export {}\n" });
+			const push = await git(work, ["push", "origin", "feature"]);
+			expect(push.code).not.toBe(0);
+			expect(push.stderr).toMatch(
+				/\[remote rejected\] feature -> feature \(this push is refused: it is an off-machine write from a subagent, and the policy's subagents.offMachineWrites is deny/,
+			);
+			await commit(work, { ".github/workflows/ci.yml": "on: push\n" });
+			const ci = await git(work, ["push", "origin", "feature"]);
+			expect(ci.code).not.toBe(0);
+			expect(ci.stderr).toMatch(/subagents.offMachineWrites is deny/);
+			// Nothing was checked, judged, asked, or sent.
+			expect(h.judged).toEqual([]);
+			expect(h.dialogs).toEqual([]);
+			expect(h.analyses).toEqual([]);
+			expect(receivePackBodies()).toEqual([]);
+			expect(h.server.branches("o/r").feature).toBeUndefined();
 		},
 	);
 

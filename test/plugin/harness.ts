@@ -1,7 +1,7 @@
 // The plugin-layer harness: pi in memory with ikeda loaded and pi-ai's faux provider scripting the model. Every host
 // effect ikeda uses comes from a temp home and state directory, and the environment is the test's own object, so no
 // test reads the developer's policy, state, or variables.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,7 +137,7 @@ export interface HarnessOptions {
 	homeFiles?: Record<string, string>;
 	/** Symlinks created under the temp home, by path relative to it, pointing at the given target. */
 	homeLinks?: Record<string, string>;
-	/** Files written under the temp project directory, a git repository root (it holds `.git`). */
+	/** Files written under the temp project directory, a git repository root (it holds `.git`, made when absent). */
 	projectFiles?: Record<string, string>;
 	/** The launch directory, relative to the project directory. Default: the project directory. */
 	launchDir?: string;
@@ -184,6 +184,10 @@ export interface HarnessOptions {
 	hostIps?: IkedaDeps["hostIps"];
 	/** The user's pi MCP config text (`IkedaDeps.userMcpConfig`). Default: `mcp.json` in the harness's agent dir. */
 	userMcpConfig?: IkedaDeps["userMcpConfig"];
+	/** What the `subagent` tool spawns children with (`IkedaDeps.subagentSpawn`). Default: none, the real launcher. */
+	subagentSpawn?: IkedaDeps["subagentSpawn"];
+	/** The `subagent` tool's shorter timings (`IkedaDeps.subagentTimings`). */
+	subagentTimings?: IkedaDeps["subagentTimings"];
 }
 
 /** A resolver that answers no name, so no test reaches the host's resolver. */
@@ -236,7 +240,9 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 	const cwd = join(project, options.launchDir ?? "");
 	const agentDir = join(root, "agent");
 	const stateDir = join(home, ".local/state/ikeda");
-	for (const dir of [home, join(project, ".git"), cwd, agentDir]) mkdirSync(dir, { recursive: true });
+	// A linked worktree's `.git` is a file, which stays.
+	for (const dir of [home, join(project, ".git"), cwd, agentDir])
+		if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 	writeTree(home, options.homeFiles ?? {});
 	for (const [path, target] of Object.entries(options.homeLinks ?? {})) {
 		mkdirSync(join(home, path, ".."), { recursive: true });
@@ -298,6 +304,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		...(child ? { treeClient: () => child.treeClient } : {}),
 		...(options.canaryDigest ? { canaryDigest: options.canaryDigest } : {}),
 		...(options.childHeartbeat ? { childHeartbeat: options.childHeartbeat } : {}),
+		...(options.subagentSpawn ? { subagentSpawn: options.subagentSpawn } : {}),
+		...(options.subagentTimings ? { subagentTimings: options.subagentTimings } : {}),
 		...(sandbox
 			? { sandbox: (request: SandboxRequest) => sandbox(request, { home, cwd, stateDir, agentDir, env }) }
 			: {}),

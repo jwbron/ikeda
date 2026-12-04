@@ -1,28 +1,38 @@
 // The parent's side of a child pi (docs/plan.md P8 `subagent/handshake.ts`, design "Subagents"), pure: no I/O.
 //
-// A child runs `pi --mode json` and writes one JSON event per line. `splitJsonlLines` splits its output on `\n` only:
+// A child runs `pi --mode rpc` and writes one JSON event per line. `splitJsonlLines` splits its output on `\n` only:
 // JSON text may hold U+2028 and U+2029 raw inside a string, so a splitter that treats them as line ends (as
 // `readline` and `String.prototype.split(/\r?\n|\u2028|\u2029/)` style splitters do) cuts an event in two.
 //
 // The handshake (F-0.17): the parent puts a random value in the child's `IKEDA_CHILD_HANDSHAKE`, and the child's
 // ikeda records it with `pi.appendEntry(HANDSHAKE_ENTRY, { nonce })` at session start, which pi emits as an
-// `entry_appended` event before `agent_start` and never sends to the model. `HandshakeTracker` matches that entry by its
-// value, not only by its position, since another user-scope extension may append an entry first, and fails the child
-// at the first model or tool event (`agent_start` and everything after it) that comes before it. Before the handshake
-// only the session header and a few state events pi emits at startup pass, so an event type pi adds later fails closed.
+// `entry_appended` event and never sends to the model. `HandshakeTracker` matches that entry by its value, not only by
+// its position, since another user-scope extension may append an entry first, and fails the child at the first model
+// or tool event (`agent_start` and everything after it) that comes before it. Before the handshake only a few state
+// events pi emits at startup and extension UI requests pass, so an event type pi adds later fails closed.
+//
+// The task is never on the child's command line. In rpc mode pi starts with no task and waits on its standard input
+// (pi 1.8.0 `dist/modes/rpc/rpc-mode.js`, which emits what session start appended before it reads a command), and the
+// parent sends the task (`childTaskCommand`, a `prompt` command) only once the handshake is in. A child whose ikeda did
+// not load therefore sits idle and never reaches a model before it is killed. The parent ends the child's input once
+// its run settled (`agent_settled`) or pi refused the prompt (`promptRefusal`), which shuts the child down, and answers
+// every dialog the child asks for with a cancel (`dialogCancel`): no human sits behind a subagent.
 //
 // `ChildBudgetTracker` enforces the per-child caps from the child's own events: turns (`turn_start`), tool calls
-// (`tool_execution_start`), wall-clock time, and model spend (the `usage.cost.total` of each assistant `message_end`).
-// What it cannot account for (a missing, negative, or non-finite cost, a time that is not finite) stops the child.
+// (`tool_execution_start`), wall-clock time, and model spend: the `usage.cost.total` of each assistant `message_end`,
+// and the cost of each of its judge's model calls, which the child's ikeda records with
+// `pi.appendEntry(JUDGE_USAGE_ENTRY, { costUsd })` since pi emits no message event for them. What it cannot account for (a missing, negative, or non-finite cost, a time that is not finite) stops the child.
 //
 // `buildChildArgs` builds the fixed argument list (F-0.1, F-0.17): `--no-approve` keeps the directory's `.pi/` out and
 // `--no-context-files` keeps `AGENTS.md` out. pi 1.8.0 reads `--append-system-prompt <value>` as a file whenever a
 // file by that name exists (`dist/core/resource-loader.js` `resolvePromptInput`), relative to the child's working
-// directory and through symlinks, and reads a positional argument starting with `@` as a file even after `--`
-// (`dist/cli/args.js`). So the system prompt is only ever an absolute path to a file the host wrote, never free text,
-// and a task starting with `@` is refused. The task goes after `--`, so pi never reads it as a flag. The task may hold
-// tabs and line feeds, since a multiline task is normal (orchestrator decision of P8 Unit 1), and no other control
-// character.
+// directory and through symlinks. So the system prompt is only ever an absolute path to a file the host wrote, never
+// free text. The task may hold tabs and line feeds, since a multiline task is normal (orchestrator decision of P8 Unit
+// 1), and no other control character, and a task starting with `@` is still refused, as it was when pi read the task
+// from its arguments, where `@` names a file to attach (`dist/cli/args.js`).
+//
+// A child that closes records why with `pi.appendEntry(CHILD_CLOSED_ENTRY, { reason })`, an `entry_appended` event the
+// parent reads as the child's failure report (`childClosedReason`).
 //
 // `canaryDigest` names what the startup canary proved: the sha256 of the pi binary, srt, ikeda's extension, the
 // external helper binaries the sandbox runs, and the policy. A child whose own digest matches the root's, read from the
@@ -31,6 +41,17 @@ import { createHash } from "node:crypto";
 
 /** The custom entry type a child's ikeda records its handshake value under. */
 export const HANDSHAKE_ENTRY = "ikeda-handshake";
+/**
+ * The custom entry type a child's ikeda records its close under, with the reason (`{ reason }`), once its handshake is
+ * recorded: an escalation, a lost root, or anything else that closed it. The parent carries the reason in its tool
+ * result as the child's failure report.
+ */
+export const CHILD_CLOSED_ENTRY = "ikeda-child-closed";
+/**
+ * The custom entry type a child's ikeda records each judge model call's cost under (`{ costUsd }`), which the parent
+ * counts toward the child's spend cap (`ChildBudgetTracker`).
+ */
+export const JUDGE_USAGE_ENTRY = "ikeda-judge-usage";
 
 /** Complete lines of `buffer` and the unfinished rest. Splits on `\n` only. Empty lines are dropped. */
 export function splitJsonlLines(buffer: string): { lines: string[]; remainder: string } {
@@ -39,14 +60,32 @@ export function splitJsonlLines(buffer: string): { lines: string[]; remainder: s
 	return { lines: parts.filter((line) => line.length > 0), remainder };
 }
 
+/** The longest close reason the parent keeps from a child's `CHILD_CLOSED_ENTRY`. */
+export const MAX_CHILD_CLOSED_REASON = 4096;
+
+/** The reason of a child's `CHILD_CLOSED_ENTRY` event, cut to `MAX_CHILD_CLOSED_REASON`, or undefined for any other. */
+export function childClosedReason(event: unknown): string | undefined {
+	if (!isRecord(event) || event.type !== "entry_appended" || !isRecord(event.entry)) return undefined;
+	const { entry } = event;
+	if (entry.type !== "custom" || entry.customType !== CHILD_CLOSED_ENTRY || !isRecord(entry.data)) return undefined;
+	const { reason } = entry.data;
+	return typeof reason === "string" ? reason.slice(0, MAX_CHILD_CLOSED_REASON) : undefined;
+}
+
 export type HandshakeState = { status: "waiting" } | { status: "ok" } | { status: "failed"; reason: string };
 
-/** Events that may come before the handshake: the session header, entries, and state pi emits at startup. */
+/**
+ * Events that may come before the handshake: the session header, entries, state pi emits at startup, and what
+ * extensions send the parent in rpc mode at session start (a UI request, an extension's error), none of them a model or
+ * tool event.
+ */
 const BEFORE_HANDSHAKE: ReadonlySet<string> = new Set([
 	"session",
 	"entry_appended",
 	"session_info_changed",
 	"thinking_level_changed",
+	"extension_ui_request",
+	"extension_error",
 ]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -105,10 +144,18 @@ export interface ChildUsage {
 }
 
 /**
- * The cost of an event: an assistant `message_end`'s `usage.cost.total`, 0 for any other event, and a string saying
- * what is wrong for an assistant `message_end` whose cost is missing, negative, or not a finite number.
+ * The cost of an event: an assistant `message_end`'s `usage.cost.total`, a `JUDGE_USAGE_ENTRY` entry's `costUsd`, 0 for
+ * any other event, and a string saying what is wrong for either whose cost is missing, negative, or not a finite number.
  */
 function spendOf(event: Record<string, unknown>): number | string {
+	if (event.type === "entry_appended" && isRecord(event.entry) && event.entry.customType === JUDGE_USAGE_ENTRY) {
+		const { entry } = event;
+		const costUsd = entry.type === "custom" && isRecord(entry.data) ? entry.data.costUsd : undefined;
+		if (typeof costUsd !== "number") return "a judge usage entry carries no costUsd";
+		if (!Number.isFinite(costUsd) || costUsd < 0)
+			return `a judge usage entry's costUsd is ${String(costUsd)}, not a finite non-negative number`;
+		return costUsd;
+	}
 	if (event.type !== "message_end" || !isRecord(event.message) || event.message.role !== "assistant") return 0;
 	const usage = event.message.usage;
 	const cost = isRecord(usage) ? usage.cost : undefined;
@@ -122,8 +169,8 @@ function spendOf(event: Record<string, unknown>): number | string {
 /**
  * The per-child caps, enforced from the child's events. A count cap is passed by the turn or tool call after the last
  * one allowed. The wall-clock and spend caps are reached at their value. An event or time it cannot account for (a start
- * or sample time that is not a finite number, an assistant message without a finite non-negative cost) exceeds the caps
- * with `invalid budget accounting: ...`, never counting as 0. Once exceeded it stays exceeded.
+ * or sample time that is not a finite number, an assistant message or judge usage entry without a finite non-negative
+ * cost) exceeds the caps with `invalid budget accounting: ...`, never counting as 0. Once exceeded it stays exceeded.
  */
 export class ChildBudgetTracker {
 	readonly #limits: ChildLimits;
@@ -192,14 +239,13 @@ export class ChildBudgetTracker {
 	}
 }
 
-/** The arguments every child starts with, before its tools. */
-export const CHILD_FIXED_ARGS = ["--mode", "json", "-p", "--no-session", "--no-approve", "--no-context-files"] as const;
+/** The arguments every child starts with, before its tools. No task: it goes on the child's input (`childTaskCommand`). */
+export const CHILD_FIXED_ARGS = ["--mode", "rpc", "--no-session", "--no-approve", "--no-context-files"] as const;
 
 /** pi 1.8.0's thinking levels (`--thinking`). */
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 export interface ChildArgsInput {
-	task: string;
 	/** The tools the child gets, by exact name: no pattern and no `+`/`-` modifier, which would widen pi's defaults. */
 	tools: readonly string[];
 	model?: string;
@@ -208,13 +254,7 @@ export interface ChildArgsInput {
 	appendSystemPromptFile?: string;
 }
 
-const CHILD_ARGS_FIELDS: ReadonlySet<string> = new Set([
-	"task",
-	"tools",
-	"model",
-	"thinking",
-	"appendSystemPromptFile",
-]);
+const CHILD_ARGS_FIELDS: ReadonlySet<string> = new Set(["tools", "model", "thinking", "appendSystemPromptFile"]);
 const TOOL_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:]{0,127}$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 /** Whether `text` holds a C0 control other than those in `allowed`, DEL, or a C1 control. */
@@ -224,22 +264,14 @@ const hasControl = (text: string, allowed = ""): boolean =>
 		return (code < 0x20 || (code >= 0x7f && code <= 0x9f)) && !allowed.includes(c);
 	});
 
-/**
- * The child's argument list after the pi binary. Throws on anything that could change how pi reads it. The task keeps
- * tabs and line feeds, which pi passes through as text after `--` (a multiline task is normal, approved in P8 Unit 1),
- * and refuses every other control character.
- */
+/** The child's argument list after the pi binary, which holds no task. Throws on anything that could change how pi reads it. */
 export function buildChildArgs(input: ChildArgsInput): string[] {
 	for (const field of Object.keys(input))
 		if (!CHILD_ARGS_FIELDS.has(field)) throw new Error(`buildChildArgs got an unknown field ${field}`);
-	const { task, tools, model, thinking, appendSystemPromptFile } = input;
+	const { tools, model, thinking, appendSystemPromptFile } = input;
 	if (tools.length === 0) throw new Error("a child needs at least one tool");
 	for (const tool of tools)
 		if (!TOOL_NAME.test(tool)) throw new Error(`${JSON.stringify(tool)} is not a tool name a child may get`);
-	if (task.trim().length === 0) throw new Error("the child's task is empty");
-	if (hasControl(task, "\t\n")) throw new Error("the child's task holds a control character");
-	if (task.trimStart().startsWith("@"))
-		throw new Error("the child's task starts with @, which pi reads as a file to attach");
 	if (model !== undefined && !MODEL.test(model)) throw new Error(`${JSON.stringify(model)} is not a model name`);
 	if (thinking !== undefined && !(THINKING_LEVELS as readonly string[]).includes(thinking))
 		throw new Error(`${JSON.stringify(thinking)} is not a thinking level`);
@@ -260,9 +292,40 @@ export function buildChildArgs(input: ChildArgsInput): string[] {
 		...(model === undefined ? [] : ["--model", model]),
 		...(thinking === undefined ? [] : ["--thinking", thinking]),
 		...(appendSystemPromptFile === undefined ? [] : ["--append-system-prompt", appendSystemPromptFile]),
-		"--",
-		task,
 	];
+}
+
+/**
+ * The line the parent writes on the child's input once its handshake is in: pi's rpc `prompt` command with the task.
+ * Throws on an empty task, a control character other than a tab or a line feed (a multiline task is normal, approved in
+ * P8 Unit 1), and a task starting with `@`.
+ */
+export function childTaskCommand(task: string): string {
+	if (task.trim().length === 0) throw new Error("the child's task is empty");
+	if (hasControl(task, "\t\n")) throw new Error("the child's task holds a control character");
+	if (task.trimStart().startsWith("@"))
+		throw new Error("the child's task starts with @, which pi reads as a file to attach");
+	return `${JSON.stringify({ type: "prompt", message: task })}\n`;
+}
+
+/** The dialogs pi's rpc mode waits on an answer for (`extension_ui_request` methods). */
+const DIALOG_METHODS: ReadonlySet<string> = new Set(["select", "confirm", "input", "editor"]);
+
+/**
+ * The line that cancels a dialog the child asks the parent for (an `extension_ui_request` with a dialog method), or
+ * undefined for any other event: a cancel answers `select`, `input`, and `editor` with nothing and `confirm` with no.
+ */
+export function dialogCancel(event: unknown): string | undefined {
+	if (!isRecord(event) || event.type !== "extension_ui_request" || typeof event.id !== "string") return undefined;
+	if (typeof event.method !== "string" || !DIALOG_METHODS.has(event.method)) return undefined;
+	return `${JSON.stringify({ type: "extension_ui_response", id: event.id, cancelled: true })}\n`;
+}
+
+/** Why pi refused the task's `prompt` command (a failed `response`), or undefined for any other event. */
+export function promptRefusal(event: unknown): string | undefined {
+	if (!isRecord(event) || event.type !== "response" || event.command !== "prompt" || event.success !== false)
+		return undefined;
+	return typeof event.error === "string" ? event.error.slice(0, MAX_CHILD_CLOSED_REASON) : "no reason given";
 }
 
 export interface CanaryDigestParts {

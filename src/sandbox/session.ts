@@ -60,8 +60,8 @@ import { ADDON_DIR } from "../fs/macos-openat.ts";
 import { readDenial } from "../fs/names.ts";
 import type { FsPolicy, ToolName } from "../fs/protocol.ts";
 import { isDeniedAddress } from "../net/addresses.ts";
-import { type NetworkJudge, treeStoreOf } from "../net/decider.ts";
-import { computeDenies } from "../paths/denies.ts";
+import type { NetworkJudge } from "../net/decider.ts";
+import { childWorktreeUnder, computeDenies } from "../paths/denies.ts";
 import { GIT_DIR_MARKERS, GIT_WORKTREE_MARKERS, gitDirKind, type HooksPathFs, openablePath } from "../paths/gitdirs.ts";
 import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
 import {
@@ -77,6 +77,7 @@ import {
 	trimTrailingSlashes,
 	unique,
 	within,
+	withinDeny,
 } from "../paths/lists.ts";
 import {
 	nodeStubFs,
@@ -101,7 +102,15 @@ import {
 	safeWriteFile,
 } from "../scan/hostfs.ts";
 import { PostCommandScan, type PostCommandScanDeps, type ScanContext, type ScanReport } from "../scan/scan.ts";
+import {
+	type ChildWorktree,
+	createChildWorktree,
+	type SalvageResult,
+	salvageAndRemoveWorktree,
+	type WorktreeGit,
+} from "../scan/worktree.ts";
 import { nodeBranchesFs, nodeStateFs, type StateFs } from "../state/files.ts";
+import { LocalTree, type SharedTree } from "../state/remote-tree.ts";
 import { TreeService } from "../state/tree.ts";
 import { type LocalExec, type RunnerDeps, SandboxRunner, sandboxEnv, sessionRuntimeDir } from "./bash.ts";
 import { type CanaryHost, nodeCanaryHost, runCanary } from "./canary.ts";
@@ -161,6 +170,7 @@ import {
 } from "./profiles.ts";
 import { ownPiTmpDir, stalePiTmpDirs, staleSessionDirs } from "./residue.ts";
 import { type NetworkPlane, type SandboxBackend, srtSetNames, wrapProblems } from "./srt.ts";
+import { CHILD_EXTENSION_PATHS, LAUNCHER_PATHS } from "./subagent-proc.ts";
 
 export interface SandboxPolicy {
 	projectRoot: string;
@@ -282,8 +292,16 @@ export interface SandboxSessionDeps {
 	 * is refused.
 	 */
 	ghReview?: GhWriteReview;
-	/** Whether this pi process is a subagent, whose CI and private-to-public pushes and writes the brokers refuse. */
+	/**
+	 * Whether this pi process is a subagent, whose every push, gh write, and network request but a GET is refused as an
+	 * off-machine write (`subagents.offMachineWrites: deny`).
+	 */
 	isChild?: boolean;
+	/**
+	 * A child's link to the root's tree service (`state/remote-tree.ts` `RemoteTree`) and the root's tree socket: every
+	 * read and change of the session tree goes there, and this session's own tree service never starts.
+	 */
+	rootTree?: { tree: SharedTree; socketPath: string };
 	/** Runs a credential command on the host. Default: `hostCommandRunner` with pi's environment. */
 	credentialRunner?: CommandRunner;
 	/** Reads a credential file. Default: node's file system. */
@@ -392,6 +410,27 @@ function resolvePython(python: string | undefined): PythonRuntime | { problem: s
 	}
 }
 
+/**
+ * The file worker's read re-allows (`FsPolicy.readAllow`), applied to every re-allow, `appDataAllow` and srt's binds
+ * included: each entry resolved once by `resolve`, and kept as named and canonical only when neither spelling is or
+ * lies in a `sessions` spelling unless it is one of `underSessions`. An entry with a spelling there is dropped whole, so
+ * a symlink cannot re-allow another session's directory or a sibling's worktree. Only the spellings checked are
+ * returned, never a second resolution, so a symlink swapped between the check and the policy adds no unchecked target.
+ */
+export function sessionReadAllows(
+	entries: readonly string[],
+	scope: { sessions: readonly string[]; underSessions: readonly string[]; caseInsensitive: boolean },
+	resolve: (path: string) => string,
+): string[] {
+	const allowed = (spelling: string) =>
+		scope.underSessions.includes(spelling) ||
+		!scope.sessions.some((dir) => withinDeny(spelling, dir, scope.caseInsensitive));
+	const kept = entries
+		.map((entry): [string, string] => [entry, resolve(entry)])
+		.filter((spellings) => spellings.every(allowed));
+	return unique([...kept.map(([named]) => named), ...kept.map(([, canonical]) => canonical)]);
+}
+
 /** A path with its existing part's symlinks resolved, as the worker's canonical paths are. */
 export function canonicalPath(path: string): string {
 	const missing: string[] = [];
@@ -489,6 +528,17 @@ export function commonGitDir(root: string, read: (path: string) => string | unde
 	const absolute = posix.resolve(root, gitdir);
 	const common = read(posix.join(absolute, "commondir"))?.trim();
 	return common ? posix.resolve(absolute, common) : undefined;
+}
+
+/**
+ * A linked worktree's own record in its repository's common git directory (`<commonGitDir>/worktrees/<name>`), from
+ * its `.git` file, or undefined when that file names anything else.
+ */
+export function linkedWorktreeRecord(root: string, commonGitDir: string): string | undefined {
+	const gitdir = /^gitdir:\s*(.+)$/m.exec(readMaybe(posix.join(root, ".git")) ?? "")?.[1]?.trim();
+	if (!gitdir) return undefined;
+	const record = posix.resolve(root, gitdir);
+	return posix.dirname(record) === posix.join(commonGitDir, "worktrees") ? record : undefined;
 }
 
 const lstatOrUndefined = (path: string) => {
@@ -697,8 +747,13 @@ export class SandboxSession {
 	readonly ledger: ReturnType<typeof createCleanupLedger>;
 	/** The file worker every file tool goes through. */
 	readonly files: FileWorker;
-	/** The session-tree service, held by this root (`state/tree.ts`). */
+	/** The session-tree service, held by this root (`state/tree.ts`). A child's is never started (`rootTree`). */
 	readonly tree: TreeService;
+	/**
+	 * The session tree every process of the tree shares: this root's own service, or the root's over the tree socket in
+	 * a child (`state/remote-tree.ts`). Budgets, first contacts, private-data state, reverts, and escalations go here.
+	 */
+	readonly sharedTree: SharedTree;
 	/** The post-command scan around every foreground command (`scan/scan.ts`). */
 	readonly scan: PostCommandScan;
 	/** What kills each command's processes when it ends (`cleanup.ts`). */
@@ -765,6 +820,29 @@ export class SandboxSession {
 	 * and with no human lane (`DenyContext.ghShimPaths`).
 	 */
 	private readonly ghShimPaths = unique(GH_SHIM_PATHS.flatMap((path) => [posix.resolve(path), canonicalPath(path)]));
+	/**
+	 * The subagent launcher and what it reads before ikeda loads, as named and canonical, write-denied in every profile
+	 * and with no human lane (`DenyContext.launcherPaths`).
+	 */
+	private readonly launcherPaths = unique(LAUNCHER_PATHS.flatMap((path) => [posix.resolve(path), canonicalPath(path)]));
+	/**
+	 * ikeda's extension entry and source tree, which a subagent loads, as named and canonical: no subagent starts while
+	 * one overlaps a writable root (`launcherWriteProblem`).
+	 */
+	private readonly childExtensionPaths = unique(
+		CHILD_EXTENSION_PATHS.flatMap((path) => [posix.resolve(path), canonicalPath(path)]),
+	);
+	/**
+	 * The writer subagent worktree this subagent runs in, re-allowed for reads on macos (`DenyContext.childWorktree`):
+	 * set only in a subagent whose project root is a worktree its root made under the sessions directory.
+	 */
+	private readonly childWorktree: string | undefined;
+	/**
+	 * A subagent's linked worktree: its repository's common git directory and its own worktree record there, read once
+	 * at start from its `.git` file, so a later rewrite of that file cannot make a sibling's record its own
+	 * (`DenyContext.childGit`). Undefined in the root and outside a linked worktree.
+	 */
+	private readonly childGit: { commonGitDir: string; ownRecord: string | undefined } | undefined;
 	/** The macos command markers of every session, canonical, write-denied in every macos profile (`DenyContext.markers`). */
 	private readonly markers: string;
 	/**
@@ -803,11 +881,21 @@ export class SandboxSession {
 				if (entry.refused) deps.audit("tree_refused", { ...entry });
 			},
 		});
+		this.sharedTree = deps.rootTree?.tree ?? new LocalTree(this.tree);
 		const { policy } = deps;
 		const isGit = this.exists(posix.join(policy.projectRoot, ".git"));
 		const common = isGit ? commonGitDir(policy.projectRoot, readMaybe) : undefined;
 		const dotGit = posix.join(policy.projectRoot, ".git");
 		this.gitDirs = [...(isGit && isDirectory(dotGit) ? [dotGit] : []), ...(common ? [common] : [])];
+		const isChild = deps.isChild ?? false;
+		this.childWorktree = isChild
+			? (childWorktreeUnder(this.paths.sessions, policy.projectRoot) ??
+				childWorktreeUnder(canonicalPath(this.paths.sessions), policy.projectRoot))
+			: undefined;
+		this.childGit =
+			isChild && common
+				? { commonGitDir: common, ownRecord: linkedWorktreeRecord(policy.projectRoot, common) }
+				: undefined;
 		this.cwd = deps.cwd ?? (() => process.cwd());
 		this.caseInsensitive = deps.platform === "darwin";
 		const isWorkspace = policy.workspaces
@@ -818,6 +906,10 @@ export class SandboxSession {
 			projectRoot: policy.projectRoot,
 			projectKind: isGit ? "git" : isWorkspace ? "workspace" : "none",
 			commonGitDir: common,
+			isChild,
+			ownWorktreeRecord: this.childGit?.ownRecord,
+			sessionsDirs: unique([this.paths.sessions, canonicalPath(this.paths.sessions)]),
+			canonical: canonicalPath,
 			sessionTmp: this.paths.sessionTmp,
 			userCache: this.paths.userCache,
 			userState: this.paths.userState,
@@ -863,7 +955,8 @@ export class SandboxSession {
 			home: deps.home,
 			caseInsensitive: this.caseInsensitive,
 			findings: (findings) => this.index.setScanFindings(findings),
-			addRevert: () => this.tree.add("reverts", 1),
+			// The root counts at once. A child counts on the root's service, which answers later.
+			addRevert: () => (deps.rootTree ? deps.rootTree.tree.add("reverts", 1) : this.tree.add("reverts", 1)),
 			close: deps.close,
 			audit: deps.audit,
 			stockSamples: (untrusted) =>
@@ -1007,7 +1100,10 @@ export class SandboxSession {
 	 * The file worker's policy: the read list whether or not each entry exists, the app data trees, the credential
 	 * files, the index's matches, and the policy's denies, re-allowed where srt binds a path back (the writable roots and
 	 * `appDataAllow`); the writable roots; and every write deny and write-list entry. Paths are canonical, as the
-	 * worker's are. `extra` are a widened file write's checked paths, writable roots for that one worker.
+	 * worker's are. `extra` are a widened file write's checked paths, writable roots for that one worker. Under the
+	 * sessions directory only this session's temp directory and the writer subagent worktree this subagent runs in
+	 * (`childWorktree`) are re-allowed, never another writable root or `appDataAllow` entry there, and the policy's
+	 * `denyRead` is never re-allowed (`readDenyExplicit`).
 	 */
 	async fsPolicy(extra: readonly string[] = []): Promise<FsPolicy> {
 		const index = await this.index.current();
@@ -1019,6 +1115,13 @@ export class SandboxSession {
 			path === "~" ? this.deps.home : path.startsWith("~/") ? posix.join(this.deps.home, path.slice(2)) : path;
 		// Both as written and canonical: the worker checks a path as given before it resolves it, and canonical after.
 		const canon = (paths: readonly string[]) => unique([...paths, ...paths.map(canonicalPath)]);
+		const sessions = canon([this.paths.sessions]);
+		const underSessions = canon([this.paths.sessionTmp, ...(this.childWorktree ? [this.childWorktree] : [])]);
+		const readAllow = sessionReadAllows(
+			[...roots, ...apps.allow, ...denies.allowRead],
+			{ sessions, underSessions, caseInsensitive: this.caseInsensitive },
+			canonicalPath,
+		);
 		return {
 			readDeny: canon([
 				...readList(this.lists),
@@ -1029,7 +1132,8 @@ export class SandboxSession {
 				...policy.denyRead.map(expand),
 				...denies.denyRead,
 			]),
-			readAllow: canon([...roots, ...apps.allow, ...denies.allowRead]),
+			readDenyExplicit: canon(policy.denyRead.map(expand)),
+			readAllow,
 			writeRoots: canon(roots),
 			writeDeny: canon([...denies.denyWrite, ...denies.writeList]),
 			gitDirs: canon([...this.gitDirs, ...index.gitDirs]),
@@ -1089,14 +1193,15 @@ export class SandboxSession {
 
 	/**
 	 * A widening's paths after the checks its profile makes: never `/`, home or its ancestors, or relative, and never a
-	 * path that is, holds, or lies in a write-list entry. Each must also be an existing directory named by its canonical
+	 * path that is, holds, or lies in a write-list entry or ikeda's own code (`CHILD_EXTENSION_PATHS`, which a subagent
+	 * loads). Each must also be an existing directory named by its canonical
 	 * path (no symlink anywhere in it), since the post-command scan walks only directories, and never be or lie in a
 	 * protected path (`protectedWidening`): a git directory the index or the file system shows, a protected
 	 * working-tree name, or an effective hooks directory. Throws ProfileError otherwise.
 	 */
 	private widenedRoots(index: WalkResult, widen: readonly string[]): string[] {
 		const extra = widenPaths(this.deps.home, widen, this.caseInsensitive);
-		const guard = this.denies(index, this.roots).writeList;
+		const guard = unique([...this.denies(index, this.roots).writeList, ...this.childExtensionPaths]);
 		for (const path of extra) {
 			const entry = overlapsWriteList(path, guard, this.caseInsensitive);
 			if (entry !== undefined)
@@ -1272,6 +1377,48 @@ export class SandboxSession {
 		};
 	}
 
+	/**
+	 * A subagent's linked worktree's common git directory and every worktree record there but its own, listed at each
+	 * wrap so a sibling made since is denied too (`DenyContext.childGit`). With its own record unknown, every record is.
+	 */
+	private childGitDenyContext(): { commonGitDir: string; siblingWorktrees: string[] } | undefined {
+		if (!this.childGit) return undefined;
+		const { commonGitDir, ownRecord } = this.childGit;
+		const records = posix.join(commonGitDir, "worktrees");
+		const fs = this.deps.residueFs ?? nodeResidueFs;
+		const siblingWorktrees = fs
+			.list(records)
+			.map((name) => posix.join(records, name))
+			.filter((path) => path !== ownRecord);
+		return { commonGitDir, siblingWorktrees };
+	}
+
+	/**
+	 * Why `path` (a subagent launcher) may not run now, or undefined: as named or canonical it lies in a writable root
+	 * and no write deny covers it, or ikeda's extension entry or source tree (`CHILD_EXTENSION_PATHS`), as named or
+	 * canonical, is, holds, or lies in a writable root, write deny or not, so a sandboxed command could have changed what
+	 * the child runs (P8). Checked before each spawn. Dogfooding ikeda in its own writable checkout therefore starts no
+	 * subagent.
+	 */
+	async launcherWriteProblem(path: string): Promise<string | undefined> {
+		const index = await this.index.current();
+		const denies = this.denies(index, this.roots);
+		const ci = this.caseInsensitive;
+		const roots = unique([...this.roots, ...this.roots.map(canonicalPath)]);
+		for (const candidate of unique([posix.resolve(path), canonicalPath(path)])) {
+			const root = roots.find((entry) => withinDeny(candidate, entry, ci));
+			if (root === undefined) continue;
+			if (denies.denyWrite.some((deny) => withinDeny(candidate, deny, ci))) continue;
+			return `${candidate} lies in the writable root ${root}, and no write deny covers it`;
+		}
+		for (const code of this.childExtensionPaths) {
+			const root = overlapsWriteList(code, roots, ci);
+			if (root !== undefined)
+				return `ikeda's own code ${code}, which a subagent loads, overlaps the writable root ${root}`;
+		}
+		return undefined;
+	}
+
 	private denies(index: WalkResult, roots: readonly string[]) {
 		const { policy } = this.deps;
 		const denies = computeDenies({
@@ -1288,6 +1435,9 @@ export class SandboxSession {
 			gitDirs: this.gitDirs,
 			addonDir: this.addonDir,
 			ghShimPaths: this.ghShimPaths,
+			launcherPaths: this.launcherPaths,
+			childWorktree: this.childWorktree,
+			childGit: this.childGitDenyContext(),
 			markers: this.markers,
 			pythonTree: this.python && "tree" in this.python ? this.python.tree : undefined,
 			scripts: unique([this.paths.scripts, canonicalPath(this.paths.scripts)]),
@@ -1320,7 +1470,7 @@ export class SandboxSession {
 				registries: policy.registries,
 				budgets: policy.networkBudgets,
 			},
-			tree: treeStoreOf(this.tree),
+			tree: this.sharedTree,
 			judge: async (request) => {
 				const judge = this.deps.networkJudge;
 				if (!judge) throw new Error("no network judge is configured");
@@ -1329,6 +1479,7 @@ export class SandboxSession {
 			activeCommand: () => this.runner.activeCommand(),
 			closed: () => this.runner.isClosed(),
 			...(this.deps.networkReady ? { beforeAllow: this.deps.networkReady } : {}),
+			isChild: this.deps.isChild ?? false,
 		};
 	}
 
@@ -1366,7 +1517,8 @@ export class SandboxSession {
 			return [`the broker channel did not start: ${error instanceof Error ? error.message : String(error)}`];
 		}
 		try {
-			await this.tree.start();
+			// A child's tree is the root's, so it starts no tree service of its own.
+			if (!deps.rootTree) await this.tree.start();
 		} catch (error) {
 			return [`the session-tree service did not start: ${error instanceof Error ? error.message : String(error)}`];
 		}
@@ -1416,7 +1568,61 @@ export class SandboxSession {
 	 * recorded, so a check that rests on it never passes on a seed still on its way.
 	 */
 	treeReadPrivate(): boolean {
-		return !this.launchVisibilitySeeded || this.tree.snapshot().privateData;
+		return !this.launchVisibilitySeeded || this.sharedTree.privateData();
+	}
+
+	/** As `treeReadPrivate`, with the session tree's flag read now, from the root's service in a child. */
+	private async treeReadPrivateNow(): Promise<boolean> {
+		if (!this.launchVisibilitySeeded) return true;
+		return (await this.sharedTree.get("privateData")) === true;
+	}
+
+	/**
+	 * The host git a writer subagent's worktree is made and removed with (`scan/worktree.ts`): the trusted git outside
+	 * every writable root (`findTrustedGit`) and pi's PATH. Throws when there is none.
+	 */
+	private async worktreeGit(): Promise<WorktreeGit> {
+		const { deps } = this;
+		const git =
+			this.trustedGit ??
+			(await findTrustedGit(pathDirectories(deps.env), { roots: this.roots, caseInsensitive: this.caseInsensitive }));
+		if (git === undefined) throw new Error("no trusted git was found outside the writable roots");
+		return { git, path: deps.env.PATH ?? "/usr/bin:/bin" };
+	}
+
+	/**
+	 * A writer subagent's worktree (P8): a detached worktree of the project repository at
+	 * `${sessionTmp}/worktrees/<childId>`, made by host git while this session's sandbox writes nothing (the widening
+	 * lock held alone, `ExclusivityLock.exclusive`). The subagent tool holds its own children off meanwhile.
+	 */
+	async createChildWorktree(childId: string): Promise<ChildWorktree> {
+		const host = await this.worktreeGit();
+		return createChildWorktree(
+			{
+				repoRoot: this.deps.policy.projectRoot,
+				baseDir: posix.join(this.paths.sessionTmp, "worktrees"),
+				childId,
+				withExclusion: (run) => this.exclusivity.exclusive(run),
+			},
+			host,
+		);
+	}
+
+	/**
+	 * Saves a writer subagent's work on `refs/ikeda/salvage/<childId>` and removes its worktree (`scan/worktree.ts`
+	 * `salvageAndRemoveWorktree`), under the widening lock held alone, as `createChildWorktree` makes it.
+	 */
+	async salvageChildWorktree(childId: string, worktree: ChildWorktree): Promise<SalvageResult> {
+		const host = await this.worktreeGit();
+		return salvageAndRemoveWorktree(
+			{
+				repoRoot: this.deps.policy.projectRoot,
+				childId,
+				worktree,
+				withExclusion: (run) => this.exclusivity.exclusive(run),
+			},
+			host,
+		);
 	}
 
 	/** Resolves once the configured GitHub credential's resolution ended, either way (`/ikeda doctor`). */
@@ -1539,16 +1745,16 @@ export class SandboxSession {
 					: [host, { baseUrl: `https://${host}` }],
 			),
 		);
-		const tree = this.tree;
+		const tree = this.sharedTree;
 		if (this.githubFacts) this.ghBroker = this.prepareGhBroker(network, this.githubFacts);
 		this.trustedGit = git;
 		this.brokeredGitHosts = hosts;
 		this.gitBroker = new GitBroker({
 			upstreams,
 			worker: createGitBrokerWorker({ git, path: deps.env.PATH ?? "/usr/bin:/bin", stateDir: deps.stateDir }),
-			tree: { set: (key, value) => tree.set(key, value), privateData: () => this.treeReadPrivate() },
+			tree: { set: (key, value) => tree.set(key, value), privateData: () => this.treeReadPrivateNow() },
 			network,
-			readBudget: { tree: treeStoreOf(tree), sessionBytes: () => policy.networkBudgets.sessionBytes },
+			readBudget: { tree, sessionBytes: () => policy.networkBudgets.sessionBytes },
 			review: deps.gitReview ?? REFUSING_GIT_REVIEW,
 			stateDir: deps.stateDir,
 			sessionId: this.sessionId,
@@ -1569,7 +1775,7 @@ export class SandboxSession {
 	 */
 	private prepareGhBroker(network: UpstreamNetwork, facts: GithubFacts): GhBroker {
 		const { deps } = this;
-		const tree = this.tree;
+		const tree = this.sharedTree;
 		return new GhBroker({
 			...(deps.githubApiBase === undefined ? {} : { apiBase: deps.githubApiBase }),
 			network,
@@ -1577,8 +1783,8 @@ export class SandboxSession {
 			credential: (signal) => this.githubTokenForGh(signal),
 			tree: {
 				set: (key, value) => tree.set(key, value),
-				privateData: () => this.treeReadPrivate(),
-				chargeIfWithin: treeStoreOf(tree).chargeIfWithin,
+				privateData: () => this.treeReadPrivateNow(),
+				chargeIfWithin: (charges) => tree.chargeIfWithin(charges),
 			},
 			review: deps.ghReview ?? REFUSING_GH_REVIEW,
 			isChild: deps.isChild ?? false,
@@ -1596,7 +1802,7 @@ export class SandboxSession {
 	 */
 	private async seedVisibility(): Promise<void> {
 		const visibility = await this.launchVisibility();
-		const seeded = await seedLaunchVisibility(this.tree, visibility);
+		const seeded = await seedLaunchVisibility(this.sharedTree, visibility);
 		this.deps.audit("launch_visibility", { visibility, privateData: seeded });
 	}
 
@@ -1646,7 +1852,9 @@ export class SandboxSession {
 			allowedDomains: [...this.deps.policy.registries, ...this.deps.policy.gitHosts, ...this.brokerDomains()],
 			deniedDomains: [...this.deps.policy.deniedDomains],
 			gitConfigs: denies.gitConfigs,
-			writeList: denies.writeList,
+			// ikeda's own code joins the widening guard only: a widening never opens it, and editing ikeda in its own
+			// checkout through the narrow profile and the file tools stays possible (no subagent starts then).
+			writeList: unique([...denies.writeList, ...this.childExtensionPaths]),
 			caseInsensitive: this.caseInsensitive,
 		};
 		const profile =
@@ -1752,6 +1960,7 @@ export class SandboxSession {
 			sandbox: this.paths,
 			addonDir: this.addonDir,
 			ghShimPaths: this.ghShimPaths,
+			launcherPaths: this.launcherPaths,
 			markers: this.markers,
 			pythonTree: this.python && "tree" in this.python ? this.python.tree : undefined,
 			gitDirs: unique([...this.gitDirs, ...index.gitDirs]),
@@ -2107,7 +2316,7 @@ export class SandboxSession {
 						broker: {
 							url: this.channel.url(),
 							treeUrl: `https://tree.ikeda.internal:${this.channel.port}`,
-							treeSocket: this.tree.socketPath,
+							treeSocket: deps.rootTree?.socketPath ?? this.tree.socketPath,
 							caKeyPath: caKeyPath(deps.stateDir),
 						},
 					}
@@ -2159,7 +2368,15 @@ export class SandboxSession {
 		const fs = this.deps.residueFs ?? nodeResidueFs;
 		if (this.madeSessionDir) {
 			this.madeSessionDir = false;
-			fs.remove(this.paths.sessionDir);
+			// A writer subagent's worktree still here was kept because its salvage failed (or never ran): it holds the
+			// subagent's work, so the session directory holding it stays, and so does every later session's residue sweep.
+			const worktrees = fs.list(posix.join(this.paths.sessionTmp, "worktrees"));
+			if (worktrees.length === 0) fs.remove(this.paths.sessionDir);
+			else
+				this.deps.audit("session_dir_kept", {
+					path: this.paths.sessionDir,
+					worktrees: worktrees.map((name) => posix.join(this.paths.sessionTmp, "worktrees", name)),
+				});
 			fs.remove(this.pinnedScriptDir);
 		}
 		const ownTmp = options.quit ? ownPiTmpDir(this.deps.piTmpRoot, this.deps.piTmpDir) : undefined;
@@ -2203,6 +2420,7 @@ export class SandboxSession {
 				mtime: (path) => fs.mtime(path),
 				list: (dir) => fs.list(dir),
 			}),
+			// A dead session's directory holding a writer subagent's worktree keeps the subagent's work (`stop`).
 			...staleSessionDirs({
 				sessions: this.paths.sessions,
 				anchors: this.paths.anchors,
@@ -2210,7 +2428,7 @@ export class SandboxSession {
 				list: (dir) => fs.list(dir),
 				liveCwds,
 				liveTmpDirs,
-			}),
+			}).filter((dir) => fs.list(posix.join(dir, "tmp", "worktrees")).length === 0),
 			// Dead sessions' pinned script copies. A live session works in its anchor.
 			...staleSessionDirs({
 				sessions: this.paths.scripts,

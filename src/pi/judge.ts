@@ -97,6 +97,11 @@ export function modelRegistryJudge(options: {
 	spec: string | undefined;
 	timeoutMs: number;
 	now: () => number;
+	/**
+	 * Takes the cost of each model call that answered (`usage.cost.total`), as a child records it for its parent's spend
+	 * cap (`subagent/handshake.ts` `JUDGE_USAGE_ENTRY`). Called before the answer is returned.
+	 */
+	onCost?: (costUsd: number | undefined) => void;
 }): CallJudgeModel {
 	return async (prompt, signal): Promise<ModelReply> => {
 		const registry = options.registry();
@@ -114,6 +119,7 @@ export function modelRegistryJudge(options: {
 				disableContinuation: true,
 			})
 			.result();
+		options.onCost?.(message.usage?.cost?.total);
 		const text = message.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 		return { stopReason: message.stopReason, text };
 	};
@@ -149,8 +155,11 @@ export interface JudgeGateDeps {
 	/** The pasted blocks of the latest user message, for the untrusted section. */
 	pasted: () => readonly string[];
 	treeReadPrivate: () => boolean;
-	/** Counts a model deny in the session tree (`escalations.judgeDenials`). */
-	countDenial: () => void;
+	/**
+	 * Counts a model deny in the session tree (`escalations.judgeDenials`). Awaited before the escalation check, so the
+	 * session limit counts this deny, a child's included once the root's tree service answered.
+	 */
+	countDenial: () => void | Promise<void>;
 	/**
 	 * After the human answered an escalation dialog: moves the tree's acknowledged watermark up to its denial count, so
 	 * the session limit counts again from there.
@@ -399,8 +408,20 @@ export class JudgeGate {
 			const stale = this.staleReason({ allowed: true, by: "judge", reason: decision.reason, modeGen });
 			if (stale !== undefined) return this.#stale(request, "judge", stale);
 		}
-		if (decision.source !== "unavailable") this.#deps.countDenial();
 		const denied: GateDecision = { allowed: false, reason: decision.reason, source: decision.source };
+		if (decision.source !== "unavailable") {
+			try {
+				await this.#deps.countDenial();
+			} catch (error) {
+				// The deny stands. ikeda's count never throws: it closes the session when the tree did not take it.
+				this.#deps.audit("judge_denial_uncounted", {
+					...auditAction(request),
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+			// A close while the count was made (its failure, say) asks no one.
+			if (this.#deps.closed()) return denied;
+		}
 		const escalation = engine.escalation();
 		if (escalation === undefined) return denied;
 		return this.#escalate(escalation, request, denied, ctx, signal, modeGen);

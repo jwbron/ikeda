@@ -15,6 +15,8 @@ export interface ScriptedToolCall {
 export interface ScriptedTurn {
 	text?: string;
 	toolCalls?: ScriptedToolCall[];
+	/** How long the answer waits before it is sent, as a slow model's would. */
+	delayMs?: number;
 }
 
 export interface ModelRequest {
@@ -96,6 +98,8 @@ export async function startMockModel(turns: Turn[] = []): Promise<MockModel> {
 		};
 		requests.push(request);
 		const turn = next(request);
+		if (turn.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, turn.delayMs));
+		if (res.destroyed) return;
 		if (request.stream) stream(res, request.model, turn);
 		else json(res, 200, completion(request.model, turn));
 	}

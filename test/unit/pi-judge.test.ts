@@ -87,6 +87,39 @@ describe("the model adapter", () => {
 		},
 	);
 
+	it("hands each answered model call's usage.cost.total to onCost before it returns", conformance, async () => {
+		const costs: Array<number | undefined> = [];
+		const registry = {
+			find: () => ({ id: "judge-1", provider: "acme" }),
+			streamSimple: () => ({
+				result: async () => ({
+					stopReason: "stop",
+					content: [{ type: "text", text: "{}" }],
+					usage: { cost: { total: 0.0042 } },
+				}),
+			}),
+		} as never;
+		const call = modelRegistryJudge({
+			registry: () => registry,
+			spec: "acme/judge-1",
+			timeoutMs: 1000,
+			now: Date.now,
+			onCost: (cost) => costs.push(cost),
+		});
+		await call(PROMPT, new AbortController().signal);
+		expect(costs).toEqual([0.0042]);
+		// A reply without usage hands on undefined, which the parent's cap takes as an accounting error.
+		const { registry: bare } = fakeRegistry(async () => ({ stopReason: "stop", text: "{}" }));
+		await modelRegistryJudge({
+			registry: () => bare,
+			spec: "acme/judge-1",
+			timeoutMs: 1000,
+			now: Date.now,
+			onCost: (cost) => costs.push(cost),
+		})(PROMPT, new AbortController().signal);
+		expect(costs).toEqual([0.0042, undefined]);
+	});
+
 	it("passes a signal that aborts at the deadline even when the caller never aborts", conformance, async () => {
 		let seen: AbortSignal | undefined;
 		const { registry } = fakeRegistry(async (options) => {

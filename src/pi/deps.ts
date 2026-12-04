@@ -41,6 +41,7 @@ import type { ScanReport } from "../scan/scan.ts";
 import type { ReadyFs } from "../startup/ready.ts";
 import type { TreeClient } from "../state/tree.ts";
 import { canaryDigest } from "../subagent/handshake.ts";
+import type { SpawnChild } from "../subagent/tool.ts";
 import { localExec } from "./sandbox.ts";
 import { processSignals, type SignalHost } from "./signals.ts";
 import type { StartupDeps } from "./startup.ts";
@@ -62,6 +63,8 @@ export interface SandboxRequest {
 	ghReview?: GhWriteReview;
 	/** Whether this pi process is a subagent. */
 	isChild?: boolean;
+	/** A child's link to the root's tree service (`SandboxSessionDeps.rootTree`). */
+	rootTree?: SandboxSessionDeps["rootTree"];
 	/** A child whose canary digest matches the root's: the sandbox skips the canary (`SandboxSessionDeps.canaryReused`). */
 	canaryReused?: boolean;
 }
@@ -148,6 +151,15 @@ export interface IkedaDeps extends StartupDeps {
 	treeClient?: (socketPath: string, token: string, pid: number) => TreeClient;
 	/** A child's heartbeat timing (`subagent/heartbeat.ts`). Default: 2 s, and 5 s unreachable. Tests only. */
 	childHeartbeat?: { intervalMs: number; lostAfterMs: number };
+	/**
+	 * What the `subagent` tool starts a child with, before the child's own arguments. Default: the launcher
+	 * (`launcherPath`) with no arguments. Tests start pi itself.
+	 */
+	subagentLauncher?: { command: string; args: readonly string[] };
+	/** Spawns a child process (`subagent/tool.ts` `SpawnChild`). Default: `sandbox/subagent-proc.ts`. Tests only. */
+	subagentSpawn?: SpawnChild;
+	/** Shorter handshake timeout and cap checks of the `subagent` tool. Tests only. */
+	subagentTimings?: { handshakeTimeoutMs?: number; budgetCheckMs?: number };
 }
 
 /** The most entries `sha256Tree` hashes. */
@@ -488,6 +500,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 			gitReview,
 			ghReview,
 			isChild,
+			rootTree,
 			canaryReused,
 		}) =>
 			new SandboxSession({
@@ -516,6 +529,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 				...(gitReview ? { gitReview } : {}),
 				...(ghReview ? { ghReview } : {}),
 				...(isChild !== undefined ? { isChild } : {}),
+				...(rootTree ? { rootTree } : {}),
 				...(canaryReused !== undefined ? { canaryReused } : {}),
 				...(noticeReverts ? { reverted: noticeReverts } : {}),
 			}),

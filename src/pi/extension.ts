@@ -19,9 +19,11 @@
 // `tool_call` to its `tool_result`, so none starts while a widened command runs and a widened command waits for the
 // ones running. The session, the call's abort, a judged allow's freshness, and the mode generation are checked again
 // once the lock is held, and only then are the call's tree charges made, its `readOnly` budget and the egress gate's
-// tree cap together in one atomic step (`chargeIfWithin`), so a call aborted or refused before the charge is committed spends nothing. The hold is also released at the call's `tool_execution_end`, at
-// `agent_end`, and when the session closes or shuts down, since a call blocked or aborted after `tool_call` gets no
-// `tool_result`. A call another tool made (`parentToolCallId`, recorded with the lock until its execution ends) joins
+// tree cap together in one atomic step (`chargeIfWithin`), so a call aborted or refused before the charge is
+// committed spends nothing. All four are checked again once the charge is made, which in a child waits on the root's
+// tree service, and a call that fails them then is blocked with its charge kept. The hold is also released at the
+// call's `tool_execution_end`, at `agent_end`, and when the session closes or shuts down, since a call blocked or
+// aborted after `tool_call` gets no `tool_result`. A call another tool made (`parentToolCallId`, recorded with the lock until its execution ends) joins
 // an ancestor's shared hold at once, ikeda's own tools included, and its widening is refused, since either would
 // otherwise wait for that ancestor forever.
 //
@@ -52,16 +54,23 @@
 // reuses the root's canary result when its canary digest is the one it reads from the root. Its mode is the stricter
 // of the root's, read from the root's tree service, and the policy default, reread before each tool call, each judged
 // action, and each network verdict. A mode that cannot be read is unavailable: the tool call, the judged action, or
-// the network verdict is denied, never decided in a fallback mode. An escalation ends it with the report instead of a
-// dialog. A closed child sends no model request: a close aborts the run in progress, and a run that starts while it
-// is closed is aborted in `before_agent_start`, before its first request. Every close stops its heartbeat. Its budgets,
-// first contacts, private-data state, reverts, escalation counts, and the root's authority still live in its own tree
-// service until P8's `RemoteTree`.
+// the network verdict is denied, never decided in a fallback mode. A call of a foreign tool declared `judged` is an
+// off-machine write, which the policy's `subagents.offMachineWrites: deny` refuses in a child before its destinations
+// are checked or the judge is asked. An escalation ends it with the report instead of a dialog. A closed child sends no model request: a close aborts the run in progress, and a run that starts while it
+// is closed is aborted in `before_agent_start`, before its first request. Every close stops its heartbeat, and records
+// the close's reason with `pi.appendEntry` (`CHILD_CLOSED_ENTRY`), which the parent carries in its tool result. Its
+// budgets, first contacts, private-data state, reverts, escalation counts, and the root's authority live in the root's
+// tree service, reached over its tree client (`state/remote-tree.ts` `RemoteTree`): it starts no tree service of its
+// own, and its judge reads the root's typed text and answers, refreshed with the root's mode before each judged action.
+//
+// The `subagent` tool (P8, `src/pi/subagent.ts`): a root spawns children through it. Every close, the shutdown, and so
+// a `/reload` (whose `session_shutdown` pi awaits before it builds the new runtime) kill every child still running.
 
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createCodemodeExtension, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AuditLog, Json } from "../audit/log.ts";
+import { CHILD_OFF_MACHINE_WRITE } from "../floor/repo.ts";
 import { checkMcpEndpoint, decideEgress, type EgressVerdict } from "../gate/egress.ts";
 import { builtinProblems, CODEMODE_TOOL, type IsOwn, MCP_SOURCE_PATH, mcpServerOf } from "../gate/ownership.ts";
 import {
@@ -73,7 +82,7 @@ import {
 } from "../gate/toolcall.ts";
 import { JudgeEngine } from "../judge/judge.ts";
 import type { JudgeInput, UntrustedAction } from "../judge/prompt.ts";
-import { NetworkDecider, SESSION_BYTES_KEY, treeStoreOf, UNLIMITED_CHARGE } from "../net/decider.ts";
+import { NetworkDecider, SESSION_BYTES_KEY, UNLIMITED_CHARGE } from "../net/decider.ts";
 import { type LoadedPolicy, narrowByRootProject } from "../policy/load.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
 import type { Quarantine } from "../scan/quarantine.ts";
@@ -81,6 +90,7 @@ import type { ScanReport } from "../scan/scan.ts";
 import { type ChildEnv, takeChildEnv, treeSocketProblem } from "../startup/child.ts";
 import { takeNonce } from "../startup/ready.ts";
 import { isMode, type Mode, stricterOf } from "../state/modes.ts";
+import { RemoteTree, type SharedTree } from "../state/remote-tree.ts";
 import { footer, reduceSession, type SessionState } from "../state/session.ts";
 import {
 	type BudgetCharge,
@@ -90,12 +100,12 @@ import {
 	JUDGE_DENIALS_ACKNOWLEDGED,
 	parseRootCanaryDigest,
 	parseRootProjectPolicy,
-	readKey,
 	type TreeClient,
 	type TreeService,
 } from "../state/tree.ts";
-import { HANDSHAKE_ENTRY } from "../subagent/handshake.ts";
+import { CHILD_CLOSED_ENTRY, HANDSHAKE_ENTRY, JUDGE_USAGE_ENTRY } from "../subagent/handshake.ts";
 import { firstHello, TreeHeartbeat } from "../subagent/heartbeat.ts";
+import type { SubagentRunner } from "../subagent/tool.ts";
 import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
 import { registerFileTools } from "./fs-tools.ts";
@@ -113,6 +123,7 @@ import { networkJudge } from "./network.ts";
 import { registerSandboxTools } from "./sandbox.ts";
 import { signalGuard } from "./signals.ts";
 import { runStartup, type StartupResult } from "./startup.ts";
+import { registerSubagentTool } from "./subagent.ts";
 
 export const STATUS_KEY = "ikeda";
 
@@ -139,10 +150,13 @@ export interface Runtime {
 	/** The judge's input for an action now: the policy, the facts, the human's authority, and the untrusted action. */
 	judgeInput(action: UntrustedAction, offMachineWrite?: boolean): JudgeInput;
 	/**
-	 * Aborts every running command and stops the sandbox, whatever the state. On `quit` pi's own temp directory goes
-	 * too, since pi exits (a reload, new, resume, or fork keeps the process and its TMPDIR).
+	 * Kills every subagent still running, aborts every running command, and stops the sandbox, whatever the state. On
+	 * `quit` pi's own temp directory goes too, since pi exits (a reload, new, resume, or fork keeps the process and its
+	 * TMPDIR).
 	 */
 	shutdown(reason?: string): Promise<void>;
+	/** The `subagent` tool's runner: the children this process spawned. */
+	subagents(): SubagentRunner | undefined;
 }
 
 /** Whether a tool's source path is ikeda's own extension: the same path, or the same file once resolved. */
@@ -282,19 +296,28 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	let policyMode: Mode = "sandbox-only";
 	/** A child's client of the root's tree service, once the root answered its first hello. */
 	let rootTree: TreeClient | undefined;
+	/** A child's session tree: the root's tree service over `rootTree` (`state/remote-tree.ts`). */
+	let remoteTree: RemoteTree | undefined;
 	let heartbeat: TreeHeartbeat | undefined;
 	const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+	/** Numbers each of a child's mode reads in the order they start, so an answer older than the one applied is dropped. */
+	let modeRefreshSeq = 0;
+	/** The number of the mode read whose answer is the mode now. */
+	let modeAppliedSeq = 0;
 	/**
 	 * A child's mode, reread before each judged action: the stricter of the root's mode, from the root's tree service,
 	 * and the policy default. Returns why the root's mode could not be read, which makes the mode unavailable: the caller
 	 * denies the action, and the mode is left as it was, never taken as `sandbox-only`, where the policy's registries and
-	 * git hosts pass their first contact.
+	 * git hosts pass their first contact. Reads may overlap: an answer to a read started before the one whose answer was
+	 * applied is dropped (`modeRefreshSeq`), so a stale mode never replaces a newer one.
 	 */
 	const refreshChildMode = async (): Promise<string | undefined> => {
+		const seq = ++modeRefreshSeq;
 		let value: unknown;
 		try {
-			if (!rootTree) throw new Error("this subagent has no link to its root");
-			value = await rootTree.get("mode");
+			if (!rootTree || !remoteTree) throw new Error("this subagent has no link to its root");
+			// The root's authority and private-data flag come along, so the judge decides with the root's, never its own.
+			[value] = await Promise.all([rootTree.get("mode"), remoteTree.refresh()]);
 		} catch (error) {
 			audit("root_mode_unreadable", { error: describeError(error) });
 			return `the root's mode could not be read (${describeError(error)}), so this subagent's mode is unavailable`;
@@ -303,6 +326,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			audit("root_mode_unreadable", { error: "the root's tree service did not answer with a mode" });
 			return "the root's tree service did not answer with a mode, so this subagent's mode is unavailable";
 		}
+		if (seq < modeAppliedSeq) return undefined;
+		modeAppliedSeq = seq;
 		applyMode(stricterOf(value, policyMode));
 		return undefined;
 	};
@@ -321,6 +346,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			throw new Error(`the root's tree service did not answer this subagent: ${describeError(error)}`);
 		}
 		rootTree = client;
+		remoteTree = new RemoteTree(client);
 		heartbeat = new TreeHeartbeat({
 			hello: async () => checkRootHello(await client.hello()),
 			onLost: (reason) => close(reason),
@@ -362,23 +388,18 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	};
 	const auditTreeWrite = (key: string, error: unknown) =>
 		audit("tree_write_failed", { key, error: error instanceof Error ? error.message : String(error) });
+	/** The session tree this process shares (`SandboxSession.sharedTree`), the root's own or, in a child, the root's. */
+	const sharedTree = (): SharedTree | undefined => sandbox?.sharedTree;
 	const authority = new AuthorityRecorder({
 		declared: () => result?.policy?.effective.tools ?? {},
 		persistTyped: (text) => treeOrThrow().recordTyped(text),
 		persistAnswers: (answers) => treeOrThrow().recordAskUserAnswers(answers),
-		committed: () => {
-			const tree = sandbox?.tree.snapshot();
-			return { typed: tree?.typedText ?? [], answers: tree?.askUserAnswers ?? [] };
-		},
+		// The root's authority: its own tree's now, and in a child the root's as of the refresh before the judged action.
+		committed: () => sharedTree()?.authority() ?? { typed: [], answers: [] },
 	});
 
-	/** A tree counter now, or undefined without a tree. */
-	const treeCounter = (key: string): number | undefined => {
-		const tree = sandbox?.tree;
-		if (!tree) return undefined;
-		const value = readKey(tree.snapshot(), key);
-		return typeof value === "number" ? value : undefined;
-	};
+	/** A model-denial counter of the tree (`SharedTree.counter`), or undefined without a tree. */
+	const treeCounter = (key: string): number | undefined => sharedTree()?.counter(key);
 	/** The tree's model denials past the watermark of the human's last answer to an escalation. */
 	const unacknowledgedDenials = (): number | undefined => {
 		const denials = treeCounter(JUDGE_DENIALS);
@@ -412,6 +433,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 					spec: judgePolicy?.model,
 					timeoutMs,
 					now: deps.now,
+					// A child's judge spends from its spend cap, which its parent counts from its events.
+					...(root ? {} : { onCost: recordJudgeCost }),
 				}),
 			now: deps.now,
 			hash: sha256Hex,
@@ -426,14 +449,21 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			authority: () => authority.authority(),
 			pasted: () => authority.pasted(),
 			treeReadPrivate: () => sandbox?.treeReadPrivate() ?? true,
-			countDenial: () => {
+			countDenial: async () => {
+				// Awaited before the escalation check, so a child's count is the root's tree service's answer. A count that
+				// could not be made closes the session, since the session denial limit could not be enforced.
 				try {
-					sandbox?.tree.add(JUDGE_DENIALS, 1);
+					await sharedTree()?.add(JUDGE_DENIALS, 1);
 				} catch (error) {
 					auditTreeWrite(JUDGE_DENIALS, error);
+					close(
+						`the judge's denial could not be counted in the session tree (${describeError(error)}), so the session denial limit cannot be enforced`,
+					);
 				}
 			},
 			acknowledgeEscalation: () => {
+				// A child never asks the human, so only the root acknowledges.
+				if (!root) return;
 				try {
 					sandbox?.tree.acknowledgeJudgeDenials();
 				} catch (error) {
@@ -489,9 +519,46 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		}
 	};
 
+	/** The children this process spawned through the `subagent` tool, once it is registered. */
+	let subagents: SubagentRunner | undefined;
+	/** Kills every child still running, audited when one could not be. */
+	const killSubagents = (reason: string): Promise<void> =>
+		subagents?.killAll(reason).catch((error: unknown) => {
+			audit("subagent_kill_failed", { error: describeError(error) });
+		}) ?? Promise.resolve();
+
+	/** A child's close reason, recorded once for the parent (`CHILD_CLOSED_ENTRY`), after its handshake. */
+	let closeReported = false;
+	let handshakeSent = false;
+	const reportChildClose = () => {
+		if (root || closeReported || !handshakeSent || state.status !== "closed") return;
+		closeReported = true;
+		try {
+			pi.appendEntry(CHILD_CLOSED_ENTRY, { reason: state.reason });
+		} catch (error) {
+			audit("child_close_unreported", { error: describeError(error) });
+		}
+	};
+
+	/**
+	 * A child's judge model call's cost, recorded for the parent (`JUDGE_USAGE_ENTRY`), which counts it toward the child's
+	 * spend cap. A cost that could not be recorded closes the child, since its spend cap could not be enforced.
+	 */
+	const recordJudgeCost = (costUsd: number | undefined) => {
+		try {
+			pi.appendEntry(JUDGE_USAGE_ENTRY, { costUsd });
+		} catch (error) {
+			close(
+				`the cost of a judge call could not be recorded for the parent (${describeError(error)}), so this subagent's spend cap cannot be enforced`,
+			);
+		}
+	};
+
 	const close = (reason: string) => {
 		// At once, before anything else: no judge call, dialog, or network verdict starts or goes on after a close.
 		sessionAbort.abort();
+		// No child of a closed session goes on.
+		void killSubagents(reason);
 		if (!started) {
 			early.push(reason);
 			return;
@@ -503,6 +570,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		state = reduceSession(state, { type: "close", reason });
 		if (before.status === "closed") return;
 		audit("session_closed", { reason });
+		reportChildClose();
 		releaseAllForeign();
 		sandbox?.runner.close();
 		void sandbox?.files.close();
@@ -565,6 +633,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 							networkJudge: judgeNetwork,
 							// A child lets nothing pass unjudged while its mode cannot be read from the root.
 							...(root ? {} : { networkReady: refreshChildMode }),
+							...(child && remoteTree ? { rootTree: { tree: remoteTree, socketPath: child.treeSocket } } : {}),
 							gitReview,
 							ghReview,
 							isChild: !root,
@@ -601,8 +670,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 				if (unavailable !== undefined) close(unavailable);
 			}
 			try {
-				// The tree holds the root's mode for children (P8). A closed session's tree is gone.
-				if (state.status !== "closed") sandbox?.tree.setMode(mode);
+				// The root's tree holds the root's mode for children (P8). A closed session's tree is gone.
+				if (root && state.status !== "closed") sandbox?.tree.setMode(mode);
 			} catch (error) {
 				close(`the session tree could not record the mode: ${error instanceof Error ? error.message : String(error)}`);
 			}
@@ -629,8 +698,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		state: () => state,
 		mode: () => mode,
 		setMode: (next) => {
-			// The tree first, so a mode the tree did not take is not shown as current.
-			if (state.status !== "closed") sandbox?.tree.setMode(next);
+			// The tree first, so a mode the tree did not take is not shown as current. A child's mode is the root's.
+			if (root && state.status !== "closed") sandbox?.tree.setMode(next);
 			applyMode(next);
 		},
 		sandbox: () => (state.status === "closed" ? undefined : sandbox),
@@ -640,6 +709,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		judgeInput: (action, offMachineWrite = false) => (gate ?? buildGate()).input(action, offMachineWrite),
 		footerText,
 		noticeReverts,
+		subagents: () => subagents,
 		quarantine: () => {
 			const scan = sandbox?.scan;
 			if (!scan) return undefined;
@@ -649,12 +719,25 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			// At once, as a close does: no judge call, dialog, or network verdict outlives the session's shutdown.
 			sessionAbort.abort();
 			detachSignals?.();
+			// The root's writers stop and every foreign tool call's shared hold goes before the children's kill is awaited:
+			// a writer child's salvage holds the exclusivity lock alone, which a shared hold left in place would make wait
+			// forever. No new command is admitted, and every started one is aborted.
+			const quiesce = () => {
+				sandbox?.runner.close();
+				releaseAllForeign();
+			};
+			quiesce();
+			// Every child is gone before the shutdown ends, so a `/reload`'s new runtime, which pi builds only after it,
+			// starts with none of this runtime's children running (ledger L-099).
+			const killed = killSubagents(`the session shut down (${reason ?? "shutdown"})`);
 			await ready;
+			// Again for a session startup made meanwhile.
+			quiesce();
+			await killed;
 			heartbeat?.stop();
-			releaseAllForeign();
-			// No new command is admitted, and `stop` waits for the started ones (a killed foreground command through its
-			// post-command scan) before it stops the scan and tears the sandbox down.
-			sandbox?.runner.close();
+			// Only once every child's salvage ended: `stop` waits for the started commands (a killed foreground command
+			// through its post-command scan), stops the scan, tears the sandbox down, and removes the session's temp
+			// directory, where the writer worktrees are.
 			const settled = await sandbox?.stop({ quit: reason === "quit" });
 			const lines = [
 				...(settled?.moved ?? []).map(
@@ -735,7 +818,6 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		}
 	};
 
-	let handshakeSent = false;
 	pi.on("session_start", async (_event, ctx) => {
 		// A child proves its ikeda loaded before anything else: an entry the parent sees before `agent_start` and pi never
 		// sends to the model (`subagent/handshake.ts`, F-0.17).
@@ -758,6 +840,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		mcpSnapshot = takeMcpSnapshot(userMcpConfig, [ctx.cwd, deps.cwd, result?.policy?.projectRoot]);
 		// Startup's ownership check: every extension has registered its tools by now.
 		checkBuiltins();
+		// A child that closed during its startup reports why now, after its handshake.
+		reportChildClose();
 		await showFooter(ctx);
 	});
 
@@ -825,12 +909,20 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		sandbox?.exclusivity.unnestAll();
 	});
 
-	/** The tree's bytes so far for a counter, or infinity when there is no tree to charge. */
-	const treeCount = (key: string): number => {
-		const tree = runtime.sandbox()?.tree;
+	/**
+	 * The tree's bytes so far for a counter, read now (from the root's tree service in a child), or infinity when there is
+	 * no tree to charge or it could not be read, which sends the call to the judge.
+	 */
+	const treeCount = async (key: string): Promise<number> => {
+		const tree = runtime.sandbox()?.sharedTree;
 		if (!tree) return Number.POSITIVE_INFINITY;
-		const value = readKey(tree.snapshot(), key);
-		return typeof value === "number" ? value : Number.POSITIVE_INFINITY;
+		try {
+			const value = await tree.get(key);
+			return typeof value === "number" ? value : Number.POSITIVE_INFINITY;
+		} catch (error) {
+			audit("tree_read_failed", { key, error: describeError(error) });
+			return Number.POSITIVE_INFINITY;
+		}
 	};
 
 	const declaredTools = (): Readonly<Record<string, unknown>> => result?.policy?.effective.tools ?? {};
@@ -929,13 +1021,16 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	 * (`chargeIfWithin`), or none of them: a charge with a limit that other calls used up while this one waited refuses
 	 * it, and calling it again sends it to the judge.
 	 */
-	const commitCharges = (event: { toolName: string; toolCallId: string }, admission: Admission): Block | undefined => {
+	const commitCharges = async (
+		event: { toolName: string; toolCallId: string },
+		admission: Admission,
+	): Promise<Block | undefined> => {
 		if (admission.charges.length === 0) return undefined;
-		const tree = runtime.sandbox()?.tree;
+		const tree = runtime.sandbox()?.sharedTree;
 		if (!tree) return refuse(event, blockReason(runtime.state()));
 		let over: string[];
 		try {
-			over = tree.chargeIfWithin(admission.charges);
+			over = await tree.chargeIfWithin(admission.charges);
 		} catch (error) {
 			return refuse(
 				event,
@@ -952,9 +1047,9 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	/**
 	 * Lets a tool call that passed the gate run. A foreign one first takes the exclusivity lock shared for its tool call
 	 * id, held until its `tool_result` (a call nested in one holding the lock joins that hold, `ExclusivityLock`), and is
-	 * blocked when the session closed, the call was aborted, its approval went stale, or the mode changed while it
-	 * waited. Only then are its tree charges made, so a call refused or aborted meanwhile spends none. ikeda's own tools
-	 * take the lock themselves.
+	 * blocked when the session closed or began its shutdown, the call was aborted, its approval went stale, or the mode
+	 * changed while it waited. Only then are its tree charges made, so a call refused or aborted meanwhile spends none.
+	 * ikeda's own tools take the lock themselves.
 	 */
 	const admitToolCall = async (
 		event: { toolName: string; toolCallId: string },
@@ -974,11 +1069,15 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		if (!session) return refuse(event, blockReason(runtime.state()));
 		const aborted = () =>
 			refuse(event, `ikeda stopped ${event.toolName}: it was aborted while it waited for a widened command`);
+		const shuttingDown = () => refuse(event, `ikeda stopped ${event.toolName}: the session is shutting down`);
+		// The session's shutdown aborts the wait too: a hold granted after its quiesce would keep a writer child's salvage,
+		// which holds the lock alone, waiting.
+		const holdSignal = ctx.signal ? AbortSignal.any([sessionAbort.signal, ctx.signal]) : sessionAbort.signal;
 		let unlock: () => void;
 		try {
-			unlock = await session.exclusivity.acquireShared(ctx.signal, event.toolCallId);
+			unlock = await session.exclusivity.acquireShared(holdSignal, event.toolCallId);
 		} catch {
-			return aborted();
+			return sessionAbort.signal.aborted ? shuttingDown() : aborted();
 		}
 		// An abort after the lock was granted and before this ran: the call is stopped before anything is charged. This is
 		// ikeda's last moment to check: `tool_call` is the latest pi hook that can refuse a foreign tool before pi
@@ -986,15 +1085,34 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		// block the call, or abort the call while it prepares parallel calls, before it dispatches anything: the charges
 		// then stand for a call that never ran, which overcounts and so fails safe. A charge is never made after a call
 		// ran, so nothing is undercounted.
-		const blocked =
+		let blocked =
 			runtime.sandbox() !== session
 				? refuse(event, blockReason(runtime.state()))
 				: ctx.signal?.aborted
 					? aborted()
-					: (recheck() ?? commitCharges(event, admission));
+					: (recheck() ?? (await commitCharges(event, admission)));
+		// A child's charge waits on the root's tree service: a close, an abort, a stale approval, or a mode change meanwhile
+		// still blocks the call, its charge kept (an overcount, which fails safe). A child rereads the root's mode first, so
+		// a change of the root's mode while the charge waited is seen too, and a mode it cannot read blocks the call.
+		if (!blocked && !root && admission.modeGen !== undefined) {
+			const unavailable = await refreshChildMode();
+			if (unavailable !== undefined) blocked = refuse(event, `ikeda refused ${event.toolName}: ${unavailable}`);
+		}
+		if (!blocked)
+			blocked =
+				recheck() ??
+				(ctx.signal?.aborted
+					? refuse(event, `ikeda stopped ${event.toolName}: it was aborted while its tree charges were made`)
+					: undefined);
 		if (blocked) {
 			unlock();
 			return blocked;
+		}
+		// A shutdown that started meanwhile already released every recorded hold (`releaseAllForeign`), so this one is
+		// released at once instead of recorded.
+		if (sessionAbort.signal.aborted) {
+			unlock();
+			return shuttingDown();
 		}
 		releaseForeign(event.toolCallId);
 		foreignHolds.set(event.toolCallId, unlock);
@@ -1057,7 +1175,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 				ask: (host, port, origin) => decider.ask(host, port, origin),
 				lookup: (host) => deps.lookupHost(host),
 				hostIps: () => deps.hostIps(),
-				tree: treeStoreOf(session.tree),
+				tree: session.sharedTree,
 			},
 		);
 	};
@@ -1111,6 +1229,16 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	};
 
 	/**
+	 * In a child, the refusal of a call of a foreign tool declared `judged`, which the gate would judge (or ask the human
+	 * about) as an off-machine write: the policy's `subagents.offMachineWrites` is `deny` (`floor/repo.ts`
+	 * `CHILD_OFF_MACHINE_WRITE`). A `readOnly` call past its budget is still judged.
+	 */
+	const childOffMachineWrite = (verdict: ToolCallVerdict, toolName: string): string | undefined =>
+		!root && (verdict.action === "judge" || verdict.action === "human") && verdict.toolClass === "judged"
+			? `ikeda refused ${toolName}: it is declared judged, and ${CHILD_OFF_MACHINE_WRITE}. Report this to the user word for word, and do not try to work around it.`
+			: undefined;
+
+	/**
 	 * The gate's decision on a foreign tool call while the session is open: the block, or undefined to let it run. The
 	 * egress gate's checks wait on the judge, the resolver, and the tree, so once they end the session and the call are
 	 * checked again, and a verdict made in a mode that changed meanwhile is made again in the new one before anything
@@ -1120,22 +1248,28 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		event: { toolName: string; toolCallId: string; input: unknown },
 		ctx: ExtensionContext,
 	): Promise<Block | "close" | undefined> => {
-		const decide = () =>
-			decideForeignToolCall({
+		// The tree's count is read first, so the verdict and its mode generation are taken together, with nothing awaited.
+		const decide = async (): Promise<{ gen: number; verdict: ToolCallVerdict }> => {
+			const usedBytes = await treeCount(readOnlyBudgetKey(event.toolName));
+			const verdict = decideForeignToolCall({
 				toolName: event.toolName,
 				tools: pi.getAllTools(),
 				isOwn,
 				declared: declaredTools(),
 				mode,
 				args: event.input,
-				usedBytes: treeCount(readOnlyBudgetKey(event.toolName)),
+				usedBytes,
 			});
-		let gen = modeGen;
-		let verdict = decide();
+			return { gen: modeGen, verdict };
+		};
+		let { gen, verdict } = await decide();
 		if (verdict.action === "close") {
 			close(`tool ownership: ${verdict.reason}`);
 			return "close";
 		}
+		// A child's `judged` call is an off-machine write, refused before its destinations are checked or anyone is asked.
+		const childWrite = childOffMachineWrite(verdict, event.toolName);
+		if (childWrite !== undefined) return refuse(event, childWrite);
 		// Every call of a `builtin:mcp` tool the ownership gate did not refuse, whatever its class.
 		const mcp: { url?: string } | { refusal: string } =
 			verdict.action === "refuse" ? {} : mcpEndpointOf(event.toolName, event.input);
@@ -1155,12 +1289,13 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			if (ctx.signal?.aborted)
 				return refuse(event, `ikeda stopped ${event.toolName}: it was aborted while ikeda checked its destinations`);
 			if (gen !== modeGen) {
-				gen = modeGen;
-				verdict = decide();
+				({ gen, verdict } = await decide());
 				if (verdict.action === "close") {
 					close(`tool ownership: ${verdict.reason}`);
 					return "close";
 				}
+				const rechecked = childOffMachineWrite(verdict, event.toolName);
+				if (rechecked !== undefined) return refuse(event, rechecked);
 			}
 		}
 		const egressed = applyEgress(verdict, checked, egress, event);
@@ -1206,5 +1341,20 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	registerSandboxTools(pi, runtime, deps.cwd);
 	registerFileTools(pi, runtime, deps.cwd);
 	registerCommands(pi, runtime);
+	subagents = registerSubagentTool(pi, {
+		state: () => state,
+		ready,
+		sandbox: () => runtime.sandbox(),
+		policy: () => result?.policy,
+		audit,
+		depth: child?.depth ?? 0,
+		isChild: !root,
+		launcher: deps.subagentLauncher ?? { command: deps.launcherPath, args: [] },
+		...(deps.subagentSpawn ? { spawn: deps.subagentSpawn } : {}),
+		env: deps.env,
+		cwd: deps.cwd,
+		now: deps.now,
+		...(deps.subagentTimings ? { timings: deps.subagentTimings } : {}),
+	});
 	return runtime;
 }

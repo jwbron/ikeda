@@ -850,3 +850,68 @@ describe("the judged command", () => {
 		]);
 	});
 });
+
+describe("a subagent's requests", () => {
+	const child = (over: Partial<NetworkDeciderDeps> = {}) => {
+		let reads = 0;
+		const s = setup({ isChild: true, ...over });
+		const get = s.tree.get.bind(s.tree);
+		s.tree.get = async (key) => {
+			reads++;
+			return get(key);
+		};
+		return { ...s, reads: () => reads };
+	};
+
+	it.each([
+		["POST over plain http", "http://api.example.com/items", "POST"],
+		["POST over https", "https://api.example.com/items", "POST"],
+		["PUT", "https://api.example.com/items", "PUT"],
+		["DELETE", "https://api.example.com/items", "DELETE"],
+		["HEAD", "https://api.example.com/items", "HEAD"],
+		["OPTIONS", "https://api.example.com/items", "OPTIONS"],
+	])("refuses a %s without its first contact, a budget, or the judge", conformance, async (_what, url, method) => {
+		const { decider, calls, tree, reads } = child();
+		const unshown = { calls: 0 };
+		const body = method === "POST" || method === "PUT" ? "x=1" : undefined;
+		const verdict = await decider.decide(new Request(url, { method, ...(body ? { body } : {}) }), {
+			unshownBody: async () => {
+				unshown.calls++;
+				return false;
+			},
+		});
+		const shown = new URL(url).host;
+		expect(verdict).toEqual({
+			action: "deny",
+			reason: `ikeda refused ${method} ${shown}: it is an off-machine write from a subagent, and the policy's subagents.offMachineWrites is deny, so the human pushes a subagent's work`,
+		});
+		expect(calls).toEqual([]);
+		expect(reads()).toBe(0);
+		expect(unshown.calls).toBe(0);
+		expect(tree.state).toEqual(emptyTreeState());
+	});
+
+	it(
+		"refuses a POST to a host whose first contact srt's CONNECT already judged, without judging or charging it",
+		conformance,
+		async () => {
+			const { decider, calls, tree } = child();
+			// srt's proxy asks for the tunnel's host at CONNECT, before it resolves it and before any method is known.
+			expect(await decider.ask("api.example.com", 443)).toBe(true);
+			expect(calls).toEqual([{ kind: "firstContact", host: "api.example.com", port: 443, origin: {} }]);
+			const before = structuredClone(tree.state);
+			const verdict = await decider.decide(post("https://api.example.com/items", "secret=1"));
+			expect(verdict).toMatchObject({ action: "deny", reason: expect.stringContaining("subagents.offMachineWrites") });
+			expect(calls).toHaveLength(1);
+			expect(tree.state).toEqual(before);
+		},
+	);
+
+	it("lets a GET within the budgets pass unjudged, as in the root", conformance, async () => {
+		const { decider, calls, tree } = child();
+		seen(tree, "registry.npmjs.org");
+		expect(await decider.decide(get("https://registry.npmjs.org/left-pad"))).toEqual({ action: "allow" });
+		expect(calls).toEqual([]);
+		expect(tree.peek(SESSION_BYTES_KEY)).toBeGreaterThan(0);
+	});
+});

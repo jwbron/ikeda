@@ -45,12 +45,15 @@ export const foldsCase = (policy: FsPolicy): boolean => policy.caseInsensitive ?
 /**
  * Whether a canonical path is read-denied. srt mounts an empty directory over a denied directory and binds re-allowed
  * paths back inside it, so a path is denied when some deny holds it and no re-allow nested inside that deny holds it.
- * Any component matching a read pattern (`.env`, `id_rsa*`, ...) is denied by name, created when it may.
+ * An explicit deny (`readDenyExplicit`, the policy's `denyRead`) holding it denies it whatever is re-allowed. Any
+ * component matching a read pattern (`.env`, `id_rsa*`, ...) is denied by name, created when it may.
  */
 export function readDenial(path: string, policy: FsPolicy): string | undefined {
 	const fold = foldsCase(policy);
 	const name = components(path).find((part) => matchesReadPattern(part, fold));
 	if (name !== undefined) return `${path} is a secret by name (${name})`;
+	const explicit = (policy.readDenyExplicit ?? []).find((deny) => withinDeny(path, deny, fold));
+	if (explicit !== undefined) return `${path} is denied by the policy's denyRead (${explicit})`;
 	for (const deny of policy.readDeny) {
 		if (!withinDeny(path, deny, fold)) continue;
 		// The re-allow matches exactly, so a path that only folds to a re-allowed one stays denied.
