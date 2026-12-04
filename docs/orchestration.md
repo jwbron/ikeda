@@ -31,11 +31,11 @@ A builder writes the code and tests (no commits). An independent reviewer reruns
 
 ## Current state (2026-12-03)
 
-Committed through `bf6f745` (P0 linux, P1, P2a, P2b, the real pi fixes, P2c and the macos file worker in `3336de0`, the pi 1.8.0 pin bump in `cf1288f`, and the macos P0a, P2c, pi 1.8.0, and macos vfs docs fold in `bf6f745`). Not pushed.
+Committed through `982fd02` (P0 linux, P1, P2a, P2b, the real pi fixes, P2c and the macos file worker in `3336de0`, the pi 1.8.0 pin bump in `cf1288f`, the macos P0a, P2c, pi 1.8.0, and macos vfs docs fold in `bf6f745`, P3a Unit 1 in `86a69a5`, and the P3a Unit 1 docs fold in `982fd02`). Not pushed.
 
-In the working tree, uncommitted: P3a Unit 1 (`src/paths/gitdirs.ts`, `src/git/config-allow.ts`, `src/scan/hostfs.ts`, `src/fs/addon/openat.c`, `src/fs/addon/macos-openat-arm64.node`, `src/fs/addon/hashes.json`, `src/fs/macos-openat.ts`, and their unit tests `test/unit/gitdirs.test.ts`, `test/unit/config-allow.test.ts`, `test/unit/hostfs.test.ts`, and `test/unit/macos-openat.test.ts`) plus this docs pass (`docs/ledger.md` L-106 to L-115, `docs/design.md` revision 18, `docs/plan.md` revision 12, `docs/status.md`, and this file).
+In the working tree, uncommitted: P3a Unit 2 (`src/scan/scan.ts`, `src/scan/dirindex.ts`, `src/scan/git-host.ts`, `src/scan/node-fs.ts`, `src/scan/quarantine.ts`, `src/scan/walk-worker.ts`, updates in `src/paths/denies.ts`, `src/paths/gitdirs.ts`, `src/paths/index.ts`, `src/pi/commands.ts`, `src/pi/deps.ts`, `src/pi/extension.ts`, `src/pi/sandbox.ts`, `src/sandbox/bash.ts`, `src/sandbox/profiles.ts`, `src/sandbox/session.ts`, `src/scan/hostfs.ts`, and tests `test/unit/scan.test.ts`, `test/plugin/scan.test.ts`, `test/srt/scan.test.ts`, plus updates to existing test files) plus this docs pass (`docs/ledger.md` L-116 to L-120 and updated L-018, L-043, and L-061, `docs/design.md` revision 19, `docs/plan.md` revision 13, `docs/status.md`, `README.md`, and this file).
 
-P3a Unit 1 review: approved with notes by `gpt-6.2-sol`. On macos, `npm run check` passes (1054 tests across `unit` and `plugin`). Two P2 review notes stay open: `findGitDirs` accepts repeated interior separators (`/w//r`) after trimming trailing slashes (L-114), and `test/unit/hostfs.test.ts` lacks direct quarantine cleanup assertions on destination-close and source-revalidation failures (L-115). unverified: the linux `hostfs.ts` paths (`/proc/self/fd`) and the `srt` tests on linux.
+P3a code complete and reviewed: Unit 1 (`86a69a5`) and Unit 2 were both approved with notes by `gpt-6.2-sol`. On macos, `npm run check` passes (1,181 tests across `unit` and `plugin`) and `rpc` passes (35 tests). Three P2 review notes stay open: `findGitDirs` accepts repeated interior separators (`/w//r`) after trimming trailing slashes (L-114), `test/unit/hostfs.test.ts` lacks direct quarantine cleanup assertions on destination-close and source-revalidation failures (L-115), and directory restore in `/ikeda restore <id>` (`src/scan/quarantine.ts`) uses `lstat` plus rename, which is not atomic against a competing empty directory created after `lstat` (L-120). unverified: the linux `hostfs.ts` paths (`/proc/self/fd`), the linux `srt` gates (G-2c.1 and G-3a.1), and the G-2c.2 and G-3a.2 dogfood days on linux.
 
 P2c review: approved with notes by `gpt-6.2-sol` after two fix rounds by `claude-opus-5-5`, and committed in `3336de0`. The review note on the `privateDir` mask is closed (L-084, L-104). unverified: the `srt` project and G-2c.1 on linux (`npm run check:all` and `npm run check:pi` with pi 1.8.0), which also re-verify every P2a network refusal against a working proxy (L-083).
 
@@ -45,9 +45,9 @@ The pi 1.8.0 pin bump, approved by the human on 2026-12-03, is committed in `cf1
 
 ## Next steps
 
-Next: commit P3a Unit 1 and this docs pass with explicit paths, then build P3a Unit 2 (`src/scan/scan.ts`, session integration, and `/ikeda restore`).
+Next: commit P3a Unit 2 and this docs pass with explicit paths, then start P3b (approval lane, background tool, stub sweep, and macos platform interfaces).
 
-On linux: run `npm run check`, `npm run check:all`, and `npm run check:pi` with pi 1.8.0 for G-2c.1 (including the L-083 proxy re-verification) and P3a's linux `hostfs.ts` and `srt` tests, followed by the plan verifiers and a real pi test on 1.8.0.
+On linux: run `npm run check`, `npm run check:all`, and `npm run check:pi` with pi 1.8.0 for G-2c.1 (including the L-083 proxy re-verification) and G-3a.1 (P3a's linux `hostfs.ts` and `srt` tests), followed by the plan verifiers, a real pi test on 1.8.0, and the G-2c.2 and G-3a.2 dogfood days.
 
 macos: add the `(deny process-info-pidinfo)` rule to the kit's ikeda variant for the human's G-0.2 rerun, and have requests and certifi installed for the G-0.4 rerun. P3b builds the per-wrap assertion of the inserted denies, the 150 ms reaper, the own-port edit for the `background` tool, and the macos swap tests under srt.
 
