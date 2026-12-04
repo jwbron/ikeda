@@ -48,23 +48,23 @@ ikeda targets a well-meaning agent that cuts corners and prompt injection arrivi
 
 ## Current state
 
-Core runtime phases P0 through P8 are complete and independently reviewed: sandboxed shell and file worker, post-command scan, human approval lane, LLM judge, open-network plane, `git` and `gh` brokers, and isolated subagents with shared session-tree state. On macOS, 2,423 unit and plugin tests (68 files) and 164 real-`pi` RPC tests (12 files) pass against pinned `pi` 1.8.0 and `srt` 0.0.83.
+Core runtime phases P0 through P8 are complete and independently reviewed: sandboxed shell and file worker, post-command scan, human approval lane, LLM judge, open-network plane, `git` and `gh` brokers, and isolated subagents with shared session-tree state. P9 macOS completion is underway (`bea8849` added the macOS `setsid` launcher fallback and cross-platform `srt` test portability). On macOS, 2,423 unit and plugin tests (68 files), 164 real-`pi` RPC tests (12 files), 12 of 13 real-`srt` test files (including file-worker symlink races, brokers, network, scan, signals, and launcher), and 1,086 of 1,087 conformance tests pass against pinned `pi` 1.8.0 and `srt` 0.0.83.
 
-P9 real-`srt` conformance and live `pi` 1.8.0 integration testing is next.
+The single open macOS conformance failure under full parallel CPU load is the macOS process reaper test (`test/srt/macos-reaper.test.ts`), which passes solo but saw 2 survivor markers and 187 ms max latency under 25-file load.
 
 Still ahead before daily use (`unverified:`):
 
-- Full real-`srt` conformance suites on both Linux and macOS, including macOS symlink-swap tests under `srt` and macOS reaper timing checks.
+- Hardening the macOS process reaper under heavy parallel load and running the full real-`srt` conformance suite on Linux.
 - Live LLM judge evaluations against the adversarial and benign benchmark suites.
 - Live GitHub broker checks against a scratch repository (`git push` and `gh pr create`).
-- Live interactive `pi` 1.8.0 integration and dogfood sessions on both platforms.
+- Live interactive `launcher/ikeda-pi.sh` `pi` 1.8.0 smoke tests and dogfood sessions on both platforms.
 
 Linux and macOS share the same security outcomes in the conformance suite. On macOS, `pip`, `brew`, Go module fetches under TLS termination, and sandboxed local port binding are unsupported in v0 (`uv` covers Python packages, and background servers return after v0).
 
 ## Next steps
 
-- Run P9 macOS `srt` conformance and live interactive `pi` 1.8.0 integration checks, followed by the full Linux `srt` conformance suite.
-- Run live judge model evaluations and live GitHub scratch-repository checks.
+- Harden the macOS process reaper under heavy load, run a live `launcher/ikeda-pi.sh` `pi` 1.8.0 integration smoke test on macOS, and run live judge model evaluations.
+- Run the full Linux `srt` conformance suite and live GitHub scratch-repository checks.
 - Cut over from the previous setup on both machines, publish the `pi` upgrade runbook, and verify the first real `pi` pin bump.
 
 ## Documentation and contributing
