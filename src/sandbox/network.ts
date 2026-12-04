@@ -10,32 +10,11 @@
 // The request decider lets registries and git hosts serve unauthenticated reads only: GET and HEAD, and git's
 // upload-pack (fetch), never receive-pack (push).
 import { isIP } from "node:net";
+import { canonicalHost, isLocalhostName, isReservedName } from "../net/host.ts";
+
+export { canonicalHost, isLocalhostName, RESERVED_SUFFIX } from "../net/host.ts";
 
 export type AskAnswer = true | { allow: false; reason: string };
-
-/** The host as srt will dial it: WHATWG host parsing, brackets removed, `::ffff:` mapped, trailing dot removed. */
-export function canonicalHost(raw: string): string | undefined {
-	const bracketed = raw.includes(":") && !raw.startsWith("[") ? `[${raw}]` : raw;
-	let host: string;
-	try {
-		host = new URL(`http://${bracketed}/`).hostname;
-	} catch {
-		return undefined;
-	}
-	if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
-	const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host);
-	if (mapped?.[1]) host = mapped[1];
-	const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
-	if (hex?.[1] && hex[2]) {
-		const high = Number.parseInt(hex[1], 16);
-		const low = Number.parseInt(hex[2], 16);
-		host = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-	}
-	while (host.endsWith(".")) host = host.slice(0, -1);
-	return host.toLowerCase();
-}
-
-export const isLocalhostName = (host: string): boolean => host === "localhost" || host.endsWith(".localhost");
 
 /** The ask callback's answer for one host in P2a. */
 export function askHost(raw: string): AskAnswer {
@@ -90,8 +69,6 @@ export type LookupCallback = (
 
 export type Lookup = (hostname: string, options: { all?: boolean; family?: number }, callback: LookupCallback) => void;
 
-export const RESERVED_SUFFIX = ".ikeda.internal";
-
 /** Whether an address is loopback: `127.0.0.0/8` or `::1`, in any spelling, `::ffff:` mapped forms included. */
 export function isLoopbackAddress(address: string): boolean {
 	const host = canonicalHost(address);
@@ -139,9 +116,6 @@ export function brokerResolve(hosts: () => readonly string[], lookup: Lookup): L
 		});
 	};
 }
-
-/** Whether a canonical host name is `ikeda.internal` or under it. */
-const isReservedName = (name: string): boolean => name === RESERVED_SUFFIX.slice(1) || name.endsWith(RESERVED_SUFFIX);
 
 /** The allow-list entries for the broker channel: its names on its port. */
 export const brokerDomains = (hosts: readonly string[], port: number): string[] =>

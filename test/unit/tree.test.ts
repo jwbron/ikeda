@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	addKey,
+	chargeKeys,
 	cutToJsonBytes,
 	emptyTreeState,
 	JUDGE_DENIALS,
@@ -14,6 +15,7 @@ import {
 	MAX_AUTHORITY_BYTES,
 	MAX_AUTHORITY_ENTRIES,
 	MAX_AUTHORITY_ENTRY_BYTES,
+	MAX_CHARGES,
 	MAX_RESPONSE_BYTES,
 	readKey,
 	sessionRecordPath,
@@ -96,6 +98,71 @@ describe("tree state", () => {
 		const state = emptyTreeState();
 		expect(addKey(state, "budgets.tool:web_search", 12)).toBe(12);
 		expect(readKey(state, "budgets.tool:web_search")).toBe(12);
+	});
+});
+
+describe("chargeIfWithin", () => {
+	it("charges every counter together only when each stays within its limit", conformance, () => {
+		const state = emptyTreeState();
+		const charges = [
+			{ key: "budgets.netHost:example.com", amount: 100, limit: 150 },
+			{ key: "budgets.netSession", amount: 100, limit: 1000 },
+		];
+		expect(chargeKeys(state, charges)).toEqual([]);
+		expect(state.budgets).toEqual({ "netHost:example.com": 100, netSession: 100 });
+		expect(chargeKeys(state, charges)).toEqual(["budgets.netHost:example.com"]);
+		expect(state.budgets).toEqual({ "netHost:example.com": 100, netSession: 100 });
+		expect(chargeKeys(state, [{ key: "budgets.netSession", amount: 0, limit: 100 }])).toEqual([]);
+		expect(chargeKeys(state, [{ key: "budgets.netSession", amount: 0, limit: 99 }])).toEqual(["budgets.netSession"]);
+		expect(state.budgets.netSession).toBe(100);
+	});
+
+	it("refuses a malformed list, a key named twice, a non-counter, and an overflow, changing nothing", () => {
+		const state = emptyTreeState();
+		state.budgets.big = Number.MAX_SAFE_INTEGER;
+		const ok = { key: "budgets.a", amount: 1, limit: 10 };
+		for (const charges of [
+			[],
+			[{ key: "budgets.a", amount: -1, limit: 10 }],
+			[{ key: "budgets.a", amount: 1 }],
+			new Array(MAX_CHARGES + 1).fill(ok),
+			"budgets.a",
+		])
+			expect(() => chargeKeys(state, charges)).toThrow(/list of charges/);
+		expect(() => chargeKeys(state, [ok, ok])).toThrow(/charged twice/);
+		expect(() => chargeKeys(state, [{ key: "privateData", amount: 1, limit: 10 }])).toThrow(/not a counter/);
+		expect(() => chargeKeys(state, [ok, { key: "budgets.big", amount: 1, limit: Number.MAX_SAFE_INTEGER }])).toThrow(
+			/overflow/,
+		);
+		expect(state.budgets).toEqual({ big: Number.MAX_SAFE_INTEGER });
+	});
+
+	it("is served to a child over a request, persisted, and refused for root-only counters", conformance, () => {
+		const fs = memoryFs();
+		const tree = service(fs);
+		const token = tree.issue("child-a");
+		tree.attach(token, 77);
+		const value = [{ key: "budgets.netSession", amount: 40, limit: 50 }];
+		expect(ask(tree, { token, pid: 77, method: "chargeIfWithin", value })).toEqual({ id: 1, ok: true, result: [] });
+		expect(ask(tree, { token, pid: 77, method: "chargeIfWithin", value })).toEqual({
+			id: 1,
+			ok: true,
+			result: ["budgets.netSession"],
+		});
+		expect(tree.snapshot().budgets.netSession).toBe(40);
+		expect(fs.files.get(sessionRecordPath("/state", "s1"))?.text).toContain('"netSession": 40');
+		expect(
+			ask(tree, {
+				token,
+				pid: 77,
+				method: "chargeIfWithin",
+				value: [{ key: JUDGE_DENIALS_ACKNOWLEDGED, amount: 1, limit: 5 }],
+			}),
+		).toMatchObject({ ok: false, error: `${JUDGE_DENIALS_ACKNOWLEDGED} is changed by the root only` });
+		expect(ask(tree, { token, pid: 77, method: "chargeIfWithin", value: "x" })).toMatchObject({
+			ok: false,
+			error: "chargeIfWithin needs a list of charges",
+		});
 	});
 });
 

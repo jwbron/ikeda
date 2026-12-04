@@ -15,7 +15,9 @@
 // descendant, say), not by a same-user process that lies, which could read the child's environment anyway.
 //
 // Changes only move one way: counters only grow, a first contact is recorded once, and private-data state only turns
-// on, so a child cannot hand budget back to itself or clear what the tree has seen.
+// on, so a child cannot hand budget back to itself or clear what the tree has seen. A budget check and its charge are
+// one step (`chargeIfWithin`): it charges several counters together only when each stays within its limit, so two
+// processes, or the proxy and the foreign-tool gate, never both read the same remaining budget and both pass it.
 //
 // The root's authority lives here too (docs/plan.md P4, design "The judge"), so children read it rather than take it
 // from their own `input` events, which carry their task: the mode the human chose (`/ikeda mode`), the human's typed
@@ -78,7 +80,13 @@ export const TreeRequest = Type.Object(
 		id: Type.Integer(),
 		token: Type.String(),
 		pid: Type.Integer({ minimum: 1 }),
-		method: Type.Union([Type.Literal("hello"), Type.Literal("get"), Type.Literal("set"), Type.Literal("add")]),
+		method: Type.Union([
+			Type.Literal("hello"),
+			Type.Literal("get"),
+			Type.Literal("set"),
+			Type.Literal("add"),
+			Type.Literal("chargeIfWithin"),
+		]),
 		key: Type.Optional(Type.String()),
 		value: Type.Optional(Type.Unknown()),
 	},
@@ -289,6 +297,47 @@ export function setKey(state: TreeState, key: string, value: unknown): void {
 	throw new Error(`${key} cannot be set`);
 }
 
+/** The most counters one `chargeIfWithin` charges together. */
+export const MAX_CHARGES = 8;
+
+/** One counter of a `chargeIfWithin`: `amount` is added to `key` only if the total stays at or under `limit`. */
+export const BudgetChargeSchema = Type.Object(
+	{
+		key: Type.String(),
+		amount: Type.Integer({ minimum: 0, maximum: MAX_ADD }),
+		limit: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+	},
+	{ additionalProperties: false },
+);
+export type BudgetCharge = Static<typeof BudgetChargeSchema>;
+
+const BudgetChargesSchema = Type.Array(BudgetChargeSchema, { minItems: 1, maxItems: MAX_CHARGES });
+
+/**
+ * Charges every counter in `charges` together, or none: when any would pass its limit, nothing changes and the keys
+ * that would are returned, in order. An empty answer means every counter was charged. A zero amount only checks.
+ * Throws on a malformed list, a key named twice, a key that is not a budget or escalation counter, and an overflow.
+ */
+export function chargeKeys(state: TreeState, charges: unknown): string[] {
+	if (!Value.Check(BudgetChargesSchema, charges)) throw new Error("chargeIfWithin needs a list of charges");
+	const seen = new Set<string>();
+	const over: string[] = [];
+	const totals: { map: Record<string, number>; name: string; total: number }[] = [];
+	for (const { key, amount, limit } of charges) {
+		if (seen.has(key)) throw new Error(`${key} is charged twice`);
+		seen.add(key);
+		const counter = counterOf(state, key);
+		if (!counter) throw new Error(`${key} is not a counter`);
+		const total = (own(counter.map, counter.name) ?? 0) + amount;
+		if (!Number.isSafeInteger(total)) throw new Error("counter overflow");
+		if (total > limit) over.push(key);
+		totals.push({ ...counter, total });
+	}
+	if (over.length > 0) return over;
+	for (const { map, name, total } of totals) if (total !== (own(map, name) ?? 0)) map[name] = total;
+	return [];
+}
+
 const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
 export interface TreeFs {
@@ -363,6 +412,16 @@ export class TreeService {
 		const total = addKey(next, key, amount);
 		this.commit(next, this.tokens);
 		return total;
+	}
+
+	/** Charges every counter in `charges` together if each stays within its limit (`chargeKeys`). */
+	chargeIfWithin(charges: readonly BudgetCharge[]): string[] {
+		for (const charge of charges)
+			if (ROOT_ONLY_COUNTERS.has(charge.key)) throw new Error(`${charge.key} is changed by the root only`);
+		const next = structuredClone(this.state);
+		const over = chargeKeys(next, charges);
+		if (over.length === 0) this.commit(next, this.tokens);
+		return over;
 	}
 
 	/**
@@ -598,6 +657,10 @@ export class TreeService {
 
 	private apply(request: TreeRequest, child: string): unknown {
 		if (request.method === "hello") return { child };
+		if (request.method === "chargeIfWithin") {
+			if (!Value.Check(BudgetChargesSchema, request.value)) throw new Error("chargeIfWithin needs a list of charges");
+			return this.chargeIfWithin(request.value);
+		}
 		if (request.key === undefined) throw new Error("missing key");
 		if (request.method !== "get" && ROOT_ONLY_COUNTERS.has(request.key))
 			throw new Error(`${request.key} is changed by the root only`);
@@ -624,6 +687,8 @@ export interface TreeClient {
 	set(key: string, value: unknown): Promise<void>;
 	/** Adds to a counter and returns the new total. */
 	add(key: string, amount: number): Promise<number>;
+	/** Charges the counters together if each stays within its limit, and returns the keys that would not. */
+	chargeIfWithin(charges: readonly BudgetCharge[]): Promise<string[]>;
 }
 
 /**
@@ -690,5 +755,6 @@ export function createTreeClient(socketPath: string, token: string, pid: number)
 			await call("set", key, value);
 		},
 		add: async (key, amount) => (await call("add", key, amount)) as number,
+		chargeIfWithin: async (charges) => (await call("chargeIfWithin", undefined, charges)) as string[],
 	};
 }

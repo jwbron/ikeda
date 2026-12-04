@@ -92,6 +92,8 @@ export function startFakeChild(options: FakeChildOptions): Promise<FakeChild> {
 						await unwrap({ op: "tree", method: "set", key, value });
 					},
 					add: async (key, amount) => (await unwrap({ op: "tree", method: "add", key, value: amount })) as number,
+					chargeIfWithin: async (charges) =>
+						(await unwrap({ op: "tree", method: "chargeIfWithin", value: charges })) as string[],
 				},
 				kill: async () => {
 					child.stdin.end();
