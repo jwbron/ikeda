@@ -6,9 +6,11 @@
 //
 // Also, with srt 0.0.83's own macos profile and ikeda's edit: a command cannot remove, replace, or add a marker file
 // when a writable root covers the marker directory, and its processes are still found when a read deny covers it. A
-// marker file the host finds removed or replaced fails the reap, a pid whose start time changed is never signalled,
-// a reaper that ignores SIGTERM is killed at stop, and a reaper whose input breaks fails the request in flight and is
-// killed.
+// marker file the host finds removed or replaced fails the reap, a pid whose start time changed is never signalled, a
+// process whose SIGSTOP the kernel dropped is stopped again before any SIGKILL, a killed process whose exit is not
+// confirmed fails the reap even when a scan finds nothing, and is carried into the next attempt, which an empty scan
+// cannot clear until that exit is confirmed, a reaper that ignores SIGTERM is killed at stop, and a reaper whose input
+// breaks fails the request in flight and is killed.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,11 +44,22 @@ const SPAWN = [
 const profileDenying = (path: string): string =>
 	`(version 1)\n(allow default)\n(deny file-read* (literal ${JSON.stringify(path)}))\n${PROCESS_INFO_DENY}\n`;
 
-const sandboxed = (deny: string, command: string, env: Record<string, string>): ChildProcess =>
+const sandboxed = (deny: string, command: string, env: Record<string, string>, detached = false): ChildProcess =>
 	spawn("/usr/bin/sandbox-exec", ["-p", profileDenying(deny), "/bin/bash", "-c", command], {
 		env: { PATH: "/usr/bin:/bin", ...env },
 		stdio: "ignore",
+		detached,
 	});
+
+/** Best effort: SIGKILL to the process group of a child spawned `detached`, its background children included. */
+const killGroup = (child: ChildProcess): void => {
+	if (child.pid === undefined) return;
+	try {
+		process.kill(-child.pid, "SIGKILL");
+	} catch {
+		// The group is already gone.
+	}
+};
 
 const exited = (child: ChildProcess): Promise<number | null> =>
 	new Promise((resolve) => child.once("exit", (code) => resolve(code)));
@@ -290,6 +303,291 @@ describe.skipIf(!python)("the reaper's process identity", () => {
 			await gone;
 			expect(alive(child.pid)).toBe(false);
 		} finally {
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	it("stops a process again when the kernel dropped its SIGSTOP, before any SIGKILL", {
+		tags: ["conformance"],
+	}, async () => {
+		const base = sandboxTestBase();
+		let child: ChildProcess | undefined;
+		try {
+			const deny = join(base, "drop.deny");
+			const allow = join(base, "drop.allow");
+			writeFileSync(deny, "");
+			writeFileSync(allow, "");
+			child = sandboxed(deny, "/bin/sleep 30 & exec /bin/sleep 30", {}, true);
+			const gone = exited(child);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			// The first SIGSTOP to each process is not sent, as the kernel drops one that lands during execve. The first
+			// SIGKILL to each process records whether it was stopped when it was sent.
+			const out = check(
+				[
+					"deny, allow = os.fsencode(sys.argv[2]), os.fsencode(sys.argv[3])",
+					"send, dropped, at_kill = os.kill, set(), {}",
+					"def drop_first_stop(pid, sig):",
+					"    if sig == signal.SIGSTOP and pid not in dropped:",
+					"        dropped.add(pid)",
+					"        return",
+					"    if sig == signal.SIGKILL:",
+					"        info = BSDInfo()",
+					"        lib.proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, ctypes.byref(info), ctypes.sizeof(info))",
+					"        at_kill.setdefault(pid, info.pbi_status)",
+					"    send(pid, sig)",
+					"os.kill = drop_first_stop",
+					"reply = reap(deny, allow)",
+					'print(json.dumps({"dropped": len(dropped), "atKill": list(at_kill.values()), "killed": len(reply["killed"]), "survivors": reply["survivors"]}))',
+				].join("\n"),
+				[deny, allow],
+			);
+			const reply = JSON.parse(out) as { dropped: number; atKill: number[]; killed: number; survivors: number[] };
+			expect(reply.dropped).toBe(2);
+			expect(reply.killed).toBe(2);
+			expect(reply.survivors).toEqual([]);
+			// SSTOP is 4 in <sys/proc.h>.
+			expect(reply.atKill).toEqual([4, 4]);
+			await gone;
+		} finally {
+			if (child) killGroup(child);
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	it("does not report a reap clean while a killed process's exit is unconfirmed, though a scan finds nothing", {
+		tags: ["conformance"],
+	}, async () => {
+		const base = sandboxTestBase();
+		const children: ChildProcess[] = [];
+		try {
+			const files = ["never", "later"].map((name) => ({
+				deny: join(base, `${name}.deny`),
+				allow: join(base, `${name}.allow`),
+			}));
+			for (const { deny, allow } of files) {
+				writeFileSync(deny, "");
+				writeFileSync(allow, "");
+				children.push(sandboxed(deny, "exec /bin/sleep 30", {}, true));
+			}
+			const gone = children.map(exited);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			// Each process's exit stays unconfirmed for its first `hold` waits after the kill. Each wait returns only once
+			// the process has really exited, so every scan after the kill finds nothing.
+			const out = check(
+				[
+					"real_exit_confirmed, real_wait_gone, real_scan = exit_confirmed, wait_gone, scan",
+					'held = {"waits": 0, "hold": 0}',
+					"events = []",
+					"def held_exit_confirmed(ident):",
+					'    return held["waits"] > held["hold"] and real_exit_confirmed(ident)',
+					"def logged_wait_gone(idents, limit):",
+					'    held["waits"] += 1',
+					"    unresolved = real_wait_gone(idents, limit)",
+					"    end = time.perf_counter() + 5",
+					"    while not all(real_exit_confirmed(i) for i in idents if i[1] is not None) and time.perf_counter() < end:",
+					"        time.sleep(0.001)",
+					'    events.append(["wait", sorted(i[0] for i in unresolved)])',
+					"    return unresolved",
+					"def logged_scan(deny, allow):",
+					"    found = real_scan(deny, allow)",
+					'    events.append(["scan", sorted(i[0] for i in found)])',
+					"    return found",
+					"exit_confirmed, wait_gone, scan = held_exit_confirmed, logged_wait_gone, logged_scan",
+					"out = {}",
+					'for name, hold, deny, allow in (("never", 99, sys.argv[2], sys.argv[3]), ("later", 2, sys.argv[4], sys.argv[5])):',
+					'    held["waits"], held["hold"] = 0, hold',
+					"    del events[:]",
+					"    reply = reap(os.fsencode(deny), os.fsencode(allow))",
+					'    settle = events[next(i for i, e in enumerate(events) if e[0] == "wait"):]',
+					'    out[name] = {"killed": reply["killed"], "survivors": reply["survivors"], "settle": settle}',
+					"print(json.dumps(out))",
+				].join("\n"),
+				files.flatMap(({ deny, allow }) => [deny, allow]),
+			);
+			type Reap = { killed: number[]; survivors: number[]; settle: Array<[string, number[]]> };
+			const reply = JSON.parse(out) as { never: Reap; later: Reap };
+			const [never, later] = children.map((child) => child.pid as number);
+			// Never confirmed: every wait leaves it unresolved and every scan is empty, and the reap still fails.
+			expect(reply.never.killed).toEqual([never]);
+			expect(reply.never.survivors).toEqual([never]);
+			expect(reply.never.settle).toEqual([
+				["wait", [never]],
+				["scan", []],
+				["wait", [never]],
+				["scan", []],
+				["wait", [never]],
+				["scan", []],
+				["wait", [never]],
+				["scan", []],
+			]);
+			// Confirmed on the third wait: the reap goes on past two empty scans and is clean only after the scan that
+			// follows the confirmation.
+			expect(reply.later.killed).toEqual([later]);
+			expect(reply.later.survivors).toEqual([]);
+			expect(reply.later.settle).toEqual([
+				["wait", [later]],
+				["scan", []],
+				["wait", [later]],
+				["scan", []],
+				["wait", []],
+				["scan", []],
+			]);
+			await Promise.all(gone);
+		} finally {
+			for (const child of children) killGroup(child);
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	/**
+	 * A python3 stand-in for `MacosReaper` that serves the reaper's source with each process's exit held unconfirmed for
+	 * the first `hold` waits after a kill, counted across attempts, and logs each attempt, wait, and scan to `<log>`.
+	 */
+	const heldReaper = (base: string, hold: number) => {
+		const hooks = join(base, `hooks-${hold}.py`);
+		const log = join(base, `events-${hold}.jsonl`);
+		writeFileSync(
+			hooks,
+			[
+				"real_exit_confirmed, real_wait_gone, real_scan, real_reap = exit_confirmed, wait_gone, scan, reap",
+				`held = {"waits": 0, "hold": ${hold}}`,
+				"def log(event):",
+				`    with open(${JSON.stringify(log)}, "a") as out:`,
+				"        out.write(json.dumps(event) + chr(10))",
+				"def held_exit_confirmed(ident):",
+				'    return held["waits"] > held["hold"] and real_exit_confirmed(ident)',
+				"def logged_wait_gone(idents, limit):",
+				'    held["waits"] += 1',
+				"    unresolved = real_wait_gone(idents, limit)",
+				"    end = time.perf_counter() + 5",
+				"    while not all(real_exit_confirmed(i) for i in idents if i[1] is not None) and time.perf_counter() < end:",
+				"        time.sleep(0.001)",
+				'    log(["wait", sorted(i[0] for i in unresolved)])',
+				"    return unresolved",
+				"def logged_scan(deny, allow):",
+				"    found = real_scan(deny, allow)",
+				'    log(["scan", sorted(i[0] for i in found)])',
+				"    return found",
+				"def logged_reap(deny, allow, carry=()):",
+				'    log(["reap", sorted(i[0] for i in carry)])',
+				"    return real_reap(deny, allow, carry)",
+				"exit_confirmed, wait_gone, scan, reap = held_exit_confirmed, logged_wait_gone, logged_scan, logged_reap",
+			].join("\n"),
+		);
+		// MacosReaper runs `<python> -I -S -c <source> serve`. The stand-in runs the source with an argument that starts
+		// nothing, then the hooks, then serve.
+		const stand = join(base, `python3-${hold}`);
+		writeFileSync(stand, `#!/bin/sh\nexec '${python}' -I -S -c "$4\nexec(open('${hooks}').read())\nserve()" hooked\n`);
+		chmodSync(stand, 0o755);
+		const replies: Array<{ survivors: number[]; unresolved: number[][] }> = [];
+		const reaper = new MacosReaper({
+			python: stand,
+			markerDir: join(base, `markers-${hold}`),
+			pause: () => Promise.resolve(),
+			onReap: (_marker, reply) => replies.push({ survivors: reply.survivors, unresolved: reply.unresolved }),
+		});
+		/** The logged events of each attempt, one array per reap request. */
+		const attempts = (): Array<Array<[string, number[]]>> => {
+			const out: Array<Array<[string, number[]]>> = [];
+			for (const line of readFileSync(log, "utf8").trim().split("\n")) {
+				const event = JSON.parse(line) as [string, number[]];
+				if (event[0] === "reap") out.push([]);
+				out.at(-1)?.push(event);
+			}
+			return out;
+		};
+		return { reaper, replies, attempts };
+	};
+
+	it("carries a killed process whose exit is unconfirmed into the next attempt, which an empty scan cannot clear", {
+		tags: ["conformance"],
+		timeout: 30_000,
+	}, async () => {
+		const base = sandboxTestBase();
+		const children: ChildProcess[] = [];
+		const reapers: MacosReaper[] = [];
+		try {
+			// The first attempt has four waits, so a hold of 5 is confirmed on the second wait of the second attempt, and a
+			// hold of 99 is never confirmed.
+			const out: Record<string, { clean: boolean; pid: number } & ReturnType<typeof heldReaper>> = {};
+			for (const [name, hold] of [
+				["later", 5],
+				["never", 99],
+			] as const) {
+				const held = heldReaper(base, hold);
+				reapers.push(held.reaper);
+				await held.reaper.start();
+				const marker = `carried${name}marker`;
+				const [deny] = held.reaper.markerReads(marker).deny;
+				const child = sandboxed(deny as string, "exec /bin/sleep 30", {}, true);
+				children.push(child);
+				const gone = exited(child);
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				const clean = await held.reaper.killCommandTree({ marker });
+				await gone;
+				out[name] = { clean, pid: child.pid as number, ...held };
+			}
+			const { later, never } = out as Record<"later" | "never", (typeof out)[string]>;
+			// Attempt 1's stop rounds scan the process until two rounds in a row find it stopped, so only its settle, from
+			// the first wait on, is fixed.
+			const settleOfFirst = (attempts: Array<Array<[string, number[]]>>) => {
+				const [first, ...retries] = attempts;
+				expect(first?.[0]).toEqual(["reap", []]);
+				return [first?.slice(first.findIndex((event) => event[0] === "wait")), ...retries];
+			};
+			const firstAttempt = (pid: number) => [
+				["wait", [pid]],
+				["scan", []],
+				["wait", [pid]],
+				["scan", []],
+				["wait", [pid]],
+				["scan", []],
+				["wait", [pid]],
+				["scan", []],
+			];
+			// Attempt 1 kills the process, cannot confirm its exit though every scan after the kill is empty, fails, and
+			// carries the process's identity. Attempt 2 finds nothing in any scan, yet waits on the carried process and is
+			// clean only on the scan after its exit is confirmed.
+			expect(later.clean).toBe(true);
+			expect(later.replies.map((reply) => reply.survivors)).toEqual([[later.pid], []]);
+			expect(later.replies[0]?.unresolved.map((ident) => ident[0])).toEqual([later.pid]);
+			expect(later.replies[1]?.unresolved).toEqual([]);
+			expect(settleOfFirst(later.attempts())).toEqual([
+				firstAttempt(later.pid),
+				[
+					["reap", [later.pid]],
+					["scan", []],
+					["scan", []],
+					["wait", [later.pid]],
+					["scan", []],
+					["wait", []],
+					["scan", []],
+				],
+			]);
+			// Never confirmed: attempts 2 and 3 find nothing in any scan and still fail, so the session closes.
+			const emptyRetry = (pid: number) => [
+				["reap", [pid]],
+				["scan", []],
+				["scan", []],
+				["wait", [pid]],
+				["scan", []],
+				["wait", [pid]],
+				["scan", []],
+				["wait", [pid]],
+				["scan", []],
+				["wait", [pid]],
+				["scan", []],
+			];
+			expect(never.clean).toBe(false);
+			expect(never.replies.map((reply) => reply.survivors)).toEqual([[never.pid], [never.pid], [never.pid]]);
+			expect(settleOfFirst(never.attempts())).toEqual([
+				firstAttempt(never.pid),
+				emptyRetry(never.pid),
+				emptyRetry(never.pid),
+			]);
+		} finally {
+			for (const reaper of reapers) await reaper.stop();
+			for (const child of children) killGroup(child);
 			rmSync(base, { recursive: true, force: true });
 		}
 	});

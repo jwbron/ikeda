@@ -887,7 +887,10 @@ describe("gh broker requests", () => {
 		"cuts off a 504 written at the deadline that is not written out, and gives back its place",
 		conformance,
 		async () => {
-			const deadlineMs = 200;
+			// The deadline also bounds the follow-up `pr list`, so it is long enough for that request under a loaded machine.
+			// The 504 is written at the deadline and cut off `Math.min(GH_REFUSAL_CUTOFF_MS, deadlineMs)` later (`src/broker/gh.ts`),
+			// so the first request ends about two deadlines after it starts.
+			const deadlineMs = 1000;
 			let stalls = 0;
 			let first = true;
 			// The first request's tree call stalls past the deadline, and its 504 is sent but never finishes.

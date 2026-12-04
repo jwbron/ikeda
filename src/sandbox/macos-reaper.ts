@@ -20,13 +20,24 @@
 // -S` and its source passed with `-c`, so no file on disk is run, no PYTHON* variable applies, and nothing outside its
 // runtime tree loads (`pythonRuntime`). The session refuses a python3 whose runtime tree overlaps a writable root and
 // write-denies the tree in every profile (`denies.ts` `DenyContext.pythonTree`). One reap stops every match with
-// SIGSTOP, round after round, until two full scans in a row find no new one (a fork in flight when a scan ran shows up
-// in the next), then SIGKILLs each one that still matches and scans again until none is left. A process is tracked as
-// its pid and start time (`proc_pidinfo` `PROC_PIDTBSDINFO`), and its sandbox, then its pid and start time, are checked
-// again immediately before each signal. `os.kill` still takes a numeric pid, so this narrows the window in which a pid
-// the kernel reused for another process could be signalled to the instructions between that check and the kill, and
-// does not close it (macos has no pidfd). The spike's single quiet round missed a process in 1 run of 100 (G-0.3). A reap that leaves a survivor is tried again, three attempts in all, and a
-// survivor after the third closes the session (`cleanup.ts`). A full scan costs about 12 ms over 960 processes on the
+// SIGSTOP, round after round, until two full scans in a row find no new one and every one found is stopped (a fork in
+// flight when a scan ran shows up in the next), then SIGKILLs each one that still matches, waits for them to exit, and
+// scans again until none is left. A SIGSTOP that lands while its process is in execve is dropped (on the work Mac,
+// macos 27.2.1, 36 and 45 of 221 stops sent to a bash that execs in a loop, unsandboxed): the process runs on in its
+// new image, forks, and runs again when a child it waits for is killed. So a match already sent SIGSTOP that the
+// kernel does not show stopped (`pbi_status` SSTOP) is sent it again, and its round does not count as quiet. A killed
+// process has left any fork it was in once it has exited, so the scan after the kill starts only once each killed
+// process is confirmed gone (its pid is free, names a process with another start time, or is a zombie), or a bounded
+// wait ran out. A process `proc_pidinfo` cannot read is not confirmed gone, so a scan that finds nothing ends the reap
+// only once every killed process is confirmed gone, and one still unconfirmed after the last wait is a survivor, as is
+// a process still under the profile (each is killed again). A process is tracked as its pid and start time (`proc_pidinfo` `PROC_PIDTBSDINFO`), and its sandbox,
+// then its pid and start time, are checked again immediately before each signal. `os.kill` still takes a numeric pid,
+// so this narrows the window in which a pid the kernel reused for another process could be signalled to the
+// instructions between that check and the kill, and does not close it (macos has no pidfd). The spike's single quiet
+// round missed a process in 1 run of 100 (G-0.3). A reap that leaves a survivor is tried again, three attempts in all,
+// and a survivor after the third closes the session (`cleanup.ts`). Each attempt carries into the next every process it
+// killed without confirming its exit, so a later attempt whose scans find nothing is still clean only once each carried
+// process is confirmed gone and a scan after that finds nothing. A full scan costs about 12 ms over 960 processes on the
 // work Mac, so a reap of a finished command is two scans, within the 150 ms budget.
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -56,6 +67,9 @@ lib.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
 lib.proc_pidinfo.restype = ctypes.c_int
 lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
 PROC_PIDTBSDINFO = 3
+# pbi_status values from <sys/proc.h>.
+SSTOP = 4
+SZOMB = 5
 
 
 class BSDInfo(ctypes.Structure):
@@ -79,7 +93,8 @@ lib.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_voi
 
 ME = os.getpid()
 MAX_ROUNDS = 64
-SETTLE = (0.002, 0.005, 0.01, 0.02, 0.04)
+# The longest wait, after each kill, for the killed processes to exit before the next scan.
+SETTLE = (0.01, 0.02, 0.04, 0.08)
 
 
 def all_pids():
@@ -106,15 +121,65 @@ def matches(pid, deny, allow):
     return pid != ME and sandboxed(pid) and read_denied(pid, deny) and not read_denied(pid, allow)
 
 
+def bsd_info(pid):
+    # The argument 1 reads a zombie too, with its start time and pbi_status SZOMB (checked on this Mac: with 0 the
+    # call fails with ESRCH for a zombie), so a killed process that waits to be reaped is confirmed gone.
+    info = BSDInfo()
+    size = ctypes.sizeof(info)
+    if lib.proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, ctypes.byref(info), size) != size or info.pbi_pid != pid:
+        return None
+    return info
+
+
 def identity(pid):
     # A process is its pid and its start time, so a pid the kernel reuses for another process no longer matches. The
     # kill still takes a bare pid, so a reuse in the few instructions between this check and it is not ruled out (see
     # signal_current).
-    info = BSDInfo()
-    size = ctypes.sizeof(info)
-    if lib.proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, ctypes.byref(info), size) != size or info.pbi_pid != pid:
+    info = bsd_info(pid)
+    if info is None:
         return (pid, None, None)
     return (pid, info.pbi_start_tvsec, info.pbi_start_tvusec)
+
+
+def status(ident):
+    # The process's pbi_status, or None once its pid is free or names another process, or when it cannot be read.
+    info = bsd_info(ident[0])
+    if info is None or (info.pbi_start_tvsec, info.pbi_start_tvusec) != ident[1:]:
+        return None
+    return info.pbi_status
+
+
+def exit_confirmed(ident):
+    # The process has exited: its pid is free, names a process with another start time, or is a zombie. One whose
+    # pid is taken but whose proc_pidinfo cannot be read (a process that is exiting and not yet a zombie, or one the
+    # call is refused for) is not confirmed.
+    info = bsd_info(ident[0])
+    if info is not None:
+        return (info.pbi_start_tvsec, info.pbi_start_tvusec) != ident[1:] or info.pbi_status == SZOMB
+    try:
+        os.kill(ident[0], 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def running(ident):
+    # A process found under the profile that a SIGSTOP has not stopped, or has not stopped yet.
+    return ident[1] is not None and status(ident) != SSTOP
+
+
+def wait_gone(idents, limit):
+    # Waits up to limit seconds for each process of idents to exit, and returns those whose exit it did not confirm.
+    # An identity without a start time was never signalled, and a scan that still finds it counts it as a survivor.
+    end = time.perf_counter() + limit
+    unresolved = [ident for ident in idents if ident[1] is not None]
+    while True:
+        unresolved = [ident for ident in unresolved if not exit_confirmed(ident)]
+        if not unresolved or time.perf_counter() >= end:
+            return unresolved
+        time.sleep(0.0005)
 
 
 def scan(deny, allow):
@@ -137,34 +202,44 @@ def signal_current(ident, sig, deny, allow):
         pass
 
 
-def reap(deny, allow):
+def reap(deny, allow, carry=()):
+    # carry holds the identities an earlier attempt killed without confirming their exit. Each starts out stopped, so
+    # this attempt kills it again and is clean only once its exit is confirmed and a later scan finds nothing.
     t0 = time.perf_counter()
-    stopped = set()
+    stopped = set(carry)
     rounds = 0
     quiet = 0
     while rounds < MAX_ROUNDS and quiet < 2:
         rounds += 1
-        new = [ident for ident in scan(deny, allow) if ident not in stopped]
-        for ident in new:
+        # New matches, and matches a SIGSTOP did not stop (one dropped during execve), are sent SIGSTOP.
+        loose = [ident for ident in scan(deny, allow) if ident not in stopped or running(ident)]
+        for ident in loose:
             signal_current(ident, signal.SIGSTOP, deny, allow)
             stopped.add(ident)
-        quiet = 0 if new else quiet + 1
-    for ident in stopped:
-        signal_current(ident, signal.SIGKILL, deny, allow)
+        quiet = 0 if loose else quiet + 1
     survivors = []
+    unresolved = []
     if stopped or quiet < 2:
-        for wait in SETTLE:
-            time.sleep(wait)
+        for limit in SETTLE:
+            for ident in stopped:
+                signal_current(ident, signal.SIGKILL, deny, allow)
+            unresolved = wait_gone(stopped, limit)
             survivors = scan(deny, allow)
-            if not survivors:
+            if not unresolved and not survivors:
                 break
             for ident in survivors:
                 signal_current(ident, signal.SIGSTOP, deny, allow)
-                signal_current(ident, signal.SIGKILL, deny, allow)
                 stopped.add(ident)
+            for ident in survivors:
+                signal_current(ident, signal.SIGKILL, deny, allow)
+    # A killed process whose exit was not confirmed may still be in a fork, so the reap fails closed on it, and the
+    # next attempt carries it, with each survivor the last scan found (killed after that scan, its exit unconfirmed).
+    carried = set(unresolved) | set(ident for ident in survivors if ident[1] is not None)
+    survivors = survivors + unresolved
     return {
         "killed": sorted(set(ident[0] for ident in stopped)),
         "survivors": sorted(set(ident[0] for ident in survivors)),
+        "unresolved": sorted(list(ident) for ident in carried),
         "rounds": rounds,
         "ms": (time.perf_counter() - t0) * 1000,
     }
@@ -233,7 +308,8 @@ def handle(request):
     if op == "info":
         return {"sandboxed": sandboxed(ME), "pids": len(all_pids())}
     if op == "reap":
-        return reap(os.fsencode(request["deny"]), os.fsencode(request["allow"]))
+        carry = [(int(pid), int(sec), int(usec)) for pid, sec, usec in request.get("carry", [])]
+        return reap(os.fsencode(request["deny"]), os.fsencode(request["allow"]), carry)
     return {"error": "unknown op " + str(op)}
 
 
@@ -329,9 +405,15 @@ export function pythonRuntimeProblem(
 		: `the host python3 ${runtime.executable} (runtime ${runtime.tree}) overlaps the writable root ${root}, so a sandboxed command could change what the macos reaper runs`;
 }
 
+/** A process as the reaper tracks it: its pid and its start time in seconds and microseconds. */
+const ReapIdentity = Type.Tuple([Type.Integer(), Type.Integer(), Type.Integer()]);
+type ReapIdentity = Static<typeof ReapIdentity>;
+
 const ReapReply = Type.Object({
 	killed: Type.Array(Type.Integer()),
 	survivors: Type.Array(Type.Integer()),
+	/** Each process the reap killed without confirming its exit, carried into the next attempt. */
+	unresolved: Type.Array(ReapIdentity),
 	rounds: Type.Integer(),
 	ms: Type.Number(),
 });
@@ -473,12 +555,16 @@ export class MacosReaper implements CommandKiller {
 		const { deny, allow } = this.markerFiles(record.marker);
 		if (!this.child || this.failure !== undefined) throw new Error(this.failure ?? "the macos reaper is not started");
 		const pause = this.deps.pause ?? ((ms: number) => sleep(ms).then(() => undefined));
+		// A process an attempt killed without confirming its exit may still be in a fork that no scan sees, so the next
+		// attempt is clean only once it confirms that exit.
+		let carry: ReapIdentity[] = [];
 		for (let attempt = 0; attempt < KILL_ATTEMPTS; attempt++) {
 			// A reap over a missing or replaced marker file could miss every process, so the files are checked around it.
 			this.checkMarkerFiles(record.marker);
-			const reply = checked(ReapReply, await this.request({ op: "reap", deny, allow }), "reap");
+			const reply = checked(ReapReply, await this.request({ op: "reap", deny, allow, carry }), "reap");
 			this.checkMarkerFiles(record.marker);
 			this.deps.onReap?.(record.marker, reply);
+			carry = reply.unresolved;
 			if (reply.survivors.length === 0) {
 				rmSync(deny, { force: true });
 				rmSync(allow, { force: true });
@@ -529,7 +615,7 @@ export class MacosReaper implements CommandKiller {
 		}
 	}
 
-	private request(message: Record<string, string>): Promise<unknown> {
+	private request(message: Record<string, string | ReapIdentity[]>): Promise<unknown> {
 		const child = this.child;
 		if (!child || this.failure !== undefined)
 			return Promise.reject(new Error(this.failure ?? "the macos reaper is not started"));

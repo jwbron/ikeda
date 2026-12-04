@@ -11,7 +11,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { localExec } from "../../src/pi/sandbox.ts";
 import { allowedNames } from "../../src/sandbox/bash.ts";
 import { nodeLookupProbe, PERL_SETSID, psProbe } from "../../src/sandbox/canary.ts";
-import { KILL_ATTEMPTS, killCommandTree } from "../../src/sandbox/cleanup.ts";
+import { killCommandTree } from "../../src/sandbox/cleanup.ts";
 import type { Profile } from "../../src/sandbox/profiles.ts";
 import { forceLoseSandboxManager, SrtBackend } from "../../src/sandbox/srt.ts";
 import { appliesOn } from "../fixtures/fake-home.ts";
@@ -522,7 +522,8 @@ describe("cleanup", () => {
 			.mockImplementationOnce((record) => killCommandTree(record, table));
 		const { id } = await run(h, "true");
 		expect(sweep).toHaveBeenCalled();
-		expect(kills).toEqual(Array.from({ length: KILL_ATTEMPTS }, () => unkillable));
+		// One kill per attempt, and three attempts.
+		expect(kills).toEqual([unkillable, unkillable, unkillable]);
 		const state = h.runtime.state();
 		expect(state.status).toBe("closed");
 		expect("reason" in state ? state.reason : "").toBe(`a sandboxed process of ${id} survived three kill attempts`);
