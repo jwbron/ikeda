@@ -1,6 +1,7 @@
 // The pure parts of P2a: deny lists, profiles, network rules, srt checks, the environment, prewrap, and the cleanup
 // ledger (docs/plan.md P2a).
 import { posix } from "node:path";
+import { wrapCommandWithSandboxMacOS } from "@anthropic-ai/sandbox-runtime/dist/sandbox/macos-sandbox-utils.js";
 import { describe, expect, it } from "vitest";
 import { ADDON_DIR } from "../../src/fs/macos-openat.ts";
 import { assertNoGlobs, computeDenies, type DenyContext } from "../../src/paths/denies.ts";
@@ -9,6 +10,7 @@ import type { ListContext } from "../../src/paths/lists.ts";
 import { sandboxPaths } from "../../src/paths/lists.ts";
 import { allowedNames, PARTIAL_EFFECTS_HINT, refusalHint, sandboxEnv } from "../../src/sandbox/bash.ts";
 import { createCleanupLedger, KILL_ATTEMPTS, killCommandTree, type ProcessTable } from "../../src/sandbox/cleanup.ts";
+import { pythonRuntime, pythonRuntimeProblem } from "../../src/sandbox/macos-reaper.ts";
 import { askHost, canonicalHost, fetchOnly } from "../../src/sandbox/network.ts";
 import {
 	prepareAnchor,
@@ -25,10 +27,11 @@ import {
 	profileHash,
 	protectedWidening,
 	widenedProfile,
+	withMarkerReads,
 	writableRoots,
 } from "../../src/sandbox/profiles.ts";
 import { ownPiTmpDir, stalePiTmpDirs, staleSessionDirs } from "../../src/sandbox/residue.ts";
-import { dependencyProblems, srtSetNames, wrapProblems } from "../../src/sandbox/srt.ts";
+import { dependencyProblems, SRT_HOST_ENV_DENY, srtSetNames, wrapConfig, wrapProblems } from "../../src/sandbox/srt.ts";
 
 const home = "/home/u";
 const lists: ListContext = {
@@ -64,6 +67,8 @@ const denyContext = (exists: (path: string) => boolean, over: Partial<DenyContex
 	sandbox: sandboxPaths(home, "s"),
 	gitDirs: [],
 	addonDir: "/opt/ikeda/src/fs/addon",
+	markers: `${home}/.ikeda-sandbox/markers`,
+	pythonTree: undefined,
 	...over,
 });
 
@@ -101,6 +106,27 @@ describe("deny lists", () => {
 	it("write-denies /tmp/claude when it exists, since srt always binds it writable", () => {
 		const { denyWrite } = computeDenies(denyContext((path) => path === "/tmp/claude"));
 		expect(denyWrite).toContain("/tmp/claude");
+	});
+
+	it("on macos denies srt's writable extras whether or not they exist, since no deny leaves a placeholder there", {
+		tags: ["conformance"],
+	}, () => {
+		const darwin = computeDenies(denyContext(() => false, { lists: { ...lists, platform: "darwin" } }));
+		expect(darwin.denyRead).toEqual(expect.arrayContaining([`${home}/.npm/_logs`, `${home}/.claude/debug`]));
+		expect(darwin.denyWrite).toEqual(expect.arrayContaining(["/tmp/claude", "/private/tmp/claude"]));
+		const linux = computeDenies(denyContext(() => false));
+		expect(linux.denyRead).toEqual([]);
+		expect(linux.denyWrite).toEqual([]);
+	});
+
+	it("on macos re-allows reads of this session's own temp directory under the denied sessions directory", {
+		tags: ["conformance"],
+	}, () => {
+		const sandbox = sandboxPaths(home, "s");
+		const darwin = computeDenies(denyContext(() => true, { lists: { ...lists, platform: "darwin" } }));
+		expect(darwin.denyRead).toContain(sandbox.sessions);
+		expect(darwin.allowRead).toContain(sandbox.sessionTmp);
+		expect(computeDenies(denyContext(() => true)).allowRead).not.toContain(sandbox.sessionTmp);
 	});
 
 	it("read-denies every session directory but this session's own", { tags: ["conformance"] }, () => {
@@ -161,6 +187,135 @@ describe("deny lists", () => {
 		// From P3a foreground commands may write .git/config, and the post-command scan checks the change.
 		expect(denyWrite).not.toContain(`${home}/repo/.git/config`);
 		expect(gitConfigs).toEqual([`${home}/repo/.git/config`]);
+	});
+
+	it("on macos write-denies the command markers in every profile, also under a writable root covering them", {
+		tags: ["conformance"],
+	}, () => {
+		const markers = `${home}/.ikeda-sandbox/markers`;
+		const darwinLists = { ...lists, platform: "darwin" };
+		for (const writableRoots of [[`${home}/repo`], [`${home}/.ikeda-sandbox`]]) {
+			const denies = computeDenies(denyContext(() => false, { lists: darwinLists, writableRoots }));
+			expect(denies.denyWrite).toContain(markers);
+			expect(denies.writeList).toContain(markers);
+			const ctx: ProfileContext = {
+				home,
+				roots: writableRoots,
+				denyRead: denies.denyRead,
+				allowRead: denies.allowRead,
+				denyWrite: denies.denyWrite,
+				allowedDomains: [],
+				deniedDomains: [],
+				gitConfigs: [],
+				writeList: denies.writeList,
+				caseInsensitive: true,
+			};
+			for (const profile of [narrowProfile(ctx), backgroundProfile(ctx), widenedProfile(ctx, [`${home}/elsewhere`])])
+				expect(profile.denyWrite).toContain(markers);
+			expect(() => widenedProfile(ctx, [`${home}/.ikeda-sandbox`])).toThrow(/write-list entry/);
+		}
+		// linux keeps the rule for absent write denies: no placeholder outside a git directory.
+		expect(computeDenies(denyContext(() => false)).denyWrite).not.toContain(markers);
+		expect(computeDenies(denyContext(() => false)).writeList).toContain(markers);
+	});
+
+	it("on macos write-denies the host python3's runtime tree in every profile, and refuses to widen to it", {
+		tags: ["conformance"],
+	}, () => {
+		const tree = "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15";
+		const darwinLists = { ...lists, platform: "darwin" };
+		const denies = computeDenies(denyContext(() => false, { lists: darwinLists, pythonTree: tree }));
+		expect(denies.denyWrite).toContain(tree);
+		expect(denies.writeList).toContain(tree);
+		const ctx: ProfileContext = {
+			home,
+			roots: [`${home}/repo`],
+			denyRead: denies.denyRead,
+			allowRead: denies.allowRead,
+			denyWrite: denies.denyWrite,
+			allowedDomains: [],
+			deniedDomains: [],
+			gitConfigs: [],
+			writeList: denies.writeList,
+			caseInsensitive: true,
+		};
+		for (const profile of [narrowProfile(ctx), backgroundProfile(ctx), widenedProfile(ctx, [`${home}/elsewhere`])])
+			expect(profile.denyWrite).toContain(tree);
+		for (const widen of [tree, "/opt/homebrew", `${tree}/lib/python3.15`])
+			expect(() => widenedProfile(ctx, [widen])).toThrow(/write-list entry/);
+		expect(computeDenies(denyContext(() => false, { lists: darwinLists })).writeList).not.toContain(tree);
+	});
+
+	it("resolves the host python3 to its canonical executable and framework or prefix tree", () => {
+		const links: Record<string, string> = {
+			"/opt/homebrew/bin/python3":
+				"/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/bin/python3.15",
+			"/Library/Developer/CommandLineTools/usr/bin/python3":
+				"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9",
+			"/usr/local/bin/python3": "/usr/local/Cellar/python/3.12/bin/python3.12",
+			"/weird/python3": "/python3",
+		};
+		const realpath = (path: string) => links[path] ?? path;
+		expect(pythonRuntime("/opt/homebrew/bin/python3", realpath)).toEqual({
+			executable: "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/bin/python3.15",
+			tree: "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15",
+		});
+		expect(pythonRuntime("/Library/Developer/CommandLineTools/usr/bin/python3", realpath).tree).toBe(
+			"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9",
+		);
+		expect(pythonRuntime("/usr/local/bin/python3", realpath).tree).toBe("/usr/local/Cellar/python/3.12");
+		expect(() => pythonRuntime("/weird/python3", realpath)).toThrow(/outside a bin directory/);
+		expect(() =>
+			pythonRuntime("/gone/python3", () => {
+				throw new Error("ENOENT");
+			}),
+		).toThrow(/ENOENT/);
+	});
+
+	it("refuses a host python3 whose runtime tree is, holds, or lies in a writable root", {
+		tags: ["conformance"],
+	}, () => {
+		const runtime = {
+			executable: "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/bin/python3.15",
+			tree: "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15",
+		};
+		expect(pythonRuntimeProblem(runtime, [`${home}/repo`, "/tmp/x"], true)).toBeUndefined();
+		for (const root of ["/opt/homebrew", runtime.tree, `${runtime.tree}/lib/python3.15`, "/OPT/HOMEBREW/Cellar"])
+			expect(pythonRuntimeProblem(runtime, [`${home}/repo`, root], true)).toMatch(
+				/overlaps the writable root .*macos reaper/,
+			);
+		expect(pythonRuntimeProblem(runtime, ["/OPT/HOMEBREW"], false)).toBeUndefined();
+	});
+
+	it("re-allows a command's own .allow marker by exact path, so a read deny over the markers cannot hide it", {
+		tags: ["conformance"],
+	}, () => {
+		const markers = `${home}/.ikeda-sandbox/markers`;
+		const denies = computeDenies(
+			denyContext((path) => path === markers, { denyRead: [markers], lists: { ...lists, platform: "darwin" } }),
+		);
+		expect(denies.denyRead).toContain(markers);
+		const ctx: ProfileContext = {
+			home,
+			roots: [`${home}/repo`],
+			denyRead: denies.denyRead,
+			allowRead: denies.allowRead,
+			denyWrite: denies.denyWrite,
+			allowedDomains: [],
+			deniedDomains: [],
+			gitConfigs: [],
+			writeList: denies.writeList,
+			caseInsensitive: true,
+		};
+		const profile = withMarkerReads(narrowProfile(ctx), {
+			deny: [`${markers}/s/m1.deny`],
+			allow: [`${markers}/s/m1.allow`],
+		});
+		expect(profile.denyRead).toEqual(expect.arrayContaining([markers, `${markers}/s/m1.deny`]));
+		expect(profile.allowRead).toContain(`${markers}/s/m1.allow`);
+		expect(profile.allowRead).not.toContain(`${markers}/s/m1.deny`);
+		expect(profile.allowRead).not.toContain(markers);
+		expect(withMarkerReads(narrowProfile(ctx), { deny: [], allow: [] })).toEqual(narrowProfile(ctx));
 	});
 
 	it("write-denies the macos openat addon directory when the ikeda checkout itself is the project, and refuses to widen to it", {
@@ -464,6 +619,53 @@ describe("srt checks", () => {
 			"HTTP_PROXY",
 			"NO_PROXY",
 		]);
+	});
+	it("denies srt the host's JAVA_TOOL_OPTIONS at every wrap, per wrap only", { tags: ["conformance"] }, () => {
+		const profile = narrowProfile({
+			home,
+			roots: [`${home}/repo`],
+			denyRead: [],
+			allowRead: [],
+			denyWrite: [],
+			allowedDomains: ["registry.npmjs.org"],
+			deniedDomains: [],
+			gitConfigs: [],
+			writeList: [],
+			caseInsensitive: false,
+		});
+		const config = wrapConfig(profile, ["/tmp/claude-http-1.sock"]);
+		expect(SRT_HOST_ENV_DENY).toContain("JAVA_TOOL_OPTIONS");
+		expect(config.credentials?.envVars).toEqual([{ name: "JAVA_TOOL_OPTIONS", mode: "deny" }]);
+		expect(config.filesystem?.allowRead).toContain("/tmp/claude-http-1.sock");
+	});
+
+	it("keeps a host JAVA_TOOL_OPTIONS out of srt's macos wrap once denied, and srt's own flags in", {
+		tags: ["conformance"],
+	}, () => {
+		const before = process.env.JAVA_TOOL_OPTIONS;
+		process.env.JAVA_TOOL_OPTIONS = "-Dikeda.host.sentinel=1";
+		try {
+			const wrap = (unsetEnvVars: string[]) =>
+				wrapCommandWithSandboxMacOS({
+					command: "true",
+					commandId: "c",
+					needsNetworkRestriction: true,
+					httpProxyPort: 40123,
+					socksProxyPort: 40123,
+					readConfig: { denyOnly: [], allowWithinDeny: [] },
+					writeConfig: { allowOnly: ["/tmp/x"], denyWithinAllow: [] },
+					unsetEnvVars,
+					binShell: "bash",
+				});
+			expect(wrap([])).toContain("ikeda.host.sentinel");
+			const denied = wrap([...SRT_HOST_ENV_DENY]);
+			expect(denied).not.toContain("ikeda.host.sentinel");
+			expect(denied).toContain("-u JAVA_TOOL_OPTIONS");
+			expect(denied).toContain("JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true");
+		} finally {
+			if (before === undefined) delete process.env.JAVA_TOOL_OPTIONS;
+			else process.env.JAVA_TOOL_OPTIONS = before;
+		}
 	});
 });
 

@@ -32,8 +32,8 @@ import { isProtectedWorkingTreeName } from "../paths/gitdirs.ts";
 import type { SandboxPaths } from "../paths/lists.ts";
 import type { ScanReport } from "../scan/scan.ts";
 import { isSecretName } from "../startup/secret-names.ts";
-import { type CleanupLedger, type KillRecord, MARKER_NAME } from "./cleanup.ts";
-import { type Profile, ProfileError, type ProfileKind, profileHash } from "./profiles.ts";
+import { type CleanupLedger, type KillRecord, MARKER_NAME, type MarkerReads, NO_MARKER_READS } from "./cleanup.ts";
+import { type Profile, ProfileError, type ProfileKind, profileHash, withMarkerReads } from "./profiles.ts";
 import type { SandboxBackend } from "./srt.ts";
 
 /** Names passed through from pi's environment when set, besides `LC_*` and the policy's `envAllow`. */
@@ -203,6 +203,11 @@ export interface RunnerDeps {
 	/** srt's names for its own variables, read from a wrapped command. */
 	srtSetNames: (wrapped: string) => string[];
 	newMarker?: () => string;
+	/**
+	 * The reads a command's wrap carries so its processes can be found by its marker, made on the host before the wrap
+	 * (`cleanup.ts` `CommandKiller.markerReads`, macos only). Throws when they cannot be made, which closes the session.
+	 */
+	markerReads?: (marker: string) => MarkerReads;
 	/** The post-command scan, for the narrow and widened profiles. */
 	scan?: CommandScan;
 	/** Whether a command's working directory is a directory, checked just before it is handed over. Default: node's stat. */
@@ -331,9 +336,19 @@ export class SandboxRunner {
 				deps.close("the srt SandboxManager was lost");
 				throw new Error("ikeda: the sandbox is gone, so the session is closed");
 			}
+			// The marker is made before the wrap, whose profile may read-deny its file (macos). It goes into the
+			// command's environment and to the kill only once the command is handed over.
+			const commandMarker = (deps.newMarker ?? (() => randomBytes(16).toString("hex")))();
+			let wrapProfile: Profile;
+			try {
+				wrapProfile = withMarkerReads(profile, deps.markerReads?.(commandMarker) ?? NO_MARKER_READS);
+			} catch (error) {
+				deps.close(`a command's marker could not be made: ${error instanceof Error ? error.message : String(error)}`);
+				throw error;
+			}
 			let wrapped: string;
 			try {
-				wrapped = await deps.backend.wrap(command, profile, signal, id);
+				wrapped = await deps.backend.wrap(command, wrapProfile, signal, id);
 			} catch (error) {
 				// A wrap that threw gave its count back itself (G-0.9 S3), so there is nothing to clean up.
 				if (!isAbort(error, signal) && !this.closed)
@@ -351,7 +366,7 @@ export class SandboxRunner {
 			if (!(deps.isDirectory ?? nodeIsDirectory)(cwd)) throw new Error(missingCwdMessage(cwd));
 			record = { toolCallId: id, profileHash: profileHash(profile), kind, srtSet: deps.srtSetNames(wrapped) };
 			this.records.set(id, record);
-			marker = (deps.newMarker ?? (() => randomBytes(16).toString("hex")))();
+			marker = commandMarker;
 			spawned = true;
 			const result = await deps.localExec(wrapped, cwd, { ...options, signal, env: deps.env(marker) });
 			record.exitCode = result.exitCode;

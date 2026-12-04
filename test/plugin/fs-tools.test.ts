@@ -10,6 +10,7 @@ import { createFindToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, test } from "vitest";
 import { WORKER_GONE } from "../../src/fs/client.ts";
 import { registerFileTools } from "../../src/pi/fs-tools.ts";
+import { type CommandKiller, NO_MARKER_READS } from "../../src/sandbox/cleanup.ts";
 import { EXPECTED_ERRORS, writeFixtureTree } from "../fixtures/fs-cases.ts";
 import { fakeSandbox } from "./fake-sandbox.ts";
 import { compareCases, ikedaTool, trees } from "./fs-conformance.ts";
@@ -283,5 +284,71 @@ describe("registration", () => {
 		expect(registered.map((tool) => tool.name)).toEqual(["read", "write", "edit", "grep", "find", "ls"]);
 		registered.find((tool) => tool.name === "edit")?.renderCall?.({}, {}, { argsComplete: true, cwd: "/" });
 		expect(seen).toEqual([{ argsComplete: false, cwd: "/" }]);
+	});
+});
+
+describe("the process teardown", () => {
+	/** A killer whose kills take 150 ms, recording when each kill ends and when it stops. */
+	const recordingKiller = (events: string[], startFails = false): CommandKiller => ({
+		markerReads: () => NO_MARKER_READS,
+		async killCommandTree() {
+			events.push("kill started");
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			events.push("kill ended");
+			return true;
+		},
+		async start() {
+			if (startFails) throw new Error("no python3");
+		},
+		async stop() {
+			events.push("killer stopped");
+		},
+	});
+
+	const startWith = async (events: string[], startFails = false) => {
+		const { sandbox } = fakeSandbox({ fileWorker: true, killer: recordingKiller(events, startFails) });
+		const h = await startHarness({ sandbox });
+		open.push(h);
+		return h;
+	};
+
+	test("a close stops the process killer only after the file worker's kill ended", {
+		tags: ["conformance"],
+	}, async () => {
+		const events: string[] = [];
+		const h = await startWith(events);
+		expect(h.runtime.state().status).toBe("active");
+		h.runtime.close("closed by the test");
+		await until(() => events.includes("killer stopped"));
+		expect(events).toEqual(["kill started", "kill ended", "killer stopped"]);
+	});
+
+	test("a shutdown right after a close waits for the worker's kill that the close started", {
+		tags: ["conformance"],
+	}, async () => {
+		const events: string[] = [];
+		const h = await startWith(events);
+		h.runtime.close("closed by the test");
+		await h.runtime.shutdown();
+		expect(events.slice(0, 3)).toEqual(["kill started", "kill ended", "killer stopped"]);
+		expect(events.filter((event) => event === "kill started")).toHaveLength(1);
+	});
+
+	test("the file worker's close and stop join one kill", async () => {
+		const events: string[] = [];
+		const h = await startWith(events);
+		const files = h.runtime.sandbox()?.files;
+		if (!files) throw new Error("no sandbox");
+		const first = files.close();
+		expect(files.close()).toBe(first);
+		await files.stop();
+		expect(events).toEqual(["kill started", "kill ended"]);
+	});
+
+	test("a start that fails stops the process killer too", async () => {
+		const events: string[] = [];
+		const h = await startWith(events, true);
+		expect(h.runtime.state()).toMatchObject({ status: "closed", reason: expect.stringContaining("no python3") });
+		await until(() => events.includes("killer stopped"));
 	});
 });

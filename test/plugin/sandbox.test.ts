@@ -304,6 +304,86 @@ describe("powershell", () => {
 	});
 });
 
+describe("the residue sweep at start", () => {
+	it.each([
+		["darwin", true],
+		["linux", false],
+	])("on %s sweeps dead sessions' command markers: %s", async (platform, swept) => {
+		const removed: string[] = [];
+		const { sandbox } = fakeSandbox({
+			over: {
+				platform,
+				residueFs: {
+					list: (dir) => (dir.endsWith("/.ikeda-sandbox/markers") ? ["deadsession"] : []),
+					mtime: () => undefined,
+					remove: (path) => removed.push(path),
+				},
+				liveCwds: () => new Set(),
+				liveTmpDirs: () => new Set(),
+			},
+		});
+		await start({ sandbox });
+		expect(removed.some((path) => path.endsWith("/.ikeda-sandbox/markers/deadsession"))).toBe(swept);
+	});
+});
+
+describe("the sandbox's refusals", () => {
+	it("are named by kind in a bash result, never by their output or path, and audited", async () => {
+		const { sandbox } = fakeSandbox();
+		const h = await start({
+			sandbox,
+			responses: calls('echo "cat: /h/secret-dir/key-name: Permission denied" >&2; exit 1'),
+		});
+		await h.session.prompt("run it");
+		const [result] = toolResults(h.session);
+		expect(result?.isError).toBe(true);
+		const notice = result?.text.split("\n").find((line) => line.startsWith("ikeda: the sandbox recorded"));
+		expect(notice).toBe("ikeda: the sandbox recorded 1 refusal in this command (Permission denied).");
+		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
+		expect(log).toContain('"kind":"sandbox_denials","toolCallId":"call-0","count":1,"kinds":["Permission denied"]');
+	});
+
+	it("leave a successful command's result alone when only its output looks like one", async () => {
+		const { sandbox } = fakeSandbox();
+		const h = await start({ sandbox, responses: calls('echo "ssh: Permission denied (publickey)"') });
+		await h.session.prompt("run it");
+		const [result] = toolResults(h.session);
+		expect(result?.text).not.toContain("ikeda: the sandbox recorded");
+	});
+
+	it.skipIf(process.platform !== "darwin")(
+		"come from srt's violation log on macos, which also offers a ! command's widened rerun",
+		{ tags: ["conformance"] },
+		async () => {
+			const { backend, sandbox } = fakeSandbox();
+			backend.violations.set("call-0", ["bash(123) deny(1) file-read-data /h/.ssh/id_ed25519"]);
+			backend.violations.set("user-*", ["sh(7) deny(1) file-write-create /h/elsewhere/new-file"]);
+			const h = await start({ sandbox, responses: calls("echo done"), inputs: [""] });
+			await h.session.prompt("run it");
+			const [result] = toolResults(h.session);
+			expect(result?.text).toContain(
+				"ikeda: the sandbox recorded 1 refusal in this command (file-read-data), 1 in the sandbox's own log.",
+			);
+			expect(result?.text).not.toContain(".ssh");
+			const answer = await h.session.extensionRunner.emitUserBash({
+				type: "user_bash",
+				command: "exit 3",
+				excludeFromContext: false,
+				cwd: h.cwd,
+			});
+			let output = "";
+			await answer?.operations?.exec("exit 3", h.cwd, {
+				onData: (data) => {
+					output += data.toString();
+				},
+			});
+			expect(output).toContain("(file-write-create), 1 in the sandbox's own log.");
+			expect(output).not.toContain("elsewhere");
+			expect(h.ui.prompts[0]).toMatch(/Rerun it widened/);
+		},
+	);
+});
+
 describe("user ! commands", () => {
 	const userBash = (h: Harness, command: string) =>
 		h.session.extensionRunner.emitUserBash({ type: "user_bash", command, excludeFromContext: false, cwd: h.cwd });
@@ -339,6 +419,74 @@ describe("user ! commands", () => {
 		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
 		expect(log).toContain('"trigger":"user-bash-widen"');
 		rmSync(target, { recursive: true, force: true });
+	});
+
+	it("report and audit a widened rerun's refusals as the narrow run's, with no second offer", async () => {
+		const { sandbox } = fakeSandbox();
+		const target = realpathSync(mkdtempSync(join(tmpdir(), "ikeda-widen-target-")));
+		try {
+			const h = await start({ sandbox, inputs: [target, target] });
+			const command = 'echo "x: Read-only file system"; exit 1';
+			const answer = await userBash(h, command);
+			let output = "";
+			const result = await answer?.operations?.exec(command, h.cwd, {
+				onData: (data) => {
+					output += data.toString();
+				},
+			});
+			expect(result?.exitCode).toBe(1);
+			expect(h.ui.prompts).toHaveLength(1);
+			const [, widenedPart] = output.split("ikeda: rerunning widened with");
+			expect(widenedPart).toContain("ikeda: the sandbox recorded 1 refusal in this command (Read-only file system).");
+			const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
+			const denials = log
+				.split("\n")
+				.filter((line) => line.includes('"kind":"sandbox_denials"'))
+				.map((line) => /"toolCallId":"([^"]+)"/.exec(line)?.[1]);
+			expect(denials).toEqual([
+				expect.stringMatching(/^user-[0-9a-f]+$/),
+				expect.stringMatching(/^user-[0-9a-f]+-widened$/),
+			]);
+		} finally {
+			rmSync(target, { recursive: true, force: true });
+		}
+	});
+
+	it("report and audit the refusals of a widened rerun aborted after its wrap", async () => {
+		const { sandbox } = fakeSandbox();
+		const target = realpathSync(mkdtempSync(join(tmpdir(), "ikeda-widen-target-")));
+		try {
+			const h = await start({ sandbox, inputs: [target] });
+			// The narrow run refuses and leaves a mark, and the widened run, finding it, refuses and then waits.
+			const mark = join(target, "narrow-ran");
+			const command = `echo "x: Read-only file system"; if [ -e ${mark} ]; then sleep 30; fi; touch ${mark}; exit 1`;
+			const answer = await userBash(h, command);
+			const controller = new AbortController();
+			let output = "";
+			const result = await answer?.operations?.exec(command, h.cwd, {
+				signal: controller.signal,
+				onData: (data) => {
+					output += data.toString();
+					const [, widenedPart] = output.split("ikeda: rerunning widened with");
+					if (widenedPart?.includes("Read-only file system")) controller.abort();
+				},
+			});
+			expect(result?.exitCode).toBe(1);
+			const [, widenedPart] = output.split("ikeda: rerunning widened with");
+			expect(widenedPart).toContain("ikeda: aborted");
+			expect(widenedPart).toContain("ikeda: the sandbox recorded 1 refusal in this command (Read-only file system).");
+			const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
+			const denials = log
+				.split("\n")
+				.filter((line) => line.includes('"kind":"sandbox_denials"'))
+				.map((line) => /"toolCallId":"([^"]+)"/.exec(line)?.[1]);
+			expect(denials).toEqual([
+				expect.stringMatching(/^user-[0-9a-f]+$/),
+				expect.stringMatching(/^user-[0-9a-f]+-widened$/),
+			]);
+		} finally {
+			rmSync(target, { recursive: true, force: true });
+		}
 	});
 
 	it("keep the refusal when the human gives no paths, and refuse a widening to /", async () => {

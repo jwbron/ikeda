@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { isProtectedWritePath, type ProtectedContext } from "../paths/gitdirs.ts";
 import { expandPath, trimTrailingSlashes, unique, withinDeny } from "../paths/lists.ts";
+import type { MarkerReads } from "./cleanup.ts";
 
 export type ProfileKind = "narrow" | "background" | "widened";
 
@@ -163,6 +164,16 @@ export function widenedProfile(ctx: ProfileContext, paths: readonly string[]): P
 	}
 	return base(ctx, "widened", [...ctx.roots, ...extra], [...ctx.denyWrite, ...ctx.gitConfigs]);
 }
+
+/** A profile with a command's marker reads: on macos its own marker denied, its sibling re-allowed (`cleanup.ts`). */
+export const withMarkerReads = (profile: Profile, reads: MarkerReads): Profile =>
+	reads.deny.length === 0 && reads.allow.length === 0
+		? profile
+		: {
+				...profile,
+				denyRead: unique([...profile.denyRead, ...reads.deny]),
+				allowRead: unique([...profile.allowRead, ...reads.allow]),
+			};
 
 /** A stable hash of a profile, recorded with each wrap. */
 export function profileHash(profile: Profile): string {

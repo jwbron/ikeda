@@ -21,6 +21,13 @@ export interface SandboxPaths {
 	anchor: string;
 	/** Where every session's anchor lives. */
 	anchors: string;
+	/**
+	 * Where every session's macos command markers live (`sandbox/macos-reaper.ts`): readable, and writable by no profile,
+	 * so no sandboxed process can remove the files the host finds its processes by.
+	 */
+	markers: string;
+	/** This session's marker directory. */
+	markerDir: string;
 }
 
 export const SANDBOX_ROOT = ".ikeda-sandbox";
@@ -38,6 +45,8 @@ export function sandboxPaths(home: string, sessionId: string): SandboxPaths {
 		sessionDir,
 		anchors: posix.join(root, "anchor"),
 		anchor: posix.join(root, "anchor", sessionId),
+		markers: posix.join(root, "markers"),
+		markerDir: posix.join(root, "markers", sessionId),
 	};
 }
 

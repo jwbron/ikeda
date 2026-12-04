@@ -87,8 +87,8 @@ function decodeRgText(data: RgText | undefined): string {
 
 const aborted = () => new Error("Operation aborted");
 
-/** An rg error line for a file the sandbox does not let it read. */
-const DENIED_LINE = /: Permission denied \(os error 13\)$/;
+/** An rg error line for a file the sandbox does not let it read: EACCES on linux, EPERM from Seatbelt on macos. */
+const DENIED_LINE = /: (?:Permission denied \(os error 13\)|Operation not permitted \(os error 1\))$/;
 
 const skippedNotice = (count: number): string =>
 	`ikeda: ${count} ${count === 1 ? "path" : "paths"} the sandbox does not let the search read ${count === 1 ? "was" : "were"} skipped`;

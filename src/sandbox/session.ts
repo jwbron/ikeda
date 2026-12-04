@@ -56,7 +56,23 @@ import { nodeStateFs, type StateFs } from "../state/files.ts";
 import { TreeService } from "../state/tree.ts";
 import { type LocalExec, type RunnerDeps, SandboxRunner, sandboxEnv, sessionRuntimeDir } from "./bash.ts";
 import { type CanaryHost, nodeCanaryHost, runCanary } from "./canary.ts";
-import { createCleanupLedger, type KillRecord, killCommandTree, type ProcessTable } from "./cleanup.ts";
+import {
+	type CommandKiller,
+	createCleanupLedger,
+	type KillRecord,
+	linuxCommandKiller,
+	type ProcessTable,
+} from "./cleanup.ts";
+import { type Denial, denialReporter, outputDenials } from "./denials.ts";
+import {
+	type DarwinLiveness,
+	darwinLiveness,
+	findPython3,
+	MacosReaper,
+	type PythonRuntime,
+	pythonRuntime,
+	pythonRuntimeProblem,
+} from "./macos-reaper.ts";
 import { brokerDomains } from "./network.ts";
 import {
 	type AnchorFs,
@@ -122,13 +138,22 @@ export interface SandboxSessionDeps {
 	audit: (kind: string, data: Record<string, Json>) => void;
 	/** Defaults: a worker-thread walk, node's file system, /proc, the node canary host. */
 	walk?: (input: WalkInput, signal?: AbortSignal) => Promise<WalkResult>;
+	/** The linux marker sweep's process table. Given, it is used on every platform (tests). */
 	processTable?: ProcessTable;
+	/**
+	 * What kills a command's processes. Default: the marker sweep over `processTable` or /proc, and on macos without a
+	 * `processTable` the `sandbox_check()` reaper (`macos-reaper.ts`).
+	 */
+	killer?: CommandKiller;
 	canaryHost?: CanaryHost;
 	anchorFs?: AnchorFs;
 	/** pi's launch directory, where the files pi wrote to the anchor go at shutdown. */
 	launchDir: string;
 	settleFs?: SettleFs;
-	/** The working directory of every live process, or undefined when unknown. Default: /proc on linux. */
+	/**
+	 * The working directory of every live process, or undefined when unknown. Default: /proc on linux, the reaper's
+	 * listing on macos (`darwinLiveness`).
+	 */
 	liveCwds?: () => ReadonlySet<string> | undefined;
 	/** Changes pi's process into the anchor (`process.chdir`), and reads where it is (`process.cwd`). */
 	chdir?: (dir: string) => void;
@@ -136,7 +161,7 @@ export interface SandboxSessionDeps {
 	/** What `residue.ts` reads and removes. Default: node's file system. */
 	residueFs?: ResidueFs;
 	now?: () => number;
-	/** The TMPDIR of every live process, or undefined when unknown. Default: /proc on linux, unknown elsewhere. */
+	/** The TMPDIR of every live process, or undefined when unknown. Default: as `liveCwds`. */
 	liveTmpDirs?: () => ReadonlySet<string> | undefined;
 	exists?: (path: string) => boolean;
 	sessionId?: string;
@@ -199,6 +224,18 @@ export function toolOnPath(names: readonly string[], dirs: readonly string[]): s
 		}
 	}
 	return undefined;
+}
+
+/** A found host python3 resolved (`pythonRuntime`), why it did not resolve, or undefined when there is none. */
+function resolvePython(python: string | undefined): PythonRuntime | { problem: string } | undefined {
+	if (python === undefined) return undefined;
+	try {
+		return pythonRuntime(python);
+	} catch (error) {
+		return {
+			problem: `the host python3 ${python} did not resolve: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
 }
 
 /** A path with its existing part's symlinks resolved, as the worker's canonical paths are. */
@@ -370,6 +407,8 @@ export class SandboxSession {
 	readonly tree: TreeService;
 	/** The post-command scan around every foreground command (`scan/scan.ts`). */
 	readonly scan: PostCommandScan;
+	/** What kills each command's processes when it ends (`cleanup.ts`). */
+	readonly killer: CommandKiller;
 	/** This process's broker channel (`broker/channel.ts`), once started. */
 	channel: BrokerChannel | undefined;
 	readonly sessionId: string;
@@ -383,18 +422,30 @@ export class SandboxSession {
 	private readonly caseInsensitive: boolean;
 	/** The macos openat addon directory, canonical, write-denied in every profile (`DenyContext.addonDir`). */
 	private readonly addonDir = canonicalPath(ADDON_DIR);
+	/** The macos command markers of every session, canonical, write-denied in every macos profile (`DenyContext.markers`). */
+	private readonly markers: string;
+	/**
+	 * The macos host python3 the reaper, the liveness listing, and the canary run, resolved once to its canonical
+	 * executable and runtime tree before any of them starts (`pythonRuntime`), or why it could not be. Undefined off
+	 * macos and without a python3, which the reaper's start reports.
+	 */
+	private readonly python: PythonRuntime | { problem: string } | undefined;
 	private anchored = false;
 	private lostTimer: NodeJS.Timeout | undefined;
 	/** Whether this session made its session directory, which its stop removes. */
 	private madeSessionDir = false;
 	/** The channels' teardown while it runs (`closeChannels`). */
 	private closingChannels: Promise<void> | undefined;
+	/** The process teardown of a close (`stopProcesses`), which later calls join. */
+	private stoppingProcesses: Promise<void> | undefined;
 
 	constructor(deps: SandboxSessionDeps) {
 		this.deps = deps;
 		this.exists = deps.exists ?? nodeExists;
 		this.sessionId = deps.sessionId ?? randomBytes(8).toString("hex");
 		this.paths = sandboxPaths(deps.home, this.sessionId);
+		this.markers = canonicalPath(this.paths.markers);
+		this.python = deps.platform === "darwin" ? resolvePython(findPython3()) : undefined;
 		this.tree = new TreeService({
 			stateDir: deps.stateDir,
 			socketParent: deps.piTmpDir,
@@ -470,7 +521,18 @@ export class SandboxSession {
 			...(deps.now ? { now: deps.now } : {}),
 			...deps.scan,
 		});
-		const table = deps.processTable ?? linuxProcessTable();
+		this.killer =
+			deps.killer ??
+			(deps.platform === "darwin" && !deps.processTable
+				? new MacosReaper({
+						python: this.pythonExecutable(),
+						markerDir: posix.join(this.markers, this.sessionId),
+						onReap: (marker, reply) => {
+							if (reply.survivors.length > 0 || reply.rounds > 2)
+								deps.audit("macos_reap", { marker, killed: reply.killed.length, rounds: reply.rounds, ms: reply.ms });
+						},
+					})
+				: linuxCommandKiller(deps.processTable ?? linuxProcessTable()));
 		const runnerDeps: RunnerDeps = {
 			backend: deps.backend,
 			ledger: this.ledger,
@@ -485,10 +547,11 @@ export class SandboxSession {
 					marker,
 					...(this.channel ? { broker: { token: this.channel.token, url: this.channel.url() } } : {}),
 				}),
-			killTree: (record: KillRecord) => killCommandTree(record, table),
+			killTree: (record: KillRecord) => this.killer.killCommandTree(record),
+			markerReads: (marker) => this.killer.markerReads(marker),
 			close: deps.close,
 			audit: deps.audit,
-			srtSetNames,
+			srtSetNames: (wrapped) => srtSetNames(wrapped, deps.platform),
 			scan: this.scan,
 		};
 		this.runner = new SandboxRunner(runnerDeps);
@@ -505,7 +568,8 @@ export class SandboxSession {
 			}),
 			env: (marker) => sandboxEnv(deps.env, { envAllow: policy.envAllow, paths: this.paths, marker }),
 			agentDir: posix.join(this.paths.sessionTmp, "file-worker-agent"),
-			killTree: (record: KillRecord) => killCommandTree(record, table),
+			killTree: (record: KillRecord) => this.killer.killCommandTree(record),
+			markerReads: (marker) => this.killer.markerReads(marker),
 			close: deps.close,
 			audit: deps.audit,
 			nodePath: deps.nodePath,
@@ -546,7 +610,7 @@ export class SandboxSession {
 			this.sentPolicy = text;
 			await this.files.updatePolicy(policy);
 		} catch (error) {
-			this.files.close();
+			void this.files.close();
 			this.deps.close(
 				`the file worker's policy could not be updated: ${error instanceof Error ? error.message : error}`,
 			);
@@ -707,9 +771,15 @@ export class SandboxSession {
 			sandbox: this.paths,
 			gitDirs: this.gitDirs,
 			addonDir: this.addonDir,
+			markers: this.markers,
+			pythonTree: this.python && "tree" in this.python ? this.python.tree : undefined,
 		});
-		// ikeda's own directories: other sessions' and the anchor. A widening may not reach them either.
-		return { ...denies, writeList: unique([...denies.writeList, this.paths.sessions, this.paths.anchors]) };
+		// ikeda's own directories: other sessions', the anchor, and the macos command markers. A widening may not reach
+		// them either.
+		return {
+			...denies,
+			writeList: unique([...denies.writeList, this.paths.sessions, this.paths.anchors, this.paths.markers]),
+		};
 	}
 
 	/** The broker channel's names on its port, once it listens. */
@@ -768,7 +838,11 @@ export class SandboxSession {
 	/** Starts srt, the index, the flag probe, and the canary. Returns every problem found. */
 	async start(): Promise<string[]> {
 		const { deps } = this;
-		const pathEarly = [...pathProblems(deps.env), ...socketPathProblems(deps.piTmpDir, deps.platform)];
+		const pathEarly = [
+			...pathProblems(deps.env),
+			...socketPathProblems(deps.piTmpDir, deps.platform),
+			...this.pythonProblems(),
+		];
 		if (pathEarly.length > 0) return pathEarly;
 		const early = prepareAnchor(this.paths.anchor, deps.anchorFs ?? nodeAnchorFs);
 		if (early.length > 0) return early;
@@ -835,6 +909,11 @@ export class SandboxSession {
 	/** srt, the index, the flag probe, the canary, and the file worker, once the channels listen. */
 	private async startSandbox(channel: BrokerChannel): Promise<string[]> {
 		const { deps } = this;
+		try {
+			await this.killer.start();
+		} catch (error) {
+			return [`process cleanup did not start: ${error instanceof Error ? error.message : String(error)}`];
+		}
 		await deps.backend.start({
 			allowedDomains: [...deps.policy.registries, ...deps.policy.gitHosts],
 			deniedDomains: [...deps.policy.deniedDomains],
@@ -883,6 +962,30 @@ export class SandboxSession {
 		return this.closingChannels;
 	}
 
+	/**
+	 * What the sandbox refused during a command (`denials.ts`): on macos srt's violation log for its id first, then the
+	 * refusal lines of its output. A backend without a log (the plugin tests' fake) gives the output's only.
+	 */
+	denials(commandId: string, output: string): Denial[] {
+		const log = this.deps.backend.violationLog?.();
+		return log ? denialReporter(this.deps.platform, log).denials(commandId, output) : outputDenials(output);
+	}
+
+	/**
+	 * After a close or a failed start: refuses later commands, and once every started command has ended (each killed
+	 * through its review) and the file worker's kill has finished, stops the process killer, which no kill needs after
+	 * them (on macos the reaper, with SIGKILL when it does not exit in time). Callers that overlap join one teardown.
+	 * Rejects with the killer's failure.
+	 */
+	stopProcesses(): Promise<void> {
+		this.stoppingProcesses ??= (async () => {
+			this.runner.close();
+			await Promise.allSettled([this.runner.drain(), this.files.close()]);
+			await this.killer.stop();
+		})();
+		return this.stoppingProcesses;
+	}
+
 	/** Closes the session when srt is found reset by anything but `stop`, until `stop`. */
 	private watchForLoss(): void {
 		const timer = setInterval(() => {
@@ -917,6 +1020,8 @@ export class SandboxSession {
 			credentialFiles: deps.policy.credentialFiles,
 			caKeyPath: deps.backend.caDir() ? posix.join(deps.backend.caDir() as string, "ca.key") : undefined,
 			dbusPath: /^unix:path=([^,;]+)/.exec(deps.env.DBUS_SESSION_BUS_ADDRESS ?? "")?.[1],
+			sshAuthSock: deps.env.SSH_AUTH_SOCK || undefined,
+			python: this.pythonExecutable(),
 			envAllow: deps.policy.envAllow,
 			...(this.channel
 				? {
@@ -956,9 +1061,12 @@ export class SandboxSession {
 		this.index.stop();
 		await this.scan.stop();
 		try {
+			// Resolves once the worker's kill has finished, whoever started it (`FileWorker.close`).
 			await this.files.stop();
 			await this.deps.backend.stop();
 		} finally {
+			// After every command's and the file worker's kill, the last ones. Also when the worker or srt failed to stop.
+			await this.killer.stop();
 			// Also when the worker or srt failed to stop: the listener and the socket close either way.
 			await this.closeChannels();
 			this.channel = undefined;
@@ -987,9 +1095,20 @@ export class SandboxSession {
 		const { deps } = this;
 		const fs = deps.residueFs ?? nodeResidueFs;
 		const linux = deps.platform === "linux";
-		const liveTmpDirs = deps.liveTmpDirs ?? (() => (linux ? linuxLiveTmpDirs() : undefined));
-		const liveCwds = deps.liveCwds ?? (() => (linux ? linuxLiveCwds() : undefined));
+		const liveTmpDirs = deps.liveTmpDirs ?? (() => (linux ? linuxLiveTmpDirs() : this.darwinLiveness()?.tmpDirs));
+		const liveCwds = deps.liveCwds ?? (() => (linux ? linuxLiveCwds() : this.darwinLiveness()?.cwds));
 		const stale = [
+			// macos's command markers of dead sessions. A live session works in its anchor.
+			...(deps.platform === "darwin"
+				? staleSessionDirs({
+						sessions: this.paths.markers,
+						anchors: this.paths.anchors,
+						own: this.paths.markerDir,
+						list: (dir) => fs.list(dir),
+						liveCwds,
+						liveTmpDirs,
+					})
+				: []),
 			...stalePiTmpDirs({
 				root: deps.piTmpRoot,
 				own: deps.piTmpDir,
@@ -1020,10 +1139,40 @@ export class SandboxSession {
 		if (stale.length > 0) deps.audit("stale_residue", { removed, kept });
 	}
 
+	/**
+	 * On macos the working directory and TMPDIR of every live process, read afresh with the reaper's source. Undefined
+	 * on other platforms or when they cannot be read.
+	 */
+	private darwinLiveness(): DarwinLiveness | undefined {
+		return this.deps.platform === "darwin"
+			? darwinLiveness(this.pythonExecutable(), this.deps.pid, process.cwd())
+			: undefined;
+	}
+
+	/** The host python3's canonical executable, once it resolved and passed `pythonProblems`, or undefined. */
+	private pythonExecutable(): string | undefined {
+		return this.python && "executable" in this.python && this.pythonProblems().length === 0
+			? this.python.executable
+			: undefined;
+	}
+
+	/**
+	 * Why the host python3 may not run for this session: it did not resolve, or its runtime tree overlaps a writable root
+	 * (as written or canonical), where a sandboxed command could change what runs on the host. Checked at start, before
+	 * the liveness listing, the reaper, or the canary's probe run it.
+	 */
+	private pythonProblems(): string[] {
+		if (this.python === undefined) return [];
+		if ("problem" in this.python) return [this.python.problem];
+		const roots = unique([...this.roots, ...this.roots.map(canonicalPath)]);
+		const problem = pythonRuntimeProblem(this.python, roots, this.caseInsensitive);
+		return problem === undefined ? [] : [problem];
+	}
+
 	/** Removes the empty anchors of dead sessions. One holding files is kept and audited, never deleted. */
 	private removeStaleAnchors(): void {
 		const { deps } = this;
-		const live = deps.liveCwds ?? (() => (deps.platform === "linux" ? linuxLiveCwds() : undefined));
+		const live = deps.liveCwds ?? (() => (deps.platform === "linux" ? linuxLiveCwds() : this.darwinLiveness()?.cwds));
 		const fs = deps.settleFs ?? nodeSettleFs;
 		const stale = staleAnchors({ anchors: this.paths.anchors, own: this.paths.anchor, live }, (dir) =>
 			fs.list(dir).map((entry) => entry.name),

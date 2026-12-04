@@ -11,6 +11,8 @@
 import { lookup as dnsLookup } from "node:dns";
 import { dirname } from "node:path";
 import { type SandboxAskCallback, SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import type { ViolationLog } from "./denials.ts";
+import { editMacosWrap, parseMacosWrap } from "./macos-profile.ts";
 import { askHost, BrokerAccess, brokerDomains, brokerResolve, decideRequest, type Lookup } from "./network.ts";
 import type { Profile } from "./profiles.ts";
 
@@ -20,6 +22,8 @@ export interface SandboxBackend {
 	start(network: NetworkSettings): Promise<void>;
 	/** Wraps one command. A wrap that resolves counted once in srt's cleanup count. */
 	wrap(command: string, profile: Profile, signal: AbortSignal | undefined, commandId: string): Promise<string>;
+	/** srt's violation log (`denials.ts`), where it has one: srt fills it from the system log on macos. */
+	violationLog?(): ViolationLog;
 	/** srt's per-command cleanup. Called through `cleanup.ts`'s ledger only. */
 	cleanup(): void;
 	/** Whether this backend still owns a live SandboxManager. */
@@ -70,7 +74,10 @@ export const REQUIRED_WRAP_PARTS: ReadonlyArray<[string, string]> = [
 	["apply-seccomp", "srt's seccomp helper, which blocks unix sockets, D-Bus, and DNS over systemd-resolved (G-0.10)"],
 ];
 
-/** Problems with a wrapped command string: a required part missing, or the weaker nested sandbox on. */
+/**
+ * Problems with a wrapped linux command string: a required part missing, or the weaker nested sandbox on. A macos wrap
+ * is checked at every wrap instead (`SrtBackend.wrap`, `macos-profile.ts` `assertMacosWrap`).
+ */
 export function wrapProblems(wrapped: string, platform: string): string[] {
 	if (platform !== "linux") return [];
 	const missing = REQUIRED_WRAP_PARTS.filter(([part]) => !wrapped.includes(part)).map(
@@ -88,10 +95,21 @@ export function dependencyProblems(check: { errors: string[]; warnings: string[]
 	);
 }
 
-/** srt's names for what it sets in the command's environment, read from a wrapped command (`--setenv NAME`). */
-export const srtSetNames = (wrapped: string): string[] => [
-	...new Set([...wrapped.matchAll(/--setenv\s+'?([A-Za-z_][A-Za-z0-9_]*)'?/g)].map((match) => match[1] ?? "")),
-];
+/**
+ * srt's names for what it sets in the command's environment, read from a wrapped command: bwrap's `--setenv NAME` on
+ * linux, and on macos the `NAME=VALUE` arguments srt hands `env` before `/usr/bin/sandbox-exec`, parsed strictly, so
+ * nothing in the command itself counts (`macos-profile.ts`). A macos wrap that does not parse names nothing.
+ */
+export function srtSetNames(wrapped: string, platform = "linux"): string[] {
+	if (platform === "darwin") {
+		try {
+			return parseMacosWrap(wrapped).setNames;
+		} catch {
+			return [];
+		}
+	}
+	return [...new Set([...wrapped.matchAll(/--setenv\s+'?([A-Za-z_][A-Za-z0-9_]*)'?/g)].map((match) => match[1] ?? ""))];
+}
 
 /**
  * Removes the listener srt's first `initialize` adds for SIGINT and SIGTERM (`registerCleanup` in sandbox-manager.js:
@@ -128,6 +146,30 @@ export function bridgeSockets(): string[] {
 			),
 		),
 	];
+}
+
+/**
+ * Host variables srt composes into a wrapped command from pi's own environment, which it drops when they are denied
+ * credentials. srt 0.0.83 joins `process.env.JAVA_TOOL_OPTIONS` into the `JAVA_TOOL_OPTIONS` it sets for its JVM proxy
+ * agent and IPv4 flag (srt dist/sandbox/macos-sandbox-utils.js `wrapCommandWithSandboxMacOS`, linux-sandbox-utils.js,
+ * java-proxy-agent.js `buildJavaToolOptions`), on both platforms and whatever the command's own environment, so a host
+ * value would reach every command. Denied, the inherited part is dropped, the variable is unset, and srt's own flags
+ * stay. Per wrap only: a session-level `credentials` block would also turn on srt's proxy credential injection.
+ */
+export const SRT_HOST_ENV_DENY = ["JAVA_TOOL_OPTIONS"] as const;
+
+/** srt's per-wrap configuration for a profile, with srt's bridge sockets re-allowed for reads (`bridgeSockets`). */
+export function wrapConfig(profile: Profile, bridges: readonly string[]): Partial<SandboxRuntimeConfig> {
+	return {
+		filesystem: {
+			allowWrite: profile.allowWrite,
+			denyWrite: profile.denyWrite,
+			denyRead: profile.denyRead,
+			allowRead: [...profile.allowRead, ...bridges],
+		},
+		network: { allowedDomains: profile.allowedDomains, deniedDomains: profile.deniedDomains },
+		credentials: { envVars: SRT_HOST_ENV_DENY.map((name) => ({ name, mode: "deny" as const })) },
+	} as Partial<SandboxRuntimeConfig>;
 }
 
 let owner: SrtBackend | undefined;
@@ -181,7 +223,8 @@ export class SrtBackend implements SandboxBackend {
 		const term = new Set(process.listeners("SIGTERM"));
 		const int = new Set(process.listeners("SIGINT"));
 		try {
-			await SandboxManager.initialize(config, ask);
+			// On macos srt's log monitor fills its violation log from the system log (`denials.ts`).
+			await SandboxManager.initialize(config, ask, this.options.platform === "darwin");
 		} finally {
 			// Also when initialize threw after srt added its listener. A signal in between reaches ikeda's handler too
 			// (`signals.ts`), which ignores srt's listener.
@@ -192,16 +235,24 @@ export class SrtBackend implements SandboxBackend {
 
 	async wrap(command: string, profile: Profile, signal: AbortSignal | undefined, commandId: string): Promise<string> {
 		if (!this.alive()) throw new Error("the srt SandboxManager is gone");
-		const custom = {
-			filesystem: {
-				allowWrite: profile.allowWrite,
-				denyWrite: profile.denyWrite,
-				denyRead: profile.denyRead,
-				allowRead: [...profile.allowRead, ...bridgeSockets()],
-			},
-			network: { allowedDomains: profile.allowedDomains, deniedDomains: profile.deniedDomains },
-		} as Partial<SandboxRuntimeConfig>;
-		return SandboxManager.wrapWithSandbox(command, undefined, custom, signal, { commandId });
+		const custom = wrapConfig(profile, bridgeSockets());
+		const wrapped = await SandboxManager.wrapWithSandbox(command, undefined, custom, signal, { commandId });
+		if (this.options.platform !== "darwin") return wrapped;
+		try {
+			const proxyPorts = [SandboxManager.getProxyPort(), SandboxManager.getSocksProxyPort()].filter(
+				(port): port is number => port !== undefined,
+			);
+			return editMacosWrap(wrapped, { proxyPorts });
+		} catch (error) {
+			// The wrap counted in srt, and a wrap that throws gives its count back itself (G-0.9 S3).
+			this.cleanup();
+			throw new Error(`srt's macos profile failed ikeda's edit: ${error instanceof Error ? error.message : error}`);
+		}
+	}
+
+	/** srt's violation log (`denials.ts`). */
+	violationLog(): ViolationLog {
+		return SandboxManager.getSandboxViolationStore();
 	}
 
 	cleanup(): void {

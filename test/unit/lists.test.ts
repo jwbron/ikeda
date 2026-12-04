@@ -205,6 +205,8 @@ describe("the sandbox root", () => {
 			sessionDir: `${home}/.ikeda-sandbox/sessions/s1`,
 			anchors: `${home}/.ikeda-sandbox/anchor`,
 			anchor: `${home}/.ikeda-sandbox/anchor/s1`,
+			markers: `${home}/.ikeda-sandbox/markers`,
+			markerDir: `${home}/.ikeda-sandbox/markers/s1`,
 		});
 	});
 });

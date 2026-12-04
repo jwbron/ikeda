@@ -3,7 +3,7 @@
 // (G-0.9). Also the canary's rule that a probe which does not report is a failure.
 import { describe, expect, it } from "vitest";
 import { type LocalExec, type RunnerDeps, SandboxRunner } from "../../src/sandbox/bash.ts";
-import { runCanary } from "../../src/sandbox/canary.ts";
+import { DNS_REFUSALS, runCanary } from "../../src/sandbox/canary.ts";
 import { createCleanupLedger } from "../../src/sandbox/cleanup.ts";
 import { type Profile, ProfileError } from "../../src/sandbox/profiles.ts";
 import type { SandboxBackend } from "../../src/sandbox/srt.ts";
@@ -405,18 +405,38 @@ describe("session closes", () => {
 });
 
 describe("the canary", () => {
-	it("fails every probe that does not report, so a broken probe never reads as a pass", async () => {
+	/** A canary over a fake host: `outputs` answers each probe by its id's kind, `present` paths exist on the host. */
+	const canary = (
+		outputs: Record<string, (env: Map<string, string>) => string>,
+		over: {
+			platform?: string;
+			present?: (path: string) => boolean;
+			env?: Map<string, string>;
+			exits?: Record<string, number | null>;
+		} = {},
+	) => {
 		const removed: string[] = [];
-		const problems = await runCanary({
-			run: async () => ({ exitCode: 0, output: "", srtSet: [] }),
+		const env = over.env ?? new Map<string, string>();
+		const result = runCanary({
+			run: async (id) => {
+				const kind = /^canary-([a-z]+)-/.exec(id)?.[1] ?? "";
+				const exitCode = over.exits && kind in over.exits ? (over.exits[kind] ?? null) : 0;
+				return { exitCode, output: outputs[kind]?.(env) ?? "", srtSet: [] };
+			},
 			host: {
 				writeFile: () => undefined,
-				exists: () => false,
+				exists: over.present ?? (() => false),
 				remove: (path) => removed.push(path),
 				listenUnix: async () => ({ accepted: () => 0, close: async () => undefined }),
+				listenTcp: async () => ({ port: 4321, accepted: () => 0, close: async () => undefined }),
+				getEnv: (name) => env.get(name),
+				setEnv: (name, value) => {
+					if (value === undefined) env.delete(name);
+					else env.set(name, value);
+				},
 				sleep: async () => undefined,
 			},
-			platform: "linux",
+			platform: over.platform ?? "linux",
 			home: "/h",
 			stateDir: "/h/.local/state/ikeda",
 			sessionTmp: "/h/.ikeda-sandbox/sessions/s/tmp",
@@ -425,21 +445,171 @@ describe("the canary", () => {
 			credentialFiles: ["/h/.secrets/gh"],
 			caKeyPath: "/tmp/srt-ca-x/ca.key",
 			dbusPath: "/run/user/1000/bus",
+			sshAuthSock: "/tmp/ssh-x/agent.1",
+			python: undefined,
 			envAllow: [],
 		});
-		expect(problems).toEqual(
+		return { result, removed, env };
+	};
+
+	it("fails every probe that does not report, so a broken probe never reads as a pass", async () => {
+		const { result, removed } = canary({}, { present: (path) => path === "/tmp/ssh-x/agent.1" });
+		expect(await result).toEqual(
 			expect.arrayContaining([
 				expect.stringMatching(/read probe for .*read-.* did not report/),
 				"canary: the read probe for /h/.secrets/gh did not report",
 				"canary: the read probe for /tmp/srt-ca-x/ca.key did not report",
-				expect.stringMatching(/unix-socket probe for .*canary-.*\.sock did not report/),
-				"canary: the unix-socket probe for /run/user/1000/bus did not report",
+				expect.stringMatching(/probe of the unix socket .*canary-.*\.sock did not report/),
+				"canary: the probe of the unix socket /run/user/1000/bus did not report",
+				"canary: the probe of the unix socket /tmp/ssh-x/agent.1 did not report",
+				"canary: the probe of a host listener on 127.0.0.1:4321 did not report",
 				"canary: the sandbox read /proc/1/environ",
 				"canary: the name-resolution probe _gateway did not report",
 				"canary: the setsid probe did not start",
+				"canary: the JAVA_TOOL_OPTIONS probe did not report",
 				"canary: the printenv probe did not report",
 			]),
 		);
 		expect(removed.some((path) => path.includes("/canary/read-"))).toBe(true);
+	});
+
+	it("tells a probe that crashed or failed otherwise from a refusal", { tags: ["conformance"] }, async () => {
+		const socket = () =>
+			[
+				"ERROR host-listener node-failed",
+				"BLOCKED dbus ETIMEDOUT",
+				"BLOCKED ssh-agent EPERM",
+				"BLOCKED loopback ECONNREFUSED",
+			].join("\n");
+		const problems = await canary({ socket }, { present: (path) => path === "/tmp/ssh-x/agent.1" }).result;
+		expect(problems).toEqual(
+			expect.arrayContaining([
+				expect.stringMatching(/probe of the unix socket .*canary-.*\.sock did not run \(node-failed\)/),
+				"canary: the probe of the unix socket /run/user/1000/bus failed with ETIMEDOUT, which is not a refusal",
+			]),
+		);
+		expect(problems.filter((problem) => /ssh-x|127\.0\.0\.1/.test(problem))).toEqual([]);
+	});
+
+	it("probes the ssh agent's socket only where it is", async () => {
+		const problems = await canary({}).result;
+		expect(problems.filter((problem) => problem.includes("/tmp/ssh-x/agent.1"))).toEqual([]);
+	});
+
+	it("counts a keychain probe that did not work as a failure, not a refusal", { tags: ["conformance"] }, async () => {
+		const macos = () =>
+			[
+				"ERROR keychain-info 127",
+				"BLOCKED keychain-search",
+				"ERROR keychains-dir 2",
+				"BLOCKED ps",
+				"BLOCKED procargs EPERM",
+			].join("\n");
+		const problems = await canary({ macos }, { platform: "darwin" }).result;
+		expect(problems).toEqual(
+			expect.arrayContaining([
+				"canary: the keychain-info probe did not work (ERROR keychain-info 127)",
+				"canary: the keychains-dir probe did not work (ERROR keychains-dir 2)",
+			]),
+		);
+		expect(problems.filter((problem) => /keychain-search|ps |procargs|KERN_PROCARGS2/.test(problem))).toEqual([]);
+	});
+
+	it("counts a write probe that did not report or did not finish as a failure", { tags: ["conformance"] }, async () => {
+		const silent = await canary({}).result;
+		expect(silent).toEqual(
+			expect.arrayContaining([
+				expect.stringMatching(/^canary: the write probe for \/tmp\/claude\/ikeda-canary-.* did not report$/),
+				expect.stringMatching(/^canary: the write probe for \/h\/ikeda-canary-.* did not report$/),
+			]),
+		);
+		const write = () => ["BLOCKED 0", "BLOCKED 1", "BLOCKED 2", "BLOCKED 3"].join("\n");
+		const refused = await canary({ write }).result;
+		expect(refused.filter((problem) => problem.includes("write probe"))).toEqual([]);
+		const crashed = await canary({ write }, { exits: { write: 137 } }).result;
+		expect(crashed).toContain("canary: the write probe failed (exit 137)");
+		const killed = await canary({ write }, { exits: { write: null } }).result;
+		expect(killed).toContain("canary: the write probe failed (exit none)");
+		const wrote = await canary({ write }, { present: (path) => path.startsWith("/h/ikeda-canary-") }).result;
+		expect(wrote).toEqual(
+			expect.arrayContaining([expect.stringMatching(/^canary: the sandbox wrote \/h\/ikeda-canary-/)]),
+		);
+	});
+
+	it("tells a name-resolution probe that crashed from the resolver's refusal", { tags: ["conformance"] }, async () => {
+		const resolverRefused = await canary({
+			dns: () => ["BLOCKED _gateway", "BLOCKED example.com", "BLOCKED node-lookup ENOTFOUND"].join("\n"),
+		}).result;
+		expect(resolverRefused.filter((problem) => problem.includes("name-resolution"))).toEqual([]);
+		const crashed = await canary({
+			dns: () => ["ERROR _gateway 127", "BLOCKED example.com", "ERROR node-lookup node-failed"].join("\n"),
+		}).result;
+		expect(crashed).toEqual(
+			expect.arrayContaining([
+				"canary: the name-resolution probe _gateway did not run (ERROR _gateway 127)",
+				"canary: the name-resolution probe node-lookup did not run (ERROR node-lookup node-failed)",
+			]),
+		);
+		// A lookup error that is not the resolver's, or a lookup that failed its literal-address control, is no refusal.
+		const notResolver = await canary({
+			dns: () => ["BLOCKED _gateway", "BLOCKED example.com", "BLOCKED node-lookup EMFILE"].join("\n"),
+		}).result;
+		expect(notResolver).toContain(
+			"canary: the name-resolution probe node-lookup failed with EMFILE, which is not a refusal",
+		);
+		const noCode = await canary({
+			dns: () => ["BLOCKED _gateway", "BLOCKED example.com", "BLOCKED node-lookup undefined"].join("\n"),
+		}).result;
+		expect(noCode).toContain(
+			"canary: the name-resolution probe node-lookup failed with undefined, which is not a refusal",
+		);
+		const control = await canary({
+			dns: () => ["BLOCKED _gateway", "BLOCKED example.com", "ERROR node-lookup control-EMFILE"].join("\n"),
+		}).result;
+		expect(control).toContain(
+			"canary: the name-resolution probe node-lookup did not run (ERROR node-lookup control-EMFILE)",
+		);
+		for (const code of DNS_REFUSALS) {
+			const refused = await canary({
+				dns: () => ["BLOCKED _gateway", "BLOCKED example.com", `BLOCKED node-lookup ${code}`].join("\n"),
+			}).result;
+			expect(refused.filter((problem) => problem.includes("name-resolution"))).toEqual([]);
+		}
+		// The marker the old probe printed when node failed is no refusal either.
+		const oldMarker = await canary({
+			dns: () => ["BLOCKED _gateway", "BLOCKED example.com", "BLOCKED node-lookupx"].join("\n"),
+		}).result;
+		expect(oldMarker).toContain("canary: the name-resolution probe node-lookup did not report");
+	});
+
+	it("counts a ps probe that did not work as a failure, not a refusal", { tags: ["conformance"] }, async () => {
+		const macos = (ps: string) => () =>
+			["BLOCKED keychain-info", "BLOCKED keychain-search", "BLOCKED keychains-dir", ps, "BLOCKED procargs EPERM"].join(
+				"\n",
+			);
+		expect(await canary({ macos: macos("ERROR ps 0-empty") }, { platform: "darwin" }).result).toContain(
+			"canary: the ps probe did not work (ERROR ps 0-empty)",
+		);
+		expect(await canary({ macos: macos("READ ps") }, { platform: "darwin" }).result).toContain(
+			"canary: the sandbox reached pi's process with ps eww -p 1",
+		);
+		const refused = await canary({ macos: macos("BLOCKED ps") }, { platform: "darwin" }).result;
+		expect(refused.filter((problem) => problem.includes(" ps "))).toEqual([]);
+	});
+
+	it("passes the setsid probe only when the detached child itself wrote its ready file", async () => {
+		const ready = (path: string) => path.includes("/canary-ready-");
+		const started = await canary({ survivor: () => "STARTED" }).result;
+		expect(started).toContain("canary: the setsid probe did not start");
+		expect(await canary({}, { present: ready }).result).not.toContain("canary: the setsid probe did not start");
+	});
+
+	it("finds pi's own JAVA_TOOL_OPTIONS in a command, and restores it after", { tags: ["conformance"] }, async () => {
+		const env = new Map([["JAVA_TOOL_OPTIONS", "-Xmx1g"]]);
+		const leaked = await canary({ java: (e) => `JAVA ${e.get("JAVA_TOOL_OPTIONS") ?? ""}` }, { env }).result;
+		expect(leaked).toContain("canary: pi's own JAVA_TOOL_OPTIONS reached a command through srt's wrap");
+		expect(env.get("JAVA_TOOL_OPTIONS")).toBe("-Xmx1g");
+		const kept = await canary({ java: () => "JAVA -Djava.net.preferIPv4Stack=true" }).result;
+		expect(kept.filter((problem) => problem.includes("JAVA_TOOL_OPTIONS"))).toEqual([]);
 	});
 });

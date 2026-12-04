@@ -5,6 +5,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { sandboxPolicy } from "../../src/pi/deps.ts";
 import { localExec } from "../../src/pi/sandbox.ts";
+import type { ViolationLog } from "../../src/sandbox/denials.ts";
 import { SandboxSession, type SandboxSessionDeps } from "../../src/sandbox/session.ts";
 import type { NetworkSettings, SandboxBackend } from "../../src/sandbox/srt.ts";
 import type { HarnessOptions } from "./harness.ts";
@@ -51,6 +52,16 @@ export class FakeBackend implements SandboxBackend {
 	cleanup(): void {
 		this.cleanups++;
 	}
+	/** srt's violation log as a test fills it: lines by command id, or for every id with a prefix (`user-*`). */
+	violations = new Map<string, string[]>();
+	violationLog(): ViolationLog {
+		return {
+			getViolationsForCommand: (id) =>
+				[...this.violations]
+					.filter(([key]) => key === id || (key.endsWith("*") && id.startsWith(key.slice(0, -1))))
+					.flatMap(([, lines]) => lines.map((line) => ({ line }))),
+		};
+	}
 	alive(): boolean {
 		return !this.lost;
 	}
@@ -72,6 +83,9 @@ export function fakeSandbox(
 		workerSettings?: SandboxSessionDeps["fileWorker"];
 		lostCheckMs?: number;
 		walk?: SandboxSessionDeps["walk"];
+		killer?: SandboxSessionDeps["killer"];
+		/** Any other session deps, laid over the defaults (the platform and the residue sweep's, for instance). */
+		over?: Partial<SandboxSessionDeps>;
 	} = {},
 ): {
 	backend: FakeBackend;
@@ -114,6 +128,8 @@ export function fakeSandbox(
 				...(options.workerSettings ? { fileWorker: options.workerSettings } : {}),
 				...(options.lostCheckMs === undefined ? {} : { lostCheckMs: options.lostCheckMs }),
 				...(options.walk ? { walk: options.walk } : {}),
+				...(options.killer ? { killer: options.killer } : {}),
+				...options.over,
 			});
 		},
 	};

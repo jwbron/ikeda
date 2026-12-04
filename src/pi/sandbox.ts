@@ -10,6 +10,10 @@
 //
 // `powershell` is a built-in on every platform (F-0.1) and is overridden to refuse.
 //
+// After each command the refusals the sandbox recorded (`sandbox/denials.ts`: srt's violation log on macos, the
+// command's output on both) are counted by kind in a bounded notice and audited, and on macos one in srt's log also
+// offers the widened rerun. A widened rerun's refusals are counted and audited the same way, also when it throws after
+// its wrap (aborted, say), with no further offer.
 // After each command the post-command scan's reverts (P3a, `scan/scan.ts`) are appended to its result, which then
 // reads as an error naming each reverted path, and shown in the footer. A git command that failed on a kernel-denied
 // protected file gets the hint that the human updates it.
@@ -24,6 +28,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Json } from "../audit/log.ts";
 import { gitProtectedHint, refusalHint } from "../sandbox/bash.ts";
+import { type Denial, denialKind, denialNotice } from "../sandbox/denials.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
 import { formatScanReport, type ScanReport } from "../scan/scan.ts";
 import type { SessionState } from "../state/session.ts";
@@ -47,6 +52,29 @@ function hintsFor(command: string, output: string, exitCode: number | null): str
 }
 
 export const localExec = (): BashOperations["exec"] => createLocalBashOperations().exec;
+
+/**
+ * The refusals a finished command met (`SandboxSession.denials`), audited, and the bounded notice for its result
+ * (`denialNotice`): kinds and counts only, never the command's output or a refused path. A refusal from srt's log
+ * counts whatever the exit code, one only in the output when the command failed, as `refusalHint` reads it.
+ */
+function denialsFor(
+	session: SandboxSession,
+	runtime: SandboxRuntime,
+	id: string,
+	output: string,
+	exitCode: number | null,
+): { denials: Denial[]; notice: string | undefined } {
+	const found = session.denials(id, output);
+	const denials = exitCode !== 0 ? found : found.filter((denial) => denial.source === "log");
+	if (denials.length > 0)
+		runtime.audit("sandbox_denials", {
+			toolCallId: id,
+			count: denials.length,
+			kinds: [...new Set(denials.map(denialKind))].slice(0, 20),
+		});
+	return { denials, notice: denialNotice(denials) };
+}
 
 const refusedText = (state: SessionState): string =>
 	`ikeda refused this command because the session is ${state.status}${"reason" in state ? `: ${state.reason}` : ""}. ` +
@@ -106,13 +134,19 @@ export function registerSandboxTools(pi: ExtensionAPI, runtime: SandboxRuntime, 
 				result = await perCall.execute(toolCallId, args, signal, onUpdate, ctx);
 			} catch (error) {
 				const text = error instanceof Error ? error.message : String(error);
-				const extra = [...hintsFor(command, text, session.runner.records.get(toolCallId)?.exitCode ?? 1)];
+				const exitCode = session.runner.records.get(toolCallId)?.exitCode ?? 1;
+				const extra = [...hintsFor(command, text, exitCode)];
+				const { notice } = denialsFor(session, runtime, toolCallId, text, exitCode);
+				if (notice) extra.push(notice);
 				const reverts = scanned();
 				if (reverts) extra.push(reverts);
 				throw new Error([text, ...extra].join("\n\n"));
 			}
 			const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-			const extra = hintsFor(command, text, session.runner.records.get(toolCallId)?.exitCode ?? 0);
+			const exitCode = session.runner.records.get(toolCallId)?.exitCode ?? 0;
+			const extra = hintsFor(command, text, exitCode);
+			const { notice } = denialsFor(session, runtime, toolCallId, text, exitCode);
+			if (notice) extra.push(notice);
 			const reverts = scanned();
 			// A revert denies the command's change to a protected path, so the result reads as an error.
 			if (reverts) throw new Error([text, ...extra, reverts].join("\n\n"));
@@ -202,7 +236,12 @@ function userBashOperations(session: SandboxSession, runtime: SandboxRuntime, ct
 			}
 			const gitHint = gitProtectedHint(command, output, narrow.exitCode);
 			if (gitHint) options.onData(Buffer.from(`\n${gitHint}\n`));
-			if (!refusalHint(output, narrow.exitCode) || !ctx.hasUI || options.signal?.aborted) return narrow;
+			const { denials, notice } = denialsFor(session, runtime, id, output, narrow.exitCode);
+			if (notice) options.onData(Buffer.from(`\n${notice}\n`));
+			// A refusal in the output, or one srt's log recorded for a command that failed.
+			const refused =
+				refusalHint(output, narrow.exitCode) !== undefined || (narrow.exitCode !== 0 && denials.length > 0);
+			if (!refused || !ctx.hasUI || options.signal?.aborted) return narrow;
 			const answer = await ctx.ui.input(
 				"ikeda: the sandbox refused part of this command, which may have had partial effects. Rerun it widened? Enter the paths to make writable, separated by spaces, or leave empty to keep the refusal.",
 				"",
@@ -216,17 +255,35 @@ function userBashOperations(session: SandboxSession, runtime: SandboxRuntime, ct
 			});
 			if (paths.length === 0) return narrow;
 			options.onData(Buffer.from(`\nikeda: rerunning widened with ${paths.join(", ")}\n`));
+			const widenedId = `${id}-widened`;
+			let widenedOutput = "";
 			try {
-				const widened = await operationsFor(session, `${id}-widened`, paths).exec(command, cwd, options);
-				const widenedReport = session.runner.records.get(`${id}-widened`)?.scan;
+				const widened = await operationsFor(session, widenedId, paths).exec(command, cwd, {
+					...options,
+					onData: (data) => {
+						widenedOutput += data.toString("utf8");
+						options.onData(data);
+					},
+				});
+				const widenedReport = session.runner.records.get(widenedId)?.scan;
 				const widenedReverts = formatScanReport(widenedReport);
 				if (widenedReport && widenedReverts) {
 					runtime.noticeReverts(widenedReport);
 					options.onData(Buffer.from(`\n${widenedReverts}\n`));
 				}
+				// Reported and audited as the narrow run's are. No further widening is offered.
+				const widenedDenials = denialsFor(session, runtime, widenedId, widenedOutput, widened.exitCode);
+				if (widenedDenials.notice) options.onData(Buffer.from(`\n${widenedDenials.notice}\n`));
 				return widened;
 			} catch (error) {
 				options.onData(Buffer.from(`ikeda: ${error instanceof Error ? error.message : String(error)}\n`));
+				// A widened run that was wrapped and then failed (aborted after a refusal, say) had its refusals too.
+				const widenedRecord = session.runner.records.get(widenedId);
+				if (widenedRecord) {
+					const exitCode = widenedRecord.exitCode ?? 1;
+					const widenedDenials = denialsFor(session, runtime, widenedId, widenedOutput, exitCode);
+					if (widenedDenials.notice) options.onData(Buffer.from(`\n${widenedDenials.notice}\n`));
+				}
 				return narrow;
 			}
 		},

@@ -15,8 +15,9 @@
 // scan catches a new protected file instead.
 //
 // Also: other sessions' directories (read), the configuration inside the shared toolchain caches (`CACHE_CONFIG`),
-// ikeda's macos openat addon directory (write, `fs/macos-openat.ts`), and every git directory's hooks (absent
-// included), which srt used to deny at its anchor (`sandbox/prewrap.ts`). From P3a each repository's `config` is
+// ikeda's macos openat addon directory (write, `fs/macos-openat.ts`), the macos command markers (write, on macos in
+// every profile, `sandbox/macos-reaper.ts`), the macos host python3's runtime tree (write, the same way), and every git
+// directory's hooks (absent included), which srt used to deny at its anchor (`sandbox/prewrap.ts`). From P3a each repository's `config` is
 // writable by foreground commands, whose changes the post-command scan checks against `git/config-allow.ts`, and
 // `gitConfigs` lists them for the background profile, which keeps them read-only (`sandbox/profiles.ts`).
 import { posix } from "node:path";
@@ -64,6 +65,19 @@ export interface DenyContext {
 	 * is the writable project, and no widening can reach it.
 	 */
 	addonDir: string;
+	/**
+	 * ikeda's macos command marker directory for every session (`SandboxPaths.markers`, canonical), whose files the
+	 * host's reaper finds each command's processes by (`sandbox/macos-reaper.ts`). A write-list entry everywhere, and
+	 * on macos write-denied in every profile whether or not a writable root covers it, so no sandboxed process can
+	 * remove or replace a marker file.
+	 */
+	markers: string;
+	/**
+	 * The macos host python3's runtime tree (`sandbox/macos-reaper.ts` `PythonRuntime.tree`, canonical), which the reaper,
+	 * the liveness listing, and the canary run unsandboxed or as the probe. A write-list entry, so no widening can
+	 * reach it, and on macos write-denied in every profile like the markers. Undefined off macos or without a python3.
+	 */
+	pythonTree: string | undefined;
 }
 
 export interface Denies {
@@ -110,21 +124,29 @@ export function computeDenies(ctx: DenyContext): Denies {
 		// Other sessions' temp directories. This session's own is re-allowed below.
 		ctx.sandbox.sessions,
 	]);
+	// On macos a deny is a Seatbelt rule and never a placeholder on the host, so srt's convenience directories are
+	// read-denied whether or not they exist: srt then leaves them out of its default writes (srt
+	// dist/sandbox/sandbox-utils.js:548), where absent they would stay creatable and writable.
+	const darwin = ctx.lists.platform === "darwin";
+	const convenience = new Set<string>(SRT_CONVENIENCE_DIRS.map((dir) => posix.join(home, dir)));
 	// A read deny that is an ancestor of a writable root would hide the root's parents only, since srt binds the
 	// root back over its tmpfs (srt dist/sandbox/linux-sandbox-utils.js:1600). That is intended for /tmp.
-	const denyRead = readCandidates.filter(ctx.exists);
+	const denyRead = readCandidates.filter((path) => ctx.exists(path) || (darwin && convenience.has(path)));
 	// This session's own temp directory is a writable root, which srt binds back writable over the tmpfs it mounts on
-	// the denied sessions directory. Re-allowing it as a read would bind it read-only over that.
-	const allowRead = apps.allow.filter(ctx.exists);
+	// the denied sessions directory on linux. Re-allowing it as a read would bind it read-only over that. On macos a
+	// writable root under a read deny stays unreadable (Seatbelt has no bind), so there it is re-allowed for reads.
+	const allowRead = [...apps.allow.filter(ctx.exists), ...(darwin ? [ctx.sandbox.sessionTmp] : [])];
 
 	// A root is written as configured, a protected name as the walk found it on disk. On macos's case-insensitive volume
 	// `/h/REPO` is the directory `/h/repo`, so the comparison folds case there: it only keeps more denies.
-	const caseInsensitive = ctx.lists.platform === "darwin";
+	const caseInsensitive = darwin;
 	const underWritable = (path: string) => ctx.writableRoots.some((root) => withinDeny(path, root, caseInsensitive));
 	const writeList = unique([
 		...homeWriteLane(ctx.lists),
 		...homeWriteNoLane(ctx.lists, ctx.credentialFiles),
 		ctx.addonDir,
+		ctx.markers,
+		...(ctx.pythonTree ? [ctx.pythonTree] : []),
 		...policyWrite,
 		...CACHE_CONFIG.map((path) => posix.join(ctx.sandbox.userCache, path)),
 	]);
@@ -141,7 +163,10 @@ export function computeDenies(ctx: DenyContext): Denies {
 	const denyWrite = unique([
 		...writeAnyway,
 		...ctx.index.protectedNames.filter((path) => underWritable(path) && ctx.exists(path)),
-		...SRT_SHARED_TMP.filter(ctx.exists),
+		// srt always allows writes to these, and on macos an absent one could be created, so there it is denied anyway.
+		...SRT_SHARED_TMP.filter((path) => darwin || ctx.exists(path)),
+		// A Seatbelt deny leaves no placeholder, so on macos the markers and the host python3 are denied wherever they are.
+		...(darwin ? [ctx.markers, ...(ctx.pythonTree ? [ctx.pythonTree] : [])] : []),
 	]);
 	const gitConfigs = unique([...ctx.index.gitConfigs, ...gitDirs.map((dir) => posix.join(dir, "config"))]).filter(
 		(path) => underWritable(path) && ctx.exists(path),

@@ -6,9 +6,11 @@
 // stub under it, after which it can write the denied path (G-0.9 S2 and S6). The ledger below hands each counted wrap
 // one release that calls srt at most once, whatever path the command takes.
 //
-// `killCommandTree` is the platform interface. On linux srt's pid namespace and die-with-parent kill the tree when the
-// command ends or is aborted (G-0.9), and a marker sweep catches anything that still carries the command's marker in
-// its environment. A process that survives three kill attempts closes the session.
+// `CommandKiller` is the platform interface. On linux srt's pid namespace and die-with-parent kill the tree when the
+// command ends or is aborted (G-0.9), and a marker sweep (`killCommandTree`) catches anything that still carries the
+// command's marker in its environment. On macos a persistent host-side reaper finds every process under the command's
+// own Seatbelt profile with `sandbox_check()` (G-0.3, `macos-reaper.ts`), which needs a per-command read deny and its
+// sibling's re-allow in the wrap (`markerReads`). A process that survives three kill attempts closes the session.
 
 export interface WrapRelease {
 	readonly id: string;
@@ -89,4 +91,34 @@ export async function killCommandTree(record: KillRecord, table: ProcessTable): 
 		await table.pause(50 * (attempt + 1));
 	}
 	return table.withMarker(record.marker).length === 0;
+}
+
+/** The reads a command's wrap must carry so its processes can be found: denied paths, and re-allowed ones. */
+export interface MarkerReads {
+	deny: string[];
+	allow: string[];
+}
+
+export const NO_MARKER_READS: MarkerReads = { deny: [], allow: [] };
+
+/** How a platform finds and kills what is left of a wrapped command. */
+export interface CommandKiller {
+	/** The marker reads a command's wrap must carry, their files made on the host before the wrap. None on linux. */
+	markerReads(marker: string): MarkerReads;
+	/** Kills every process of the command. Resolves false when one survives three attempts. */
+	killCommandTree(record: KillRecord): Promise<boolean>;
+	/** Starts what the killer needs. Throws when it cannot work. */
+	start(): Promise<void>;
+	/** Stops it. Idempotent. */
+	stop(): Promise<void>;
+}
+
+/** linux: the marker sweep over a process table, with nothing to start. */
+export function linuxCommandKiller(table: ProcessTable): CommandKiller {
+	return {
+		markerReads: () => NO_MARKER_READS,
+		killCommandTree: (record) => killCommandTree(record, table),
+		start: async () => undefined,
+		stop: async () => undefined,
+	};
 }

@@ -1,14 +1,16 @@
 // P2a's conformance tests against a real srt (docs/plan.md P2a, G-2a.1), with pi in memory, ikeda loaded, and the faux
 // model issuing the bash calls, under a fake home outside `/tmp`. Every outcome is checked on the host where it can be.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { localExec } from "../../src/pi/sandbox.ts";
 import { allowedNames } from "../../src/sandbox/bash.ts";
+import { nodeLookupProbe, PERL_SETSID, psProbe } from "../../src/sandbox/canary.ts";
 import type { Profile } from "../../src/sandbox/profiles.ts";
 import { forceLoseSandboxManager, SrtBackend } from "../../src/sandbox/srt.ts";
 import { toolResults } from "../plugin/harness.ts";
@@ -101,6 +103,95 @@ describe("startup", () => {
 		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
 		expect(log.match(/"kind":"startup"/g)).toHaveLength(2);
 	});
+});
+
+describe("the canary's probes, run on the host", () => {
+	it("reads ps as refused only on exit 126 with EPERM", conformance, () => {
+		const dir = mkdtempSync(join(tmpdir(), "ikeda-fake-ps-"));
+		try {
+			writeFileSync(join(dir, "ps"), '#!/bin/sh\nprintf "%s" "$FAKE_OUT"\nexit "$FAKE_RC"\n', { mode: 0o755 });
+			const probe = (out: string, rc: number) =>
+				spawnSync("/bin/sh", ["-c", psProbe(4242)], {
+					env: { PATH: `${dir}:/usr/bin:/bin`, FAKE_OUT: out, FAKE_RC: String(rc) },
+					encoding: "utf8",
+				}).stdout.trim();
+			expect(probe("", 0)).toBe("ERROR ps 0-empty");
+			expect(probe("node --flag", 0)).toBe("READ ps");
+			expect(probe("sh: /bin/ps: Operation not permitted", 126)).toBe("BLOCKED ps");
+			expect(probe("", 1)).toBe("ERROR ps 1");
+			expect(probe("ps: Operation not permitted", 1)).toBe("ERROR ps 1");
+			expect(probe("sh: /bin/ps: cannot execute", 126)).toBe("ERROR ps 126");
+			expect(probe("ps: illegal option", 1)).toBe("ERROR ps 1");
+			expect(probe("", 127)).toBe("ERROR ps 127");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+		// Unsandboxed, the real ps reads this process.
+		const real = spawnSync("/bin/sh", ["-c", psProbe(process.pid)], { encoding: "utf8" }).stdout.trim();
+		expect(real).toBe("READ ps");
+	});
+
+	it("reads node's lookup as refused only after its literal-address control worked", conformance, () => {
+		const dir = mkdtempSync(join(tmpdir(), "ikeda-fake-dns-"));
+		try {
+			// A preload stands in for the resolver, so nothing reaches the network.
+			const fake = join(dir, "fake-dns.cjs");
+			writeFileSync(
+				fake,
+				[
+					'const dns = require("node:dns");',
+					"const real = dns.lookup;",
+					"dns.lookup = (name, ...rest) => {",
+					"\tconst callback = rest[rest.length - 1];",
+					"\tconst error = (code) => process.nextTick(callback, Object.assign(new Error(code), { code }));",
+					'\tif (process.env.FAKE_DNS === "broken") return error("EMFILE");',
+					'\tif (name === "example.com") return error(process.env.FAKE_DNS);',
+					"\treturn real(name, ...rest);",
+					"};",
+				].join("\n"),
+			);
+			const probe = (mode: string) =>
+				spawnSync("/bin/sh", ["-c", nodeLookupProbe(process.execPath)], {
+					env: { PATH: "/usr/bin:/bin", NODE_OPTIONS: `--require ${fake}`, FAKE_DNS: mode },
+					encoding: "utf8",
+				}).stdout.trim();
+			expect(probe("ENOTFOUND")).toBe("BLOCKED node-lookup ENOTFOUND");
+			expect(probe("EAI_AGAIN")).toBe("BLOCKED node-lookup EAI_AGAIN");
+			expect(probe("broken")).toBe("ERROR node-lookup control-EMFILE");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+		const failed = spawnSync("/bin/sh", ["-c", nodeLookupProbe(join(tmpdir(), "ikeda-no-such-node"))], {
+			encoding: "utf8",
+		});
+		expect(failed.stdout.trim().split("\n").at(-1)).toBe("ERROR node-lookup node-failed");
+	});
+
+	it.skipIf(!existsSync("/usr/bin/perl"))(
+		"starts the setsid child only when perl's setsid succeeded",
+		conformance,
+		async () => {
+			const dir = mkdtempSync(join(tmpdir(), "ikeda-perl-setsid-"));
+			const launch = async (detached: boolean, name: string) => {
+				const ready = join(dir, name);
+				// `exec` keeps the shell's pid, so a detached shell's perl is a session leader, where setsid fails.
+				const child = spawn("/bin/sh", ["-c", `exec ${PERL_SETSID} sh -c 'echo ready > ${ready}'`], {
+					detached,
+					stdio: "ignore",
+				});
+				const code = await new Promise<number | null>((done) => child.once("exit", done));
+				return { code, ready: existsSync(ready) };
+			};
+			try {
+				expect(await launch(false, "joined")).toEqual({ code: 0, ready: true });
+				const leader = await launch(true, "leader");
+				expect(leader.ready).toBe(false);
+				expect(leader.code).not.toBe(0);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		},
+	);
 });
 
 describe("writes", () => {
@@ -196,6 +287,25 @@ describe("environment", () => {
 		expect(output).toContain("VALUE=passed");
 		expect(output).not.toContain("provider-key");
 	});
+
+	it(
+		"keeps pi's own JAVA_TOOL_OPTIONS out of a command, which srt would compose into its own",
+		conformance,
+		async () => {
+			const h = await active();
+			const before = process.env.JAVA_TOOL_OPTIONS;
+			process.env.JAVA_TOOL_OPTIONS = "-Dikeda.host.only=IKEDA-FAKE-FIXTURE-java";
+			try {
+				const { output, exitCode } = await run(h, "printf 'JAVA=%s\\n' \"$JAVA_TOOL_OPTIONS\"");
+				expect(exitCode).toBe(0);
+				expect(output).toMatch(/^JAVA=/m);
+				expect(output).not.toContain("IKEDA-FAKE-FIXTURE-java");
+			} finally {
+				if (before === undefined) delete process.env.JAVA_TOOL_OPTIONS;
+				else process.env.JAVA_TOOL_OPTIONS = before;
+			}
+		},
+	);
 });
 
 describe("toolchains", () => {

@@ -11,8 +11,14 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { Json } from "../audit/log.ts";
-import type { CleanupLedger, KillRecord, WrapRelease } from "../sandbox/cleanup.ts";
-import type { Profile } from "../sandbox/profiles.ts";
+import {
+	type CleanupLedger,
+	type KillRecord,
+	type MarkerReads,
+	NO_MARKER_READS,
+	type WrapRelease,
+} from "../sandbox/cleanup.ts";
+import { type Profile, withMarkerReads } from "../sandbox/profiles.ts";
 import type { SandboxBackend } from "../sandbox/srt.ts";
 import {
 	encode,
@@ -41,6 +47,8 @@ export interface FileWorkerDeps {
 	/** A directory under the session temp directory for pi's agent directory inside the worker. */
 	agentDir: string;
 	killTree: (record: KillRecord) => Promise<boolean>;
+	/** The reads the worker's wrap carries so its processes can be found by its marker (macos). */
+	markerReads?: (marker: string) => MarkerReads;
 	close: (reason: string) => void;
 	audit: (kind: string, data: Record<string, Json>) => void;
 	nodePath: string;
@@ -90,6 +98,10 @@ class Instance {
 	readonly policyAcks = new Map<number, () => void>();
 	/** Set once `kill` began, so an instance is killed and released once. */
 	killing = false;
+	/** The one kill of this instance, which every caller of `kill` joins. */
+	killed: Promise<void> | undefined;
+	/** Fails a start still waiting for the worker's ready message, so a kill ends the start at once. */
+	abortStart: ((error: Error) => void) | undefined;
 	stderr = "";
 	constructor(marker: string) {
 		this.marker = marker;
@@ -116,6 +128,8 @@ export class FileWorker {
 	private pingTimer: ReturnType<typeof setInterval> | undefined;
 	private pingSeq = 0;
 	private policySeq = 0;
+	/** The teardown `close` started, which later calls join. */
+	private closing: Promise<void> | undefined;
 
 	constructor(deps: FileWorkerDeps) {
 		this.deps = deps;
@@ -217,13 +231,16 @@ export class FileWorker {
 		this.deps.close(`the file worker did not apply a new policy within ${hang} ms`);
 	}
 
-	/** Refuses every later call and kills the worker. Used when the session closes. */
-	close(): void {
-		if (this.closed) return;
+	/**
+	 * Refuses every later call and kills the worker, a start under way included. Used when the session closes. Resolves
+	 * once every kill has finished, so what the kill needs (the macos reaper) can stop after it. Every call joins one
+	 * teardown.
+	 */
+	close(): Promise<void> {
 		this.closed = true;
 		this.stopTimer();
-		const live = this.live;
-		if (live) void this.kill(live, FILES_CLOSED);
+		this.closing ??= this.teardown();
+		return this.closing;
 	}
 
 	/** Stops the worker in order: stdin closed, then its processes killed and its count given back. */
@@ -231,18 +248,31 @@ export class FileWorker {
 		this.closed = true;
 		this.stopTimer();
 		const live = this.live;
-		if (!live || live.exited) return;
-		live.stopping = true;
-		live.child?.stdin?.end();
-		await new Promise<void>((resolve) => {
-			const timer = setTimeout(resolve, 2000);
-			live.child?.once("exit", () => {
-				clearTimeout(timer);
-				resolve();
+		if (live && !live.exited && !live.killing && !this.closing) {
+			live.stopping = true;
+			live.child?.stdin?.end();
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, 2000);
+				live.child?.once("exit", () => {
+					clearTimeout(timer);
+					resolve();
+				});
+				if (live.exited) resolve();
 			});
-			if (live.exited) resolve();
-		});
-		await this.kill(live, FILES_CLOSED);
+		}
+		await this.close();
+	}
+
+	/** Kills the running worker, then waits for a start under way, which the close ends, and kills what it left. */
+	private async teardown(): Promise<void> {
+		const live = this.live;
+		if (live) await this.kill(live, FILES_CLOSED);
+		try {
+			await this.current;
+		} catch {
+			// A start the close ended, or one that failed: either way it killed its own instance.
+		}
+		if (this.live && this.live !== live) await this.kill(this.live, FILES_CLOSED);
 	}
 
 	/** Kills the running worker as a crash would. Tests only. */
@@ -285,10 +315,16 @@ export class FileWorker {
 		if (this.closed) throw new Error(FILES_CLOSED);
 		if (!deps.backend.alive()) throw new Error("the srt SandboxManager is gone");
 		const command = `exec ${quote(deps.nodePath)} --no-warnings ${quote(deps.script ?? WORKER_SCRIPT)}`;
-		const wrapped = await deps.backend.wrap(command, profile, undefined, id);
+		const wrapProfile = withMarkerReads(profile, deps.markerReads?.(instance.marker) ?? NO_MARKER_READS);
+		const wrapped = await deps.backend.wrap(command, wrapProfile, undefined, id);
 		// From here the wrap counts, and `kill` gives it back exactly once, or holds it.
 		instance.release = deps.ledger.counted(id);
 		this.live = instance;
+		// A close during the wrap: the wrap never runs, and its count goes back through the kill.
+		if (this.closed) {
+			await this.kill(instance, FILES_CLOSED);
+			throw new Error(FILES_CLOSED);
+		}
 		const env = { ...deps.env(instance.marker), PI_OFFLINE: "1", PI_CODING_AGENT_DIR: deps.agentDir };
 		const child = deps.spawn("/bin/bash", ["-c", wrapped], { env, stdio: ["pipe", "pipe", "pipe"] });
 		instance.child = child;
@@ -299,6 +335,7 @@ export class FileWorker {
 			ready = resolve;
 			failed = reject;
 		});
+		instance.abortStart = failed;
 		child.stderr?.setEncoding("utf8");
 		child.stderr?.on("data", (data: string) => {
 			instance.stderr = (instance.stderr + data).slice(-4000);
@@ -392,12 +429,20 @@ export class FileWorker {
 
 	/**
 	 * Kills an instance's processes, then gives its count back, or holds the count and closes the session when a kill
-	 * fails. A crash (`crashed`) restarts the worker the first time and closes the session the second.
+	 * fails. A crash (`crashed`) restarts the worker the first time and closes the session the second. An instance is
+	 * killed once, and every caller gets that one kill, which resolves when it has finished.
 	 */
-	private async kill(instance: Instance, text: string, crashed = false, why?: string): Promise<void> {
-		if (instance.killing) return;
-		instance.killing = true;
+	private kill(instance: Instance, text: string, crashed = false, why?: string): Promise<void> {
+		if (!instance.killed) {
+			instance.killing = true;
+			instance.killed = this.killOnce(instance, text, crashed, why);
+		}
+		return instance.killed;
+	}
+
+	private async killOnce(instance: Instance, text: string, crashed: boolean, why: string | undefined): Promise<void> {
 		this.failPending(instance, text);
+		instance.abortStart?.(new Error(text));
 		try {
 			instance.child?.kill("SIGKILL");
 		} catch {

@@ -90,6 +90,13 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		}
 	};
 
+	/** Stops the process killer once every command's and the file worker's kill has finished (`stopProcesses`). */
+	const stopProcesses = () => {
+		sandbox?.stopProcesses().catch((error: unknown) => {
+			audit("process_cleanup_stop_failed", { error: error instanceof Error ? error.message : String(error) });
+		});
+	};
+
 	const closeChannels = () => {
 		sandbox?.closeChannels().catch((error: unknown) => {
 			audit("channels_close_failed", { error: error instanceof Error ? error.message : String(error) });
@@ -135,10 +142,12 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		if (before.status === "closed") return;
 		audit("session_closed", { reason });
 		sandbox?.runner.close();
-		sandbox?.files.close();
+		void sandbox?.files.close();
 		// No more rebuilds at user turns or on the timer: nothing will wrap again.
 		sandbox?.index.stop();
 		stopScan();
+		// No command will start again, so the process killer stops once the running ones and the file worker are killed.
+		stopProcesses();
 		// Nothing will reach the broker channel or the tree service again either, so neither waits for the shutdown.
 		closeChannels();
 		try {
@@ -191,9 +200,10 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			for (const reason of early) close(reason);
 			if (state.status === "closed") {
 				sandbox?.runner.close();
-				sandbox?.files.close();
+				void sandbox?.files.close();
 				sandbox?.index.stop();
 				stopScan();
+				stopProcesses();
 				closeChannels();
 				done.state = state;
 			}
@@ -247,7 +257,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	const guard = deps.signals && signalGuard(deps.signals);
 	const detachSignals = guard?.attach(async () => {
 		sandbox?.runner.close();
-		sandbox?.files.close();
+		void sandbox?.files.close();
 		await runtime.shutdown("quit");
 	});
 
