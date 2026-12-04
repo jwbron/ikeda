@@ -2,11 +2,13 @@
 import { describe, expect, it } from "vitest";
 import {
 	agentBranches,
+	agentBranchTips,
 	type BranchesFs,
 	branchesPath,
 	branchName,
 	isAgentBranch,
 	recordBranch,
+	recordBranchTip,
 	repoKey,
 } from "../../src/state/branches.ts";
 
@@ -169,5 +171,50 @@ describe("the record", () => {
 		const record = JSON.parse(text);
 		expect(Object.getPrototypeOf(record.repositories["github.com/o/r"])).toBe(Object.prototype);
 		expect(Object.hasOwn(record.repositories["github.com/o/r"], "__proto__")).toBe(true);
+	});
+
+	it("keeps each branch's last tip, moved only for a branch the agent created", conformance, () => {
+		const fs = memoryFs();
+		const repo = "https://github.com/o/r";
+		const [first, second, third] = ["a".repeat(40), "b".repeat(40), "c".repeat(40)] as const;
+		recordBranch(fs, "/state", { repo, branch: "refs/heads/mine", session: "s1", now, tip: first });
+		expect(agentBranchTips(fs, "/state", repo)).toEqual(new Map([["mine", first]]));
+		expect(recordBranchTip(fs, "/state", { repo, branch: "refs/heads/mine", tip: second })).toBe(true);
+		expect(agentBranchTips(fs, "/state", repo).get("mine")).toBe(second);
+		// A creation of a recorded name keeps its entry and moves only its last tip.
+		recordBranch(fs, "/state", { repo, branch: "mine", session: "s2", now: new Date(0), tip: third });
+		const record = JSON.parse(fs.files.get(branchesPath("/state"))?.text ?? "{}");
+		expect(record.repositories["github.com/o/r"].mine).toEqual({
+			createdAt: now.toISOString(),
+			session: "s1",
+			lastTip: third,
+		});
+		// A branch the agent did not create gets no entry.
+		expect(recordBranchTip(fs, "/state", { repo, branch: "theirs", tip: first })).toBe(false);
+		expect(recordBranchTip(fs, "/state", { repo: "https://github.com/o/other", branch: "mine", tip: first })).toBe(
+			false,
+		);
+		expect(agentBranches(fs, "/state", repo)).toEqual(["mine"]);
+		expect(() => recordBranchTip(fs, "/state", { repo, branch: "mine", tip: "not-a-commit" })).toThrow(
+			/not a commit id/,
+		);
+	});
+
+	it("reads a record written before last tips, whose branches have none", conformance, () => {
+		const fs = memoryFs();
+		const legacy = { version: 1, repositories: { "github.com/o/r": { old: { createdAt: "x", session: "s0" } } } };
+		fs.files.set(branchesPath("/state"), { text: JSON.stringify(legacy), mode: 0o600 });
+		expect(agentBranchTips(fs, "/state", "https://github.com/o/r")).toEqual(new Map([["old", undefined]]));
+		expect(recordBranchTip(fs, "/state", { repo: "https://github.com/o/r", branch: "old", tip: "d".repeat(64) })).toBe(
+			true,
+		);
+		expect(agentBranchTips(fs, "/state", "https://github.com/o/r").get("old")).toBe("d".repeat(64));
+		// A last tip that is no commit id fails the schema, so the record is refused, never overwritten.
+		const bad = {
+			version: 1,
+			repositories: { "github.com/o/r": { old: { createdAt: "x", session: "s0", lastTip: "z" } } },
+		};
+		fs.files.set(branchesPath("/state"), { text: JSON.stringify(bad), mode: 0o600 });
+		expect(() => agentBranchTips(fs, "/state", "https://github.com/o/r")).toThrow(/schema/);
 	});
 });

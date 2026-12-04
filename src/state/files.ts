@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname } from "node:path";
+import type { BranchesFs } from "./branches.ts";
 
 export interface StateFs {
 	/** A file's text, or undefined when it does not exist. */
@@ -112,4 +113,11 @@ export const nodeStateFs: StateFs = {
 		if (!stat.isSocket()) throw new Error(`${path} is not a socket, so it was left in place`);
 		unlinkSync(path);
 	},
+};
+
+/** The branches record's file effects (`state/branches.ts`) over node's: read as a private file only. */
+export const nodeBranchesFs: BranchesFs = {
+	read: (path) => nodeStateFs.readPrivate(path),
+	mkdir: (path, mode) => nodeStateFs.mkdir(path, mode),
+	writeAtomic: (path, text, mode) => nodeStateFs.writeAtomic(path, text, mode),
 };

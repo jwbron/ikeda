@@ -189,7 +189,7 @@ const sameLock = (a: LockFileRead, b: LockFileRead): boolean =>
  * Unlinks the lock file at `path` only while it is still `held` (its device, inode, and text), so a lock another
  * contender made since is never unlinked.
  */
-function removeIfSame(fs: StubFs, path: string, held: LockFileRead): void {
+function removeIfSame(fs: LockFileDeps["fs"], path: string, held: LockFileRead): void {
 	const now = fs.readLock(path);
 	if (now !== undefined && sameLock(now, held)) fs.remove(path);
 }
@@ -199,15 +199,48 @@ const holderOf = (owner: number | undefined): string =>
 	owner === undefined ? "a process that wrote no pid" : `the live process ${owner}`;
 
 /**
- * Unlinks the stale `.lock` that was read as `seen`, whose owner `dead` is gone, while holding `.reclaim`, and only
- * while `.lock` is still that file and `dead` is still gone. Returns undefined when the caller should try `.lock` again
- * at once, or who holds `.reclaim` when another contender does. A `.reclaim` this call did not make is never unlinked,
- * even when its owner is gone, so a crashed reclaim fails startups until the human removes it.
+ * One exclusive lock file and its reclaim lock (`withLockFile`): the private directory both live in, their paths, the
+ * name the lock's errors give it, and what the human is told to do about one left behind.
  */
-function reclaimStaleLock(deps: StubLockDeps, seen: LockFileRead, dead: number, text: string): string | undefined {
+export interface LockFileSpec {
+	dir: string;
+	lock: string;
+	reclaim: string;
+	/** `stub lock`, `mirror lock`. */
+	name: string;
+	/** `remove it once no ikeda session is starting`. */
+	advice: string;
+}
+
+/** What `withLockFile` waits and checks with. */
+export interface LockFileDeps {
+	fs: Pick<StubFs, "privateDir" | "createExclusive" | "readLock" | "remove">;
+	/** This process's pid, which the lock holds. */
+	pid: number;
+	/** Whether a process is alive. Only ESRCH tells a pid is dead: any other answer counts as alive. */
+	alive: (pid: number) => boolean;
+	/** Waits between tries. A rejection ends the wait and is thrown. */
+	sleep: (ms: number) => Promise<void>;
+	waitMs: number;
+	stepMs: number;
+}
+
+/**
+ * Unlinks the stale lock that was read as `seen`, whose owner `dead` is gone, while holding the reclaim lock, and only
+ * while the lock is still that file and `dead` is still gone. Returns undefined when the caller should try the lock
+ * again at once, or who holds the reclaim lock when another contender does. A reclaim lock this call did not make is
+ * never unlinked, even when its owner is gone, so a crashed reclaim fails every later contender until the human
+ * removes it.
+ */
+function reclaimStaleLock(
+	spec: LockFileSpec,
+	deps: LockFileDeps,
+	seen: LockFileRead,
+	dead: number,
+	text: string,
+): string | undefined {
 	const { fs } = deps;
-	const lock = stubLockPath(deps.stateDir);
-	const reclaim = stubReclaimPath(deps.stateDir);
+	const { lock, reclaim } = spec;
 	const id = fs.createExclusive(reclaim, text);
 	if (id === undefined) {
 		const other = fs.readLock(reclaim);
@@ -227,18 +260,41 @@ function reclaimStaleLock(deps: StubLockDeps, seen: LockFileRead, dead: number, 
 }
 
 /**
- * Runs `work` while holding the stub lock: created with O_CREAT | O_EXCL holding this pid and a random token, and
- * removed when `work` settles if it is still the file this call made. While another live process holds it, retries
- * every `stepMs` for up to `waitMs`, then throws naming the lock and its pid. A lock whose pid is gone (only ESRCH) is
- * reclaimed (`reclaimStaleLock`), and a `.reclaim` left behind fails the startup the same way, never unlinked. Throws
- * when the stubs directory is not a private directory of this user's, or a lock cannot be read safely.
+ * Runs `work` while holding the stub lock (`withLockFile` on `<state>/stubs/.lock`). Throws when the stubs directory is
+ * not a private directory of this user's, a lock cannot be read safely, or another live process holds it past `waitMs`.
  */
-export async function withStubLock<T>(deps: StubLockDeps, work: () => T | Promise<T>): Promise<T> {
-	const dir = stubsDir(deps.stateDir);
-	deps.fs.privateDir(dir);
-	const lock = stubLockPath(deps.stateDir);
-	const waitMs = deps.waitMs ?? STUB_LOCK_WAIT_MS;
-	const stepMs = deps.stepMs ?? STUB_LOCK_STEP_MS;
+export function withStubLock<T>(deps: StubLockDeps, work: () => T | Promise<T>): Promise<T> {
+	return withLockFile(
+		{
+			dir: stubsDir(deps.stateDir),
+			lock: stubLockPath(deps.stateDir),
+			reclaim: stubReclaimPath(deps.stateDir),
+			name: "stub lock",
+			advice: "remove it once no ikeda session is starting",
+		},
+		{
+			fs: deps.fs,
+			pid: deps.pid,
+			alive: deps.alive,
+			sleep: deps.sleep,
+			waitMs: deps.waitMs ?? STUB_LOCK_WAIT_MS,
+			stepMs: deps.stepMs ?? STUB_LOCK_STEP_MS,
+		},
+		work,
+	);
+}
+
+/**
+ * Runs `work` while holding the lock file `spec.lock`: created with O_CREAT | O_EXCL holding this pid and a random
+ * token, and removed when `work` settles if it is still the file this call made. While another live process holds it,
+ * retries every `stepMs` for up to `waitMs`, then throws naming the lock and its pid. A lock whose pid is gone (only
+ * ESRCH) is reclaimed (`reclaimStaleLock`), and a reclaim lock left behind fails the same way, never unlinked. Throws
+ * when `spec.dir` is not a private directory of this user's, or a lock cannot be read safely.
+ */
+export async function withLockFile<T>(spec: LockFileSpec, deps: LockFileDeps, work: () => T | Promise<T>): Promise<T> {
+	deps.fs.privateDir(spec.dir);
+	const { lock } = spec;
+	const { waitMs, stepMs } = deps;
 	const text = `${JSON.stringify({ pid: deps.pid, token: randomBytes(16).toString("hex") })}\n`;
 	let held: LockFileRead | undefined;
 	let waited = 0;
@@ -252,13 +308,13 @@ export async function withStubLock<T>(deps: StubLockDeps, work: () => T | Promis
 		// Released between the two calls: take it now.
 		if (seen === undefined) continue;
 		const owner = lockOwner(seen.text);
-		let holder = `the stub lock ${lock} is still held by ${holderOf(owner)}`;
+		let holder = `the ${spec.name} ${lock} is still held by ${holderOf(owner)}`;
 		if (owner !== undefined && !deps.alive(owner)) {
-			const busy = reclaimStaleLock(deps, seen, owner, text);
+			const busy = reclaimStaleLock(spec, deps, seen, owner, text);
 			if (busy === undefined) continue;
 			holder = busy;
 		}
-		if (waited >= waitMs) throw new Error(`${holder} after ${waitMs} ms: remove it once no ikeda session is starting`);
+		if (waited >= waitMs) throw new Error(`${holder} after ${waitMs} ms: ${spec.advice}`);
 		await deps.sleep(stepMs);
 		waited += stepMs;
 	}

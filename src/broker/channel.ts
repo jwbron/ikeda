@@ -7,12 +7,17 @@
 // Every request must carry this process's capability token (`Authorization: Bearer <token>`), which ikeda puts in the
 // bash sandbox's environment as IKEDA_BROKER_TOKEN. Any other token, or none, is refused with 403 before routing. A
 // name that is not one of the channel's is refused with 421. The channel answers for `channel`, `git`, and `gh`
-// (P5), and serves only `GET /health` on each until the git broker (P6) and the gh broker (P7a) add theirs.
+// (P5), and serves `GET /health` on each. A broker mounts on its name with a handler (`ChannelDeps.handlers`, the git
+// broker in P6), which gets every other request to that name only once the name and the token passed, and owns the
+// request's body from there.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { makeLeaf, type Pem, RESERVED_DOMAIN } from "./x509.ts";
+
+/** A broker's request handler. It reads the request body itself, and answers. */
+export type BrokerHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
 
 /** The names the channel answers for: its own, and the git (P6) and gh (P7a) brokers'. */
 export const CHANNEL_NAMES = ["channel", "git", "gh"] as const;
@@ -59,6 +64,11 @@ export interface ChannelDeps {
 	names?: readonly string[];
 	/** Called for every refused request, for the audit log. Never given the presented token. */
 	onRefused?: (refusal: ChannelRefusal) => void;
+	/**
+	 * Brokers by channel name (`git`): each gets the requests to its name other than `/health`, only after the name and
+	 * the token were checked.
+	 */
+	handlers?: Readonly<Record<string, BrokerHandler>>;
 }
 
 export interface Routed {
@@ -146,6 +156,15 @@ export class BrokerChannel {
 		this.listeningPort = (server.address() as AddressInfo).port;
 	}
 
+	/** The handler mounted on a full host name, if any. */
+	private handlerFor(host: string | undefined): BrokerHandler | undefined {
+		const suffix = `.${RESERVED_DOMAIN}`;
+		if (host === undefined || !host.endsWith(suffix)) return undefined;
+		const name = host.slice(0, -suffix.length);
+		const handlers = this.deps.handlers;
+		return handlers && Object.hasOwn(handlers, name) && this.names.includes(name) ? handlers[name] : undefined;
+	}
+
 	private answer(req: IncomingMessage, res: ServerResponse, hosts: ReadonlySet<string>): void {
 		const method = req.method ?? "GET";
 		const path = req.url ?? "/";
@@ -154,6 +173,12 @@ export class BrokerChannel {
 			{ method, path, host, authorization: req.headers.authorization },
 			{ token: this.token, hosts },
 		);
+		// Only a request whose name and token passed reaches a broker. `/health` stays the channel's own.
+		const handler = routed.reason === "not found" ? this.handlerFor(host) : undefined;
+		if (handler) {
+			this.dispatch(handler, req, res);
+			return;
+		}
 		if (routed.reason) {
 			try {
 				this.deps.onRefused?.({ host: host ?? null, path: path.split("?")[0] ?? "/", method, reason: routed.reason });
@@ -165,6 +190,21 @@ export class BrokerChannel {
 		req.resume();
 		res.writeHead(routed.status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
 		res.end(method === "HEAD" ? undefined : routed.body);
+	}
+
+	/** Hands a request to a broker, which owns its body. A broker that throws gets a 500, or a dropped connection. */
+	private dispatch(handler: BrokerHandler, req: IncomingMessage, res: ServerResponse): void {
+		const failed = () => {
+			if (!res.headersSent) {
+				res.writeHead(500, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+				res.end("ikeda broker: internal error\n");
+			} else res.destroy();
+		};
+		try {
+			Promise.resolve(handler(req, res)).catch(failed);
+		} catch {
+			failed();
+		}
 	}
 
 	/** Stops listening and drops every connection. Callers that overlap join one close. */

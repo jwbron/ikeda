@@ -2,13 +2,16 @@
 // session, an undeclared tool is refused and a `local` one passes, and the session starts the broker channel and the
 // tree service and hands bash commands the broker variables.
 import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { request as httpsRequest } from "node:https";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { caKeyPath } from "../../src/broker/ca.ts";
+import { caCertPath, caKeyPath } from "../../src/broker/ca.ts";
+import type { CommandRunResult } from "../../src/broker/credentials.ts";
+import { githubBasicCredential } from "../../src/broker/git.ts";
 import type { SandboxSession } from "../../src/sandbox/session.ts";
 import { fakeSandbox } from "./fake-sandbox.ts";
 import { type Harness, type HarnessOptions, startHarness, toolResults } from "./harness.ts";
@@ -45,6 +48,18 @@ const callOf = (tool: string) => [
 ];
 
 const policy = (text: string) => ({ ".config/ikeda/policy.jsonc": text });
+
+/** A GitHub credential from a command, which each test's `credentialRunner` answers. */
+const GITHUB_COMMAND = {
+	".config/ikeda/credentials.jsonc": JSON.stringify({ github: { source: { command: "/usr/bin/true" } } }),
+};
+
+/** The kinds of the audit log's records, in order. */
+const auditKinds = (stateDir: string): string[] =>
+	readFileSync(join(stateDir, "audit/audit.jsonl"), "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => (JSON.parse(line) as { kind: string }).kind);
 
 /** A connection that stays open: connected, and resolving `closed` once the other end drops it. */
 const held = async (socket: Socket) => {
@@ -205,6 +220,119 @@ describe("the broker channel and tree service at session start", () => {
 		expect(log).toContain("[credential dropped]");
 		expect(log).not.toContain(token);
 	});
+
+	it("keep the GitHub credential and its Basic form out of the audit log", conformance, async () => {
+		const pat = "github_pat_ikedaAuditFixture0123456789";
+		const { sandbox } = fakeSandbox({
+			over: {
+				credentialRunner: {
+					run: async () => ({
+						exitCode: 0,
+						signal: null,
+						stdout: Buffer.from(`${pat}\n`),
+						timedOut: false,
+						truncated: false,
+					}),
+				},
+			},
+		});
+		const h = await start({
+			sandbox,
+			homeFiles: {
+				".config/ikeda/credentials.jsonc": JSON.stringify({ github: { source: { command: "/usr/bin/true" } } }),
+			},
+		});
+		expect(h.runtime.state()).toEqual({ status: "active" });
+		const basic = githubBasicCredential(pat);
+		h.runtime.audit("probe", { header: `Authorization: Basic ${basic}`, error: `could not push with ${pat}` });
+		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
+		expect(log).toContain('"kind":"probe"');
+		expect(log).toContain("[credential dropped]");
+		expect(log).not.toContain(pat);
+		expect(log).not.toContain(basic);
+	});
+
+	it(
+		"go active while the GitHub credential command still runs, and record the launch visibility only after it",
+		conformance,
+		async () => {
+			const pat = "github_pat_ikedaSlowFixture0123456789";
+			let finish: (result: CommandRunResult) => void = () => {};
+			const running = new Promise<CommandRunResult>((resolve) => {
+				finish = resolve;
+			});
+			const { sandbox } = fakeSandbox({ over: { credentialRunner: { run: () => running } } });
+			const h = await start({ sandbox, homeFiles: GITHUB_COMMAND });
+			const session = h.runtime.sandbox();
+			if (!session) throw new Error("no sandbox session");
+			try {
+				// The ready file and the active state came while the command, which may take 30 s, still runs.
+				expect(h.runtime.state()).toEqual({ status: "active" });
+				expect(session.githubCredential()).toBeUndefined();
+				expect(session.treeReadPrivate()).toBe(true);
+				expect(auditKinds(h.stateDir)).not.toContain("launch_visibility");
+			} finally {
+				finish({ exitCode: 0, signal: null, stdout: Buffer.from(`${pat}\n`), timedOut: false, truncated: false });
+			}
+			await session.githubSettled();
+			expect(session.githubCredential()).toBe(pat);
+			await vi.waitFor(() => expect(auditKinds(h.stateDir)).toContain("launch_visibility"));
+		},
+	);
+
+	it(
+		"refuse every github.com broker request when the configured GitHub credential fails, never going anonymous",
+		conformance,
+		async () => {
+			const { sandbox } = fakeSandbox({
+				over: {
+					credentialRunner: {
+						run: async () => ({
+							exitCode: 1,
+							signal: null,
+							stdout: Buffer.alloc(0),
+							timedOut: false,
+							truncated: false,
+						}),
+					},
+				},
+			});
+			const h = await start({ sandbox, homeFiles: GITHUB_COMMAND });
+			expect(h.runtime.state()).toEqual({ status: "active" });
+			const session = h.runtime.sandbox();
+			const channel = session?.channel;
+			if (!session || !channel) throw new Error("no broker channel");
+			await session.githubSettled();
+			expect(session.githubCredential()).toBeUndefined();
+			expect(session.githubCredentialProblem()).toMatch(/the GitHub credential could not be read/);
+			expect(session.gitBroker).toBeDefined();
+			const answer = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+				const request = httpsRequest({
+					host: "127.0.0.1",
+					port: channel.port,
+					servername: "git.ikeda.internal",
+					ca: readFileSync(caCertPath(h.stateDir)),
+					path: "/github.com/o/r.git/info/refs?service=git-upload-pack",
+					agent: false,
+					headers: { host: `git.ikeda.internal:${channel.port}`, authorization: `Bearer ${channel.token}` },
+				});
+				request.once("response", (response) => {
+					const chunks: Buffer[] = [];
+					response.on("data", (chunk: Buffer) => chunks.push(chunk));
+					response.once("end", () =>
+						resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }),
+					);
+				});
+				request.once("error", reject);
+				request.end();
+			});
+			expect(answer.status).toBe(503);
+			expect(answer.body).toContain(
+				"the GitHub credential configured in credentials.jsonc could not be resolved, so ikeda refuses every github.com request",
+			);
+			expect(auditKinds(h.stateDir)).toContain("github_credential_unavailable");
+		},
+	);
 
 	it("stop with the session, leaving the session record", async () => {
 		const { sandbox } = fakeSandbox();

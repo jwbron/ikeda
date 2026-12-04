@@ -6,6 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import {
 	accessSync,
 	chmodSync,
@@ -26,6 +27,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { posix } from "node:path";
 import {
 	canUseProtectedLane,
@@ -37,12 +39,26 @@ import {
 import type { Json } from "../audit/log.ts";
 import { caKeyPath, loadOrCreateCa } from "../broker/ca.ts";
 import { BrokerChannel } from "../broker/channel.ts";
+import { type CommandRunner, type CredentialFs, nodeCredentialFs, resolveCredential } from "../broker/credentials.ts";
+import {
+	GitBroker,
+	GitBrokerRefusal,
+	type GitPushReview,
+	type GitUpstream,
+	githubBasicCredential,
+	githubGitAuthorization,
+	untilAborted,
+} from "../broker/git.ts";
+import { createGithubFacts, type GithubFacts } from "../broker/github-facts.ts";
 import { type TrustStore, trustCa } from "../broker/trust.ts";
+import type { UpstreamNetwork } from "../broker/upstream.ts";
+import { seedLaunchVisibility, type Visibility } from "../floor/visibility.ts";
 import { type FileCanaryHost, runFileCanary } from "../fs/canary.ts";
 import { type CallOptions, FileWorker, type FileWorkerDeps } from "../fs/client.ts";
 import { ADDON_DIR } from "../fs/macos-openat.ts";
 import { readDenial } from "../fs/names.ts";
 import type { FsPolicy, ToolName } from "../fs/protocol.ts";
+import { isDeniedAddress } from "../net/addresses.ts";
 import { type NetworkJudge, treeStoreOf } from "../net/decider.ts";
 import { computeDenies } from "../paths/denies.ts";
 import { GIT_DIR_MARKERS, GIT_WORKTREE_MARKERS, gitDirKind, type HooksPathFs, openablePath } from "../paths/gitdirs.ts";
@@ -71,7 +87,9 @@ import {
 	sweepDeadStubs,
 	withStubLock,
 } from "../paths/stubs.ts";
-import { stockHookSamples, trustedGitConfigFiles } from "../scan/git-host.ts";
+import type { Source } from "../policy/schema.ts";
+import { createGitBrokerWorker, findTrustedGit, hostCommandRunner, runBounded } from "../scan/git-broker-worker.ts";
+import { HOST_GIT_OPTIONS, hostGitEnv, stockHookSamples, trustedGitConfigFiles } from "../scan/git-host.ts";
 import {
 	type FileSnapshot,
 	HostFsRefused,
@@ -82,7 +100,7 @@ import {
 	safeWriteFile,
 } from "../scan/hostfs.ts";
 import { PostCommandScan, type PostCommandScanDeps, type ScanContext, type ScanReport } from "../scan/scan.ts";
-import { nodeStateFs, type StateFs } from "../state/files.ts";
+import { nodeBranchesFs, nodeStateFs, type StateFs } from "../state/files.ts";
 import { TreeService } from "../state/tree.ts";
 import { type LocalExec, type RunnerDeps, SandboxRunner, sandboxEnv, sessionRuntimeDir } from "./bash.ts";
 import { type CanaryHost, nodeCanaryHost, runCanary } from "./canary.ts";
@@ -157,6 +175,10 @@ export interface SandboxPolicy {
 	/** The policy's `network.budgets`: client-chosen bytes per host and per session tree (`net/decider.ts`). */
 	networkBudgets: { hostBytes: number; sessionBytes: number };
 	credentialFiles: readonly string[];
+	/** The policy's `ci.paths`, for the git broker's repository floor. */
+	ciPaths?: readonly string[];
+	/** The GitHub credential's source (`credentials.jsonc` `github`), which the git broker resolves and holds. */
+	github?: { source: Source } | undefined;
 }
 
 export interface SandboxSessionDeps {
@@ -238,6 +260,26 @@ export interface SandboxSessionDeps {
 	reverted?: (report: ScanReport) => void;
 	/** The most entries a widened directory may hold (`sandbox/escalate.ts`). Default `WIDEN_MAX_ENTRIES`. */
 	widenMaxEntries?: number;
+	/**
+	 * The human and the judge for the git broker's pushes (`broker/git.ts`), from the pi wiring. Without one every push
+	 * is refused.
+	 */
+	gitReview?: GitPushReview;
+	/** Whether this pi process is a subagent, whose CI and private-to-public pushes the git broker refuses. */
+	isChild?: boolean;
+	/** Runs a credential command on the host. Default: `hostCommandRunner` with pi's environment. */
+	credentialRunner?: CommandRunner;
+	/** Reads a credential file. Default: node's file system. */
+	credentialFs?: CredentialFs;
+	/** The GitHub REST base. Default `https://api.github.com`. Tests only. */
+	githubApiBase?: string;
+	/**
+	 * Every address a host resolves to, for the git broker's and the REST facts client's upstream check. Default: node's
+	 * `dns.lookup`.
+	 */
+	lookupHost?: (host: string) => Promise<readonly string[]>;
+	/** This host's own interface addresses, which the git broker never dials. Default: node's `networkInterfaces`. */
+	hostIps?: () => readonly string[];
 	/** Changes to the post-command scan's settings (its full-walk period, the host git reads). Tests only. */
 	scan?: Partial<
 		Pick<
@@ -245,6 +287,39 @@ export interface SandboxSessionDeps {
 			"fullWalkEvery" | "walk" | "stockSamples" | "trustedConfigFiles" | "isStub" | "beforeRevert"
 		>
 	>;
+}
+
+/** Every address `host` resolves to on the host. */
+const lookupAllAddresses = async (host: string): Promise<readonly string[]> =>
+	(await dnsLookup(host, { all: true, verbatim: true })).map((entry) => entry.address);
+
+/** This host's own interface addresses. */
+const interfaceAddresses = (): readonly string[] =>
+	Object.values(networkInterfaces()).flatMap((entries) => (entries ?? []).map((entry) => entry.address));
+
+/** The git broker's review without the pi wiring: every push is refused. */
+const REFUSING_GIT_REVIEW: GitPushReview = {
+	confirm: async () => false,
+	judge: async () => ({ allowed: false, reason: "ikeda has no judge for git pushes in this session" }),
+};
+
+/**
+ * The host, owner, and repository of a remote URL: `https://host/owner/repo[.git]`, `ssh://[user@]host/owner/repo`, or
+ * scp-style `[user@]host:owner/repo`. Undefined for anything else.
+ */
+export function parseRemote(url: string): { host: string; owner: string; repo: string } | undefined {
+	const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url);
+	if (scp?.[1] && scp[2] && scp[3]) return { host: scp[1].toLowerCase(), owner: scp[2], repo: scp[3] };
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return undefined;
+	}
+	if (!["https:", "http:", "ssh:", "git:"].includes(parsed.protocol)) return undefined;
+	const match = /^\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(parsed.pathname);
+	if (!match?.[1] || !match[2]) return undefined;
+	return { host: parsed.hostname.toLowerCase(), owner: match[1], repo: match[2] };
 }
 
 /** Whether a process is alive: only ESRCH tells it is gone, and any other answer (EPERM included) counts as alive. */
@@ -609,6 +684,27 @@ export class SandboxSession {
 	readonly stubs: StubRecorder;
 	/** This process's broker channel (`broker/channel.ts`), once started. */
 	channel: BrokerChannel | undefined;
+	/** The git broker on the channel's `git` name, when the session brokers any git host. */
+	gitBroker: GitBroker | undefined;
+	/** The resolved GitHub credential, held in memory for the git broker only. */
+	private githubToken: string | undefined;
+	/** Why the configured GitHub credential could not be resolved. */
+	private githubProblem: string | undefined;
+	/**
+	 * The configured GitHub credential's resolution and then the launch visibility's, started once the channels listen
+	 * and never awaited by the start, so a slow credential command or REST call never holds the launcher's ready file
+	 * (`resolveInBackground`). Undefined before then.
+	 */
+	private githubResolution: Promise<void> | undefined;
+	private launchVisibilitySeeding: Promise<void> | undefined;
+	/** Whether the session tree's launch visibility is recorded. Until it is, the tree counts as having read private data. */
+	private launchVisibilitySeeded = false;
+	/** Whether `closeChannels` ran: the background resolution records nothing after it. */
+	private channelsClosed = false;
+	/** The hosts the git broker serves, lower case. */
+	private brokeredGitHosts: string[] = [];
+	/** The GitHub REST client, when the session holds a GitHub credential or brokers github.com. */
+	private githubFacts: GithubFacts | undefined;
 	/**
 	 * The widening exclusivity lock (`sandbox/escalate.ts`): a widened command or widened file write holds it alone, and
 	 * every other command, file write, and spawn holds it shared.
@@ -651,6 +747,8 @@ export class SandboxSession {
 	private madeSessionDir = false;
 	/** The channels' teardown while it runs (`closeChannels`). */
 	private closingChannels: Promise<void> | undefined;
+	/** The git the git broker runs, outside every writable root (`findTrustedGit`). */
+	private trustedGit: string | undefined;
 	/** The process teardown of a close (`stopProcesses`), which later calls join. */
 	private stoppingProcesses: Promise<void> | undefined;
 
@@ -769,7 +867,15 @@ export class SandboxSession {
 					envAllow: policy.envAllow,
 					paths: this.paths,
 					marker,
-					...(this.channel ? { broker: { token: this.channel.token, url: this.channel.url() } } : {}),
+					...(this.channel
+						? {
+								broker: {
+									token: this.channel.token,
+									url: this.channel.url(),
+									...(this.gitBroker ? { git: { url: this.channel.url("git"), hosts: this.brokeredGitHosts } } : {}),
+								},
+							}
+						: {}),
 				}),
 			killTree: (record: KillRecord) => this.killer.killCommandTree(record),
 			markerReads: (marker) => this.killer.markerReads(marker),
@@ -1205,10 +1311,14 @@ export class SandboxSession {
 			const ca = loadOrCreateCa(deps.stateDir, deps.stateFs ?? nodeStateFs, new Date(now()), deps.uid);
 			if (ca.replaced) deps.audit("broker_ca_replaced", { reason: ca.replaced });
 			trustCa(ca.certPem, deps.trust);
+			const problems = await this.prepareGitBroker();
+			if (problems.length > 0) return problems;
+			const gitBroker = this.gitBroker;
 			const channel = new BrokerChannel({
 				ca,
 				now,
 				onRefused: (refusal) => deps.audit("broker_refused", { ...refusal }),
+				...(gitBroker ? { handlers: { git: gitBroker.handle } } : {}),
 			});
 			await channel.start();
 			this.channel = channel;
@@ -1220,7 +1330,224 @@ export class SandboxSession {
 		} catch (error) {
 			return [`the session-tree service did not start: ${error instanceof Error ? error.message : String(error)}`];
 		}
+		this.resolveInBackground();
 		return [];
+	}
+
+	/**
+	 * Starts the configured GitHub credential's resolution (a credential command may take up to its 30 s timeout) and
+	 * then the launch visibility's (a REST call may take up to `FACTS_TIMEOUT_MS`), without waiting for either. Until the
+	 * credential is resolved every github.com broker request waits for it, and until the launch visibility is recorded
+	 * every push waits for it and the tree counts as having read private data (`treeReadPrivate`). A failure to record it
+	 * is audited and leaves both that way for the session. Once the channels close, nothing more is recorded.
+	 */
+	private resolveInBackground(): void {
+		this.githubResolution = this.resolveGithubCredential();
+		this.launchVisibilitySeeding = this.githubResolution.then(() => {
+			if (this.channelsClosed) throw new Error("the session's channels closed before the launch visibility was read");
+			return this.seedVisibility();
+		});
+		this.launchVisibilitySeeding.then(
+			() => {
+				this.launchVisibilitySeeded = true;
+			},
+			(error: unknown) =>
+				this.backgroundAudit("launch_visibility_unrecorded", {
+					error: error instanceof Error ? error.message : String(error),
+				}),
+		);
+	}
+
+	/**
+	 * An audit record from the background resolution, which no caller waits for: none once the channels closed (the
+	 * state directory may be gone with the session), and a failed write is dropped.
+	 */
+	private backgroundAudit(kind: string, data: Record<string, Json>): void {
+		if (this.channelsClosed) return;
+		try {
+			this.deps.audit(kind, data);
+		} catch {
+			// Nobody waits for the background resolution, so there is no caller to fail.
+		}
+	}
+
+	/**
+	 * Whether the session tree counts as having read private data: its flag, and true until the launch visibility is
+	 * recorded, so a check that rests on it never passes on a seed still on its way.
+	 */
+	treeReadPrivate(): boolean {
+		return !this.launchVisibilitySeeded || this.tree.snapshot().privateData;
+	}
+
+	/** Resolves once the configured GitHub credential's resolution ended, either way (`/ikeda doctor`). */
+	async githubSettled(): Promise<void> {
+		await this.githubResolution;
+	}
+
+	/** Resolves the configured GitHub credential into `githubToken`, or records why it could not (`githubProblem`). */
+	private async resolveGithubCredential(): Promise<void> {
+		const { deps } = this;
+		const github = deps.policy.github;
+		if (!github) return;
+		try {
+			this.githubToken = await resolveCredential(github.source, {
+				fs: deps.credentialFs ?? nodeCredentialFs,
+				runner: deps.credentialRunner ?? hostCommandRunner(deps.env),
+				uid: deps.uid,
+			});
+		} catch (error) {
+			this.githubProblem = `the GitHub credential could not be read: ${error instanceof Error ? error.message : String(error)}`;
+			this.backgroundAudit("github_credential_unavailable", { reason: this.githubProblem });
+		}
+	}
+
+	/**
+	 * github.com's credential for the git broker, once resolved. Rejects with ikeda's own words when the configured
+	 * credential could not be resolved, so github.com is never reached without it.
+	 */
+	private async githubCredentialFor(signal: AbortSignal): Promise<Pick<GitUpstream, "authorization" | "apiToken">> {
+		await untilAborted(this.githubResolution ?? Promise.resolve(), signal);
+		const token = this.githubToken;
+		if (token === undefined)
+			throw new GitBrokerRefusal(
+				"the GitHub credential configured in credentials.jsonc could not be resolved, so ikeda refuses every github.com request: see /ikeda doctor",
+			);
+		return { authorization: githubGitAuthorization(token), apiToken: token };
+	}
+
+	/**
+	 * The values the audit log drops wherever they appear: the resolved GitHub credential, and its base64 form inside
+	 * the git broker's `Authorization: Basic` header (`githubBasicCredential`).
+	 */
+	secrets(): string[] {
+		const token = this.githubToken;
+		return token === undefined ? [] : [token, githubBasicCredential(token)];
+	}
+
+	/** The resolved GitHub credential, for `/ikeda doctor`'s report of its type. Never shown. */
+	githubCredential(): string | undefined {
+		return this.githubToken;
+	}
+
+	/** Why the GitHub credential was not resolved, for `/ikeda doctor`. */
+	githubCredentialProblem(): string | undefined {
+		return this.githubProblem;
+	}
+
+	/** The GitHub REST client, for `/ikeda doctor`. */
+	github(): GithubFacts | undefined {
+		return this.githubFacts;
+	}
+
+	/**
+	 * Builds the git broker when the session brokers any git host: the policy's `network.gitHosts`, and `github.com`
+	 * when a GitHub credential is configured. Only `github.com` gets the credential and the REST facts. A configured
+	 * credential is resolved later (`resolveInBackground`), and every github.com request waits for it and is refused
+	 * when it could not be resolved, never sent without it. Returns every problem found.
+	 */
+	private async prepareGitBroker(): Promise<string[]> {
+		const { deps } = this;
+		const { policy } = deps;
+		const hosts = [
+			...new Set([...policy.gitHosts.map((host) => host.toLowerCase()), ...(policy.github ? ["github.com"] : [])]),
+		];
+		// The git broker's upstream dials and the REST facts client pass the same network policy (`broker/upstream.ts`).
+		const network: UpstreamNetwork = {
+			deniedDomains: () => policy.deniedDomains,
+			lookup: deps.lookupHost ?? lookupAllAddresses,
+			deniedAddress: (ip) => isDeniedAddress(ip, (deps.hostIps ?? interfaceAddresses)()),
+		};
+		if (hosts.includes("github.com"))
+			this.githubFacts = createGithubFacts(
+				deps.githubApiBase === undefined ? { network } : { network, apiBase: deps.githubApiBase },
+			);
+		if (hosts.length === 0) return [];
+		const git = await findTrustedGit(pathDirectories(deps.env), {
+			roots: this.roots,
+			caseInsensitive: this.caseInsensitive,
+		});
+		if (git === undefined) return ["the git broker found no git on PATH outside the writable roots"];
+		const upstreams = new Map<string, GitUpstream>(
+			hosts.map((host): [string, GitUpstream] =>
+				host === "github.com"
+					? [
+							host,
+							{
+								baseUrl: "https://github.com",
+								facts: this.githubFacts,
+								...(policy.github ? { resolve: (signal: AbortSignal) => this.githubCredentialFor(signal) } : {}),
+							},
+						]
+					: [host, { baseUrl: `https://${host}` }],
+			),
+		);
+		const tree = this.tree;
+		this.trustedGit = git;
+		this.brokeredGitHosts = hosts;
+		this.gitBroker = new GitBroker({
+			upstreams,
+			worker: createGitBrokerWorker({ git, path: deps.env.PATH ?? "/usr/bin:/bin", stateDir: deps.stateDir }),
+			tree: { set: (key, value) => tree.set(key, value), privateData: () => this.treeReadPrivate() },
+			network,
+			readBudget: { tree: treeStoreOf(tree), sessionBytes: () => policy.networkBudgets.sessionBytes },
+			review: deps.gitReview ?? REFUSING_GIT_REVIEW,
+			stateDir: deps.stateDir,
+			sessionId: this.sessionId,
+			branchesFs: nodeBranchesFs,
+			isChild: deps.isChild ?? false,
+			extraCiPaths: () => policy.ciPaths ?? [],
+			audit: deps.audit,
+			now: deps.now ?? Date.now,
+			launchVisibilitySeeded: (signal) => untilAborted(this.launchVisibilitySeeding ?? Promise.resolve(), signal),
+		});
+		return [];
+	}
+
+	/**
+	 * At session start (`floor/visibility.ts` `seedLaunchVisibility`): the tree starts as having read private data when
+	 * the launch directory is no repository or one without a remote, or when its remote is on a brokered host whose API
+	 * does not report it public. The remote is read from the repository's own config file by the trusted git, before
+	 * any sandboxed command runs.
+	 */
+	private async seedVisibility(): Promise<void> {
+		const visibility = await this.launchVisibility();
+		const seeded = await seedLaunchVisibility(this.tree, visibility);
+		this.deps.audit("launch_visibility", { visibility, privateData: seeded });
+	}
+
+	private async launchVisibility(): Promise<Visibility | "no-remote"> {
+		const { deps } = this;
+		const gitDir = this.gitDirs.at(-1);
+		if (gitDir === undefined) return "no-remote";
+		const git =
+			this.trustedGit ??
+			(await findTrustedGit(pathDirectories(deps.env), { roots: this.roots, caseInsensitive: this.caseInsensitive }));
+		if (git === undefined) return "no-remote";
+		const listed = await runBounded(
+			git,
+			[...HOST_GIT_OPTIONS, "config", "--file", posix.join(gitDir, "config"), "--get-regexp", "^remote\\..*\\.url$"],
+			hostGitEnv(deps.env.PATH ?? "/usr/bin:/bin"),
+			{ timeoutMs: 10_000, maxStdout: 64 * 1024, quietStderr: true },
+		);
+		const remotes = listed.stdout
+			.toString("utf8")
+			.split("\n")
+			.flatMap((line) => {
+				const match = /^remote\.(.+)\.url (.+)$/.exec(line);
+				return match?.[1] && match[2] ? [{ name: match[1], url: match[2] }] : [];
+			});
+		const remote = remotes.find((entry) => entry.name === "origin") ?? remotes[0];
+		if (remote === undefined) return "no-remote";
+		const parsed = parseRemote(remote.url);
+		if (parsed === undefined || !this.brokeredGitHosts.includes(parsed.host)) return "public";
+		if (parsed.host !== "github.com" || !this.githubFacts) return "unknown";
+		// A configured credential that could not be resolved is never replaced by an anonymous request.
+		if (deps.policy.github && this.githubToken === undefined) return "unknown";
+		try {
+			return (await this.githubFacts.fetchRepo(parsed.owner, parsed.repo, this.githubToken)).visibility;
+		} catch {
+			return "unknown";
+		}
 	}
 
 	private build(kind: ProfileKind, index: WalkResult, roots: string[], widen: readonly string[]): Profile {
@@ -1607,6 +1934,7 @@ export class SandboxSession {
 	 * token. Rejects with the first failure, once both have settled.
 	 */
 	closeChannels(): Promise<void> {
+		this.channelsClosed = true;
 		this.deps.backend.revokeBrokers();
 		if (!this.closingChannels) {
 			const closing = Promise.allSettled([this.channel?.close(), this.tree.stop()]).then((results) => {

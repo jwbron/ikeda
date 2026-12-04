@@ -74,6 +74,7 @@ import {
 import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
 import { registerFileTools } from "./fs-tools.ts";
+import { gitPushReview } from "./git-review.ts";
 import {
 	AuthorityRecorder,
 	type GateDecision,
@@ -296,7 +297,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 			policy: () => ({ ...(judgePolicy?.policy ?? {}) }),
 			authority: () => authority.authority(),
 			pasted: () => authority.pasted(),
-			treeReadPrivate: () => sandbox?.tree.snapshot().privateData ?? true,
+			treeReadPrivate: () => sandbox?.treeReadPrivate() ?? true,
 			countDenial: () => {
 				try {
 					sandbox?.tree.add(JUDGE_DENIALS, 1);
@@ -332,6 +333,13 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		},
 	});
 
+	/** The git broker's pushes (`broker/git.ts`): its dialogs and its judge, through this process's gate. */
+	const gitReview = gitPushReview({
+		gate: () => gate,
+		ctx: () => lastCtx,
+		timeoutMs: () => result?.policy?.effective.judge.timeoutMs ?? 15_000,
+	});
+
 	const close = (reason: string) => {
 		if (!started) {
 			early.push(reason);
@@ -362,8 +370,12 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 	const ready = Promise.resolve()
 		.then(() =>
 			runStartup(
-				// The broker channel's token never reaches the audit log, even if a command spells it out.
-				{ ...deps, auditSecrets: () => (sandbox?.channel ? [sandbox.channel.token] : []) },
+				// The broker channel's token and the brokers' credentials never reach the audit log, even if a command spells
+				// one out.
+				{
+					...deps,
+					auditSecrets: () => [...(sandbox?.channel ? [sandbox.channel.token] : []), ...(sandbox?.secrets() ?? [])],
+				},
 				nonce,
 				deps.sandbox &&
 					(async (checks) => {
@@ -375,6 +387,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 							audit: (kind, data) => checks.audit?.write(kind, data),
 							noticeReverts,
 							networkJudge: judgeNetwork,
+							gitReview,
+							isChild: !root,
 						});
 						return sandbox.start();
 					}),

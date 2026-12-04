@@ -163,6 +163,63 @@ describe("the broker channel", () => {
 		expect(JSON.stringify(refusals)).not.toContain(channel.token);
 	});
 
+	it(
+		"hands a broker only requests to its name whose token passed, and keeps /health its own",
+		conformance,
+		async () => {
+			const refusals: ChannelRefusal[] = [];
+			const ca = loadCa();
+			const seen: string[] = [];
+			channel = new BrokerChannel({
+				ca,
+				now: Date.now,
+				onRefused: (r) => refusals.push(r),
+				handlers: {
+					git: (req, res) => {
+						seen.push(req.url ?? "");
+						res.writeHead(200, { "content-type": "text/plain" });
+						res.end("git\n");
+					},
+				},
+			});
+			await channel.start();
+			const auth = { authorization: `Bearer ${channel.token}` };
+			expect(await get(channel.port, "git.ikeda.internal", "/x", auth, [ca.certPem])).toEqual({
+				status: 200,
+				body: "git\n",
+			});
+			expect(await get(channel.port, "git.ikeda.internal", "/health", auth, [ca.certPem])).toEqual({
+				status: 200,
+				body: "ok\n",
+			});
+			const wrong = await get(channel.port, "git.ikeda.internal", "/x", { authorization: "Bearer 00" }, [ca.certPem]);
+			expect(wrong.status).toBe(403);
+			const none = await get(channel.port, "git.ikeda.internal", "/x", {}, [ca.certPem]);
+			expect(none.status).toBe(403);
+			expect((await get(channel.port, "gh.ikeda.internal", "/x", auth, [ca.certPem])).status).toBe(404);
+			expect(seen).toEqual(["/x"]);
+			expect(refusals.map((r) => r.reason)).toEqual(["wrong token", "wrong token", "not found"]);
+		},
+	);
+
+	it("answers 500 when a broker throws", async () => {
+		const ca = loadCa();
+		channel = new BrokerChannel({
+			ca,
+			now: Date.now,
+			handlers: {
+				git: async () => {
+					throw new Error("boom");
+				},
+			},
+		});
+		await channel.start();
+		const answer = await get(channel.port, "git.ikeda.internal", "/x", { authorization: `Bearer ${channel.token}` }, [
+			ca.certPem,
+		]);
+		expect(answer).toEqual({ status: 500, body: "ikeda broker: internal error\n" });
+	});
+
 	it("is a different capability in every channel", async () => {
 		const { ca } = await startChannel();
 		const second = new BrokerChannel({ ca, now: Date.now });

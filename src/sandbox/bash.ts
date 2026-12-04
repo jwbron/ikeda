@@ -75,9 +75,48 @@ export const sessionRuntimeDir = (sessionTmp: string): string => posix.join(sess
  */
 export const BROKER_ENV_NAMES = ["IKEDA_BROKER_TOKEN", "IKEDA_BROKER_URL"] as const;
 
+/**
+ * The git broker's variables (docs/plan.md P6 `brokers/git.ts`): git's environment configuration (`GIT_CONFIG_COUNT`
+ * with its numbered `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`) and `GIT_TERMINAL_PROMPT=0`. Set by ikeda when
+ * the git broker serves this session, and then never taken from the host.
+ */
+export const GIT_BROKER_ENV_NAMES = ["GIT_CONFIG_COUNT", "GIT_TERMINAL_PROMPT"] as const;
+const GIT_CONFIG_ENTRY = /^GIT_CONFIG_(?:KEY|VALUE)_[0-9]+$/;
+/** Whether a name is one of git's environment configuration variables, which the git broker's settings replace. */
+const isGitConfigName = (name: string): boolean =>
+	name === "GIT_CONFIG_COUNT" || name === "GIT_CONFIG_PARAMETERS" || GIT_CONFIG_ENTRY.test(name);
+
+/**
+ * The git configuration that sends the sandbox's git to the git broker: for each brokered host, its https, scp-style,
+ * and ssh URLs rewritten to `<brokerUrl>/<host>/`, the capability token as an `Authorization` header scoped to the
+ * broker's origin alone (never an unscoped `http.extraHeader`, which git would send to every server), and an empty
+ * credential helper, so no stored credential is offered.
+ */
+export function gitBrokerConfig(brokerUrl: string, hosts: readonly string[], token: string): [string, string][] {
+	const base = brokerUrl.replace(/\/+$/, "");
+	const entries: [string, string][] = [];
+	for (const host of [...new Set(hosts.map((name) => name.toLowerCase()))]) {
+		const key = `url.${base}/${host}/.insteadOf`;
+		entries.push([key, `https://${host}/`], [key, `git@${host}:`], [key, `ssh://git@${host}/`]);
+	}
+	entries.push([`http.${base}/.extraHeader`, `Authorization: Bearer ${token}`], ["credential.helper", ""]);
+	return entries;
+}
+
+/** Configuration entries as git's environment configuration variables. */
+export function gitConfigEnv(entries: readonly (readonly [string, string])[]): Record<string, string> {
+	const env: Record<string, string> = { GIT_CONFIG_COUNT: String(entries.length) };
+	for (const [index, [key, value]] of entries.entries()) {
+		env[`GIT_CONFIG_KEY_${index}`] = key;
+		env[`GIT_CONFIG_VALUE_${index}`] = value;
+	}
+	return env;
+}
+
 /** Names ikeda itself sets in the sandbox environment. */
 export const SET_NAMES = [
 	...BROKER_ENV_NAMES,
+	...GIT_BROKER_ENV_NAMES,
 	MARKER_NAME,
 	"NODE_USE_ENV_PROXY",
 	"TMPDIR",
@@ -105,14 +144,19 @@ export function sandboxEnv(
 		envAllow: readonly string[];
 		paths: SandboxPaths;
 		marker: string;
-		/** The broker channel's token and URL, for bash commands. */
-		broker?: { token: string; url: string };
+		/**
+		 * The broker channel's token and URL, for bash commands, and when the git broker serves the session, its URL and
+		 * the hosts it brokers (`gitBrokerConfig`).
+		 */
+		broker?: { token: string; url: string; git?: { url: string; hosts: readonly string[] } };
 	},
 ): Record<string, string> {
 	const env: Record<string, string> = {};
 	const pass = new Set<string>([...PASSED_NAMES, ...passableEnvAllow(options.envAllow)]);
+	const git = options.broker?.git;
 	for (const [name, value] of Object.entries(host)) {
 		if (value === undefined || (BROKER_ENV_NAMES as readonly string[]).includes(name)) continue;
+		if (git && (isGitConfigName(name) || name === "GIT_TERMINAL_PROMPT")) continue;
 		if (pass.has(name) || (name.startsWith("LC_") && !isSecretName(name))) env[name] = value;
 	}
 	const { sessionTmp, userCache, userState } = options.paths;
@@ -133,6 +177,10 @@ export function sandboxEnv(
 		env.IKEDA_BROKER_TOKEN = options.broker.token;
 		env.IKEDA_BROKER_URL = options.broker.url;
 	}
+	if (git && options.broker) {
+		Object.assign(env, gitConfigEnv(gitBrokerConfig(git.url, git.hosts, options.broker.token)));
+		env.GIT_TERMINAL_PROMPT = "0";
+	}
 	return env;
 }
 
@@ -147,7 +195,7 @@ export function allowedNames(envAllow: readonly string[], srtSet: readonly strin
 		...srtSet,
 		...SHELL_SET_NAMES,
 	]);
-	return (name) => fixed.has(name) || name.startsWith("LC_");
+	return (name) => fixed.has(name) || name.startsWith("LC_") || GIT_CONFIG_ENTRY.test(name);
 }
 
 export interface ExecOptions {

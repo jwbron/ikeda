@@ -1,6 +1,7 @@
 // The pi side of the judge (docs/plan.md P4, design "The judge", "Modes and escalation", "When the human is asked"):
 // the model adapter, the gate every judged action goes through, the human dialogs of the `hostExec-tool`,
-// `strict-mode`, and `escalation` triggers, and the human's authority as pi's events show it.
+// `strict-mode`, `ci-change`, `private-to-public`, and `escalation` triggers, and the human's authority as pi's events
+// show it.
 //
 // The adapter calls `ctx.modelRegistry.streamSimple(model, context, options).result()`, never `complete()`, with the
 // policy's `judge.model` (`<provider>/<model id>`), temperature 0, at most 512 tokens, `maxRetries: 0`,
@@ -127,6 +128,8 @@ export interface JudgedRequest {
 	action: UntrustedAction;
 	/** Whether the action writes off this machine: its allow is never cached and grants no path. */
 	offMachineWrite: boolean;
+	/** The visibility of the off-machine target, a host fact (`floor/visibility.ts`). Default `none`. */
+	targetVisibility?: JudgeFacts["targetVisibility"];
 	/** Canonical paths an allow grants until the next user message (`judge/cache.ts`). */
 	grantPaths?: readonly string[];
 	/** For the audit log and a dialog: the command, path, or target. */
@@ -167,6 +170,16 @@ export interface JudgeGateDeps {
 	/** Whether the session is closed. */
 	closed: () => boolean;
 }
+
+/** The triggers of the gate's one-action dialogs. */
+export type DialogTrigger = HumanTrigger | "ci-change" | "private-to-public";
+
+const DIALOG_TITLES: Record<DialogTrigger, string> = {
+	"hostExec-tool": "ikeda: allow this tool, which runs on the host outside the sandbox?",
+	"strict-mode": "ikeda: strict mode, allow this action?",
+	"ci-change": "ikeda: allow this push, which changes CI configuration?",
+	"private-to-public": "ikeda: allow this push to a public repository, after this session read private data?",
+};
 
 export const ESCALATION_CHOICES = [
 	"Allow the last action once",
@@ -241,10 +254,14 @@ export class JudgeGate {
 	}
 
 	/** The judge's input for an action: the policy, the facts, the human's authority, and the untrusted action. */
-	input(action: UntrustedAction, offMachineWrite: boolean): JudgeInput {
+	input(
+		action: UntrustedAction,
+		offMachineWrite: boolean,
+		targetVisibility: JudgeFacts["targetVisibility"] = "none",
+	): JudgeInput {
 		const pasted = this.#deps.pasted();
 		const facts: JudgeFacts = {
-			targetVisibility: "none",
+			targetVisibility,
 			treeReadPrivate: this.#deps.treeReadPrivate(),
 			offMachineWrite,
 		};
@@ -308,7 +325,7 @@ export class JudgeGate {
 		const { engine } = this.#deps;
 		const decision = await engine.judge(
 			{
-				input: this.input(request.action, request.offMachineWrite),
+				input: this.input(request.action, request.offMachineWrite, request.targetVisibility),
 				...(request.grantPaths ? { grantPaths: request.grantPaths } : {}),
 			},
 			signal,
@@ -342,11 +359,11 @@ export class JudgeGate {
 	}
 
 	/**
-	 * Asks the human about one action (`hostExec-tool` or `strict-mode`). Denied without a UI, and when the dialog times
-	 * out, aborts with `signal`, or fails.
+	 * Asks the human about one action (`hostExec-tool`, `strict-mode`, or the git broker's `ci-change` and
+	 * `private-to-public`). Denied without a UI, and when the dialog times out, aborts with `signal`, or fails.
 	 */
 	async human(
-		trigger: HumanTrigger,
+		trigger: DialogTrigger,
 		request: JudgedRequest,
 		ctx: ExtensionContext,
 		signal?: AbortSignal,
@@ -356,7 +373,7 @@ export class JudgeGate {
 	}
 
 	async #human(
-		trigger: HumanTrigger,
+		trigger: DialogTrigger,
 		request: JudgedRequest,
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
@@ -373,10 +390,7 @@ export class JudgeGate {
 				source: "human",
 			};
 		}
-		const title =
-			trigger === "hostExec-tool"
-				? "ikeda: allow this tool, which runs on the host outside the sandbox?"
-				: "ikeda: strict mode, allow this action?";
+		const title = DIALOG_TITLES[trigger];
 		let allowed: boolean;
 		try {
 			allowed = (await ctx.ui.confirm(title, dialogBody(request), this.#dialogOptions(signal))) === true;

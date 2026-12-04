@@ -47,6 +47,7 @@ export default function typedTextProbe(pi: ExtensionAPI): void {
 	const sandbox = () =>
 		({
 			tree,
+			treeReadPrivate: () => tree.snapshot().privateData,
 			start: async () => ["the typed-text probe builds only the session tree"],
 			runner: { close: () => undefined, drain: idle },
 			files: { close: idle },

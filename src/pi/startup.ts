@@ -2,7 +2,9 @@
 // sandbox (srt, its helpers, the flag probe, and the canary, `src/sandbox/session.ts`). The sandbox starts only when
 // every earlier check passed. Without a sandbox starter (tests that do not exercise it) the session closes with
 // "sandbox not built". The first reason to close is the one the footer shows, and every reason is logged. The ready
-// file is written after the sandbox phase, so the launcher's 10 s watchdog covers it.
+// file is written after the sandbox phase, so the launcher's 10 s watchdog covers it. What may take longer than that
+// (the GitHub credential command and the launch repository's visibility, `SandboxSession.resolveInBackground`) runs
+// after the sandbox phase returns, and what rests on it waits for it.
 import { type AuditFs, type AuditLog, createAuditLog } from "../audit/log.ts";
 import { type Exists, type LoadedPolicy, loadPolicy, type ReadText } from "../policy/load.ts";
 import { environmentProblems } from "../startup/env.ts";
@@ -25,7 +27,10 @@ export interface StartupDeps {
 	readyFs: ReadyFs;
 	auditFs: AuditFs;
 	now: () => number;
-	/** Values the audit log drops wherever they appear: the broker channel's token once it exists. */
+	/**
+	 * Values the audit log drops wherever they appear: the broker channel's token once it exists, and the credentials
+	 * the brokers resolved (the GitHub token).
+	 */
 	auditSecrets?: () => readonly string[];
 }
 
@@ -60,7 +65,6 @@ export async function runStartup(
 
 	let audit: AuditLog | undefined;
 	try {
-		// TODO(P6): add the brokers' resolved credential values once brokers resolve them, so the log drops them.
 		audit = createAuditLog({
 			stateDir: deps.stateDir,
 			fs: deps.auditFs,

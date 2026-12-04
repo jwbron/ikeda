@@ -1,7 +1,9 @@
 // The /ikeda command: doctor, log, mode, policy, restore. Each works whatever the session state, and doctor reports
-// what P1 can check. `restore` lists the post-command scan's quarantine, or puts one entry back (P3a, `scan/scan.ts`):
+// what P1 can check, and from P6 the GitHub credential's type and permissions (`githubCredentialReport`), never the
+// credential itself. `restore` lists the post-command scan's quarantine, or puts one entry back (P3a, `scan/scan.ts`):
 // only the human runs it, since the scan cannot tell the agent's write from the human's own.
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { classifyGithubToken } from "../broker/credentials.ts";
 import { pinnedPiPath } from "../paths/state.ts";
 import { policyPaths } from "../policy/load.ts";
 import { isMode, MODES } from "../state/modes.ts";
@@ -12,6 +14,53 @@ export const SUBCOMMANDS = ["doctor", "log", "mode", "policy", "restore"] as con
 const LOG_LINES = 20;
 
 type Handler = (args: string, runtime: Runtime) => Promise<string>;
+
+/** The warning about CI a pushed branch can start, which `/ikeda doctor` gives whenever a GitHub credential is set. */
+export const PUSH_CI_WARNING =
+	"warning: a branch pushed through the git broker can start the repository's existing CI (push and pull_request workflows), which runs the pushed code with the repository's secrets unless GitHub environment rules prevent it";
+
+/**
+ * `/ikeda doctor`'s lines about the GitHub credential: its type by prefix, the scopes GitHub reported for it (classic
+ * and OAuth tokens only, `undefined` when none were reported, `"unavailable"` when they could not be read), a warning
+ * for any but a fine-grained token or for the workflow scope, and the push-triggered CI warning.
+ */
+export function githubCredentialReport(token: string, scopes: readonly string[] | undefined | "unavailable"): string[] {
+	const { kind, warnings } = classifyGithubToken(token);
+	const lines = [`github credential: a ${kind} token`];
+	if (scopes === "unavailable") lines.push("github credential permissions: unverified, GitHub could not be asked");
+	else if (scopes === undefined)
+		lines.push(
+			"github credential permissions: GitHub does not report a fine-grained token's permissions, so check that it lacks the workflows permission",
+		);
+	else {
+		lines.push(`github credential scopes: ${scopes.length > 0 ? scopes.join(", ") : "none"}`);
+		if (scopes.includes("workflow"))
+			lines.push("warning: the GitHub credential carries the workflow scope, so it can change CI configuration");
+	}
+	return [...lines, ...warnings.map((warning) => `warning: ${warning}`), PUSH_CI_WARNING];
+}
+
+/** The GitHub credential's lines of `/ikeda doctor`. */
+async function githubLines(runtime: Runtime, configured: boolean): Promise<string[]> {
+	if (!configured) return ["github credential: none configured (github in credentials.jsonc)"];
+	const sandbox = runtime.sandbox();
+	// The credential resolves after the session started, so the report waits for it.
+	await sandbox?.githubSettled();
+	const token = sandbox?.githubCredential();
+	if (token === undefined)
+		return [
+			`github credential: configured, not resolved in this session${sandbox?.githubCredentialProblem() ? `: ${sandbox.githubCredentialProblem()}` : ""}`,
+		];
+	let scopes: string[] | undefined | "unavailable";
+	if (classifyGithubToken(token).kind !== "fine-grained") {
+		try {
+			scopes = (await sandbox?.github()?.tokenScopes(token)) ?? "unavailable";
+		} catch {
+			scopes = "unavailable";
+		}
+	}
+	return githubCredentialReport(token, scopes);
+}
 
 async function doctor(_args: string, runtime: Runtime): Promise<string> {
 	const { deps } = runtime;
@@ -30,6 +79,7 @@ async function doctor(_args: string, runtime: Runtime): Promise<string> {
 			? `other pi executables on PATH, which start pi without the launcher: ${others.join(", ")}`
 			: "other pi executables on PATH: none",
 		"unverified: shell functions, editor integrations, and scripts that start pi directly are not detected yet",
+		...(await githubLines(runtime, startup.policy?.credentials.github !== undefined)),
 	].join("\n");
 }
 

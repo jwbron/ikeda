@@ -1,8 +1,10 @@
 // Git smart-HTTP pkt-lines (docs/plan.md P6 `brokers/git.ts`): the receive-pack command list the git broker reads
-// before the pack, and the report-status it answers with and reads from the upstream.
+// before the pack, the report-status it answers with and reads from the upstream, and the upload-pack requests it
+// forwards.
 import { describe, expect, it } from "vitest";
 import {
 	acceptedRefs,
+	checkUploadPackRequest,
 	encodeReportStatus,
 	MAX_PKT_LENGTH,
 	MAX_REF_BYTES,
@@ -11,6 +13,7 @@ import {
 	pktLine,
 } from "../../src/broker/pktline.ts";
 
+const conformance = { tags: ["conformance"] };
 const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -292,4 +295,58 @@ describe("parseReportStatus", () => {
 		])
 			expect(() => parseReportStatus(body, false), body.toString()).toThrow();
 	});
+});
+
+describe("checkUploadPackRequest", () => {
+	const DELIM = "0001";
+	it("takes protocol v0 negotiation and protocol v2's ls-refs and fetch", () => {
+		for (const body of [
+			request(pkt(`want ${A} multi_ack_detailed side-band-64k thin-pack ofs-delta agent=git/2.45.0\n`), FLUSH),
+			request(pkt(`want ${A}\n`), pkt(`shallow ${B}\n`), pkt("deepen 1\n"), FLUSH, pkt(`have ${B}\n`), pkt("done\n")),
+			request(
+				pkt("command=ls-refs\n"),
+				pkt("agent=git/2.45.0\n"),
+				pkt("object-format=sha1\n"),
+				DELIM,
+				pkt("peel\n"),
+				pkt("symrefs\n"),
+				pkt("ref-prefix refs/heads/\n"),
+				FLUSH,
+			),
+			request(
+				pkt("command=fetch\n"),
+				pkt("agent=git/2.45.0\n"),
+				DELIM,
+				pkt("thin-pack\n"),
+				pkt("ofs-delta\n"),
+				pkt("filter blob:none\n"),
+				pkt(`want ${A}\n`),
+				pkt(`have ${B}\n`),
+				pkt("done\n"),
+				FLUSH,
+			),
+		])
+			expect(() => checkUploadPackRequest(body), body.toString()).not.toThrow();
+	});
+
+	it(
+		"refuses opaque bytes, unknown lines, free-text server options, and cut or unterminated requests",
+		conformance,
+		() => {
+			for (const body of [
+				Buffer.from("not a pkt-line"),
+				Buffer.alloc(0),
+				request(pkt("hello there\n"), FLUSH),
+				request(pkt("command=fetch\n"), DELIM, pkt("server-option=anything\n"), FLUSH),
+				request(pkt(`want ${A} two words\x00\n`), FLUSH),
+				request(pkt(`want ${A.slice(1)}\n`), FLUSH),
+				request(pkt(`want ${A}\n`)),
+				request(pkt(`want ${A}\n`), "0002"),
+				request(pkt(`want ${A}\n`), FLUSH, "00"),
+				request(pkt(`want ${A}\n`), FLUSH, "zzzz"),
+				request(pkt(`filter ${"x".repeat(1025)}\n`), FLUSH),
+			])
+				expect(() => checkUploadPackRequest(body), body.toString()).toThrow();
+		},
+	);
 });

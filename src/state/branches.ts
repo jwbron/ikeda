@@ -3,15 +3,29 @@
 // own branch the next day and the repository floor (P6) can tell a branch the session tree created from one it did not.
 // The state directory is denied to every sandbox, so only ikeda writes it.
 //
-// No file locks: each write reads the file again, adds its entry, and renames a temp file over it. Two sessions writing
-// in the same instant can lose one entry, which only makes the floor stricter (an unrecorded branch is treated as one
-// the agent did not create). A record that does not parse is refused, never overwritten, so nothing recorded is lost.
-// File effects are injected.
+// Each entry also keeps `lastTip`, the commit the git broker's last upstream-confirmed push left on the branch, so the
+// floor lets the agent rewind its own branch only while nobody else moved it since (`broker/git.ts`). An entry written
+// before `lastTip` existed has none, and a rewind of it is refused until the agent's next push records one.
+//
+// No file locks: each write reads the file again, changes its entry, and renames a temp file over it. Two sessions
+// writing in the same instant can lose one change, which only makes the floor stricter (an unrecorded branch is
+// treated as one the agent did not create, and a stale `lastTip` refuses a rewind). A record that does not parse is
+// refused, never overwritten, so nothing recorded is lost. File effects are injected.
 import { posix } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 
-const BranchEntry = Type.Object({ createdAt: Type.String(), session: Type.String() }, { additionalProperties: false });
+/** A commit's object id, sha1 or sha256. */
+const TIP = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+const BranchEntry = Type.Object(
+	{
+		createdAt: Type.String(),
+		session: Type.String(),
+		lastTip: Type.Optional(Type.String({ pattern: TIP.source })),
+	},
+	{ additionalProperties: false },
+);
 
 export const BranchesSchema = Type.Object(
 	{
@@ -136,28 +150,77 @@ function load(fs: BranchesFs, stateDir: string): Branches {
 	return parsed;
 }
 
-/** Records that the agent created `branch` in `repo` during `session`. A branch recorded before keeps its entry. */
-export function recordBranch(
-	fs: BranchesFs,
-	stateDir: string,
-	entry: { repo: string; branch: string; session: string; now: Date },
-): void {
-	const key = repoKey(entry.repo);
-	const name = branchName(entry.branch);
-	const branches = load(fs, stateDir);
-	const repo = Object.hasOwn(branches.repositories, key) ? (branches.repositories[key] ?? {}) : {};
-	if (Object.hasOwn(repo, name)) return;
-	define(repo, name, { createdAt: entry.now.toISOString(), session: entry.session });
-	define(branches.repositories, key, repo);
+function checkTip(tip: string): string {
+	if (!TIP.test(tip)) throw new Error(`not a commit id: ${tip}`);
+	return tip;
+}
+
+function save(fs: BranchesFs, stateDir: string, branches: Branches): void {
 	fs.mkdir(stateDir, 0o700);
 	fs.writeAtomic(branchesPath(stateDir), `${JSON.stringify(branches, null, "\t")}\n`, 0o600);
 }
 
+/**
+ * Records that the agent created `branch` in `repo` during `session`, with `tip` as its last tip when given. A branch
+ * recorded before keeps its entry, and only its last tip moves to `tip`.
+ */
+export function recordBranch(
+	fs: BranchesFs,
+	stateDir: string,
+	entry: { repo: string; branch: string; session: string; now: Date; tip?: string },
+): void {
+	const key = repoKey(entry.repo);
+	const name = branchName(entry.branch);
+	const tip = entry.tip === undefined ? undefined : checkTip(entry.tip);
+	const branches = load(fs, stateDir);
+	const repo = Object.hasOwn(branches.repositories, key) ? (branches.repositories[key] ?? {}) : {};
+	const before = Object.hasOwn(repo, name) ? repo[name] : undefined;
+	if (before !== undefined) {
+		if (tip === undefined || before.lastTip === tip) return;
+		define(repo, name, { ...before, lastTip: tip });
+	} else
+		define(repo, name, {
+			createdAt: entry.now.toISOString(),
+			session: entry.session,
+			...(tip === undefined ? {} : { lastTip: tip }),
+		});
+	define(branches.repositories, key, repo);
+	save(fs, stateDir, branches);
+}
+
+/**
+ * Moves the last tip of `branch` in `repo` to `tip`, when the agent created that branch. Returns whether it did: a
+ * branch the agent did not create is left unrecorded.
+ */
+export function recordBranchTip(
+	fs: BranchesFs,
+	stateDir: string,
+	entry: { repo: string; branch: string; tip: string },
+): boolean {
+	const key = repoKey(entry.repo);
+	const name = branchName(entry.branch);
+	const tip = checkTip(entry.tip);
+	const branches = load(fs, stateDir);
+	const repo = Object.hasOwn(branches.repositories, key) ? branches.repositories[key] : undefined;
+	const before = repo !== undefined && Object.hasOwn(repo, name) ? repo[name] : undefined;
+	if (repo === undefined || before === undefined) return false;
+	if (before.lastTip === tip) return true;
+	define(repo, name, { ...before, lastTip: tip });
+	save(fs, stateDir, branches);
+	return true;
+}
+
 /** The branches the agent created in `repo`, in any session. */
 export function agentBranches(fs: BranchesFs, stateDir: string, repo: string): string[] {
+	return [...agentBranchTips(fs, stateDir, repo).keys()];
+}
+
+/** The branches the agent created in `repo`, in any session, each with its last tip, undefined when none is recorded. */
+export function agentBranchTips(fs: BranchesFs, stateDir: string, repo: string): Map<string, string | undefined> {
 	const branches = load(fs, stateDir);
 	const key = repoKey(repo);
-	return Object.hasOwn(branches.repositories, key) ? Object.keys(branches.repositories[key] ?? {}) : [];
+	const entries = Object.hasOwn(branches.repositories, key) ? (branches.repositories[key] ?? {}) : {};
+	return new Map(Object.entries(entries).map(([name, entry]) => [name, entry.lastTip]));
 }
 
 /** Whether the agent created `branch` in `repo`. */

@@ -269,6 +269,54 @@ export function parseReportStatus(buf: Buffer, sideBand64k: boolean): ReportStat
 	return { unpack, refs };
 }
 
+/** An argument the client chooses as text: printable ASCII, no space. */
+const ARG = "[\\x21-\\x7e]{1,1024}";
+const OID_TEXT = "(?:[0-9a-f]{40}|[0-9a-f]{64})";
+/**
+ * The lines an upload-pack request may hold, protocol v0 and v1 negotiation (gitprotocol-pack) and protocol v2's
+ * `ls-refs`, `fetch`, and `object-info` commands (gitprotocol-v2). `server-option` is not among them: it would carry
+ * free text to the upstream.
+ */
+const UPLOAD_PACK_LINES: readonly RegExp[] = [
+	new RegExp(`^want ${OID_TEXT}(?: [\\x21-\\x7e]{1,256}){0,64}$`),
+	new RegExp(`^(?:have|shallow|oid) ${OID_TEXT}$`),
+	/^(?:deepen|deepen-since) [0-9]{1,20}$/,
+	new RegExp(`^(?:deepen-not|filter|want-ref|ref-prefix|packfile-uris) ${ARG}$`),
+	/^(?:done|thin-pack|no-progress|include-tag|ofs-delta|deepen-relative|sideband-all|wait-for-done|peel|symrefs|unborn|size)$/,
+	/^command=(?:ls-refs|fetch|object-info)$/,
+	new RegExp(`^(?:agent|session-id)=${ARG}$`),
+	/^object-format=(?:sha1|sha256)$/,
+];
+
+/**
+ * Throws unless `buf` is a whole upload-pack request: pkt-lines to its end (flush-pkts, and protocol v2's delim-pkt),
+ * each line one of `UPLOAD_PACK_LINES`, ending with a flush-pkt or a `done` line. Anything else, opaque bytes
+ * included, is refused, so a read carries only negotiation to the upstream.
+ */
+export function checkUploadPackRequest(buf: Buffer): void {
+	let offset = 0;
+	let last: "flush" | "delim" | "done" | "line" | undefined;
+	while (offset < buf.length) {
+		if (offset + 4 > buf.length) throw new Error("the request ends inside a pkt-line");
+		if (buf.toString("latin1", offset, offset + 4) === "0001") {
+			offset += 4;
+			last = "delim";
+			continue;
+		}
+		const pkt = readPkt(buf, offset);
+		offset = pkt.next;
+		if (pkt.payload === null) {
+			last = "flush";
+			continue;
+		}
+		const line = stripLf(pkt.payload).toString("latin1");
+		if (!UPLOAD_PACK_LINES.some((pattern) => pattern.test(line)))
+			throw new Error("the request holds a line that is not upload-pack negotiation");
+		last = line === "done" ? "done" : "line";
+	}
+	if (last !== "flush" && last !== "done") throw new Error("the request does not end with a flush-pkt or done");
+}
+
 /** The refs the upstream confirmed, in report order: none unless the pack unpacked. */
 export function acceptedRefs(report: ReportStatus): string[] {
 	if (report.unpack !== "ok") return [];

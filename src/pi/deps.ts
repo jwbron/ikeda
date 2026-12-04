@@ -24,6 +24,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AuditFs, Json } from "../audit/log.ts";
+import type { GitPushReview } from "../broker/git.ts";
 import { macosOpenAt } from "../fs/macos-openat.ts";
 import type { CallJudgeModel } from "../judge/judge.ts";
 import type { NetworkJudge } from "../net/decider.ts";
@@ -46,6 +47,10 @@ export interface SandboxRequest {
 	noticeReverts?: (report: ScanReport) => void;
 	/** The network plane's mode-aware judge (`src/pi/network.ts`). */
 	networkJudge: NetworkJudge;
+	/** The human and the judge for the git broker's pushes (`src/pi/extension.ts`). */
+	gitReview?: GitPushReview;
+	/** Whether this pi process is a subagent. */
+	isChild?: boolean;
 }
 
 export type SandboxFactory = (request: SandboxRequest) => SandboxSession;
@@ -66,6 +71,8 @@ export function sandboxPolicy(policy: LoadedPolicy): SandboxSessionDeps["policy"
 		deniedDomains: effective.network.deniedDomains,
 		networkBudgets: effective.network.budgets,
 		credentialFiles: credentialFileDenies(policy.credentials).read,
+		ciPaths: effective.ci.paths,
+		github: policy.credentials.github,
 	};
 }
 
@@ -322,7 +329,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 		hostIps: unicastHostIps,
 		userMcpConfig: () => userMcpConfigText(getAgentDir()),
 		projectMcpConfig: readProjectMcpConfig,
-		sandbox: ({ policy, close, audit, noticeReverts, networkJudge }) =>
+		sandbox: ({ policy, close, audit, noticeReverts, networkJudge, gitReview, isChild }) =>
 			new SandboxSession({
 				backend: new SrtBackend({ platform: process.platform }),
 				localExec: localExec(),
@@ -343,6 +350,10 @@ export function hostDeps(piVersion: string): IkedaDeps {
 				close,
 				audit,
 				networkJudge,
+				lookupHost: lookupAll,
+				hostIps: unicastHostIps,
+				...(gitReview ? { gitReview } : {}),
+				...(isChild !== undefined ? { isChild } : {}),
 				...(noticeReverts ? { reverted: noticeReverts } : {}),
 			}),
 	};
