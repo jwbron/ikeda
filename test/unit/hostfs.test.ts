@@ -11,6 +11,7 @@ import {
 	safeCreateNew,
 	safeMoveToQuarantine,
 	safeReadFile,
+	safeReadSnapshot,
 	safeRemove,
 	safeWriteFile,
 } from "../../src/scan/hostfs.ts";
@@ -177,6 +178,59 @@ describe("safeReadFile", () => {
 		fs.symlinkSync(outside, link);
 		expect(() => safeReadFile(link, "f")).toThrow(HostFsRefused);
 		expect(() => safeReadFile("relative/root", "f")).toThrow(HostFsRefused);
+	});
+});
+
+describe("safeWriteFile with an expected file", () => {
+	it("replaces the file while it is the one read: the same device, inode, and bytes", () => {
+		const { root, staging } = layout();
+		const file = path.join(root, "AGENTS.md");
+		fs.writeFileSync(file, "old\n");
+		const expected = safeReadSnapshot(root, "AGENTS.md");
+		safeWriteFile(root, "AGENTS.md", Buffer.from("new\n"), { stagingDir: staging, expected });
+		expect(fs.readFileSync(file, "utf8")).toBe("new\n");
+	});
+
+	it("refuses when the bytes changed since the read, and keeps them", () => {
+		const { root } = layout();
+		const file = path.join(root, "AGENTS.md");
+		fs.writeFileSync(file, "old\n");
+		const expected = safeReadSnapshot(root, "AGENTS.md");
+		fs.writeFileSync(file, "concurrent\n");
+		expect(() => safeWriteFile(root, "AGENTS.md", Buffer.from("new\n"), { expected })).toThrow(
+			/changed since it was read/,
+		);
+		expect(fs.readFileSync(file, "utf8")).toBe("concurrent\n");
+	});
+
+	it("refuses when another file with the same bytes took the name, or nothing is there", () => {
+		const { root } = layout();
+		const file = path.join(root, "AGENTS.md");
+		fs.writeFileSync(file, "old\n");
+		const expected = safeReadSnapshot(root, "AGENTS.md");
+		fs.writeFileSync(path.join(root, "other"), "old\n");
+		fs.renameSync(path.join(root, "other"), file);
+		expect(() => safeWriteFile(root, "AGENTS.md", Buffer.from("new\n"), { expected })).toThrow(refused);
+		expect(fs.readFileSync(file, "utf8")).toBe("old\n");
+		fs.rmSync(file);
+		expect(() => safeWriteFile(root, "AGENTS.md", Buffer.from("new\n"), { expected })).toThrow(refused);
+		expect(fs.existsSync(file)).toBe(false);
+	});
+
+	it("checks again just before the rename, so a file swapped in after the first check is kept", () => {
+		const { root } = layout();
+		const file = path.join(root, "AGENTS.md");
+		fs.writeFileSync(file, "old\n");
+		const expected = safeReadSnapshot(root, "AGENTS.md");
+		const fchmod = fs.fchmodSync;
+		vi.spyOn(fs, "fchmodSync").mockImplementationOnce((fd, mode) => {
+			fs.writeFileSync(path.join(root, "swap"), "swapped\n");
+			fs.renameSync(path.join(root, "swap"), file);
+			fchmod(fd, mode);
+		});
+		expect(() => safeWriteFile(root, "AGENTS.md", Buffer.from("new\n"), { expected })).toThrow(refused);
+		expect(fs.readFileSync(file, "utf8")).toBe("swapped\n");
+		expect(fs.readdirSync(root).sort()).toEqual(["AGENTS.md"]);
 	});
 });
 

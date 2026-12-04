@@ -149,7 +149,10 @@ export interface PostCommandScanDeps {
 	/** A full walk, by default in a worker thread. */
 	walk?: (input: IndexInput, signal?: AbortSignal) => Promise<DirIndex>;
 	fs?: IndexFs;
-	/** Whether a path is one of srt's stubs (`paths/stubs.ts`, P3b): an empty file there is not a new protected file. */
+	/**
+	 * Whether a path is one of srt's stubs (`paths/stubs.ts`, P3b): an empty regular file with no write permission bit
+	 * there is not a new protected file.
+	 */
 	isStub?: (path: string) => boolean;
 	fullWalkEvery?: number;
 	revertLimit?: number;
@@ -179,6 +182,8 @@ interface Admitted {
 	widen: string[];
 	/** The write denies its wrap carried, canonical, once `covered` was called. */
 	denies: string[] | undefined;
+	/** The paths the human approved it to write (`approve`), canonical: its review keeps changes there. */
+	approved: string[];
 	/** Settles when its review ended, and lets the next command in. */
 	done: Promise<void>;
 	release: () => void;
@@ -374,7 +379,14 @@ export class PostCommandScan {
 			release();
 			throw error;
 		}
-		const admitted: Admitted = { id, widen: [...new Set(widen)].sort(), denies: undefined, done, release };
+		const admitted: Admitted = {
+			id,
+			widen: [...new Set(widen)].sort(),
+			denies: undefined,
+			approved: [],
+			done,
+			release,
+		};
 		this.admitted = admitted;
 		try {
 			await this.locked(() => {
@@ -396,6 +408,16 @@ export class PostCommandScan {
 		if (this.admitted?.id !== id) return;
 		// Resolved at each wrap: a symlink retargeted since an earlier wrap is denied where it points now.
 		this.admitted.denies = denyWrite.map(canonicalPath);
+	}
+
+	/**
+	 * The paths the human approved a command to write through the protected lane (`approval/lane.ts`): the fixed set the
+	 * dialog showed and the profile got, as named and canonical, taken as given and never resolved again here. A change
+	 * at or under one is kept by its review and taken as the new copy, like a change a kernel deny covered.
+	 */
+	approve(id: string, paths: readonly string[]): void {
+		if (this.admitted?.id !== id) return;
+		this.admitted.approved = [...paths];
 	}
 
 	/**
@@ -449,6 +471,36 @@ export class PostCommandScan {
 				this.deps.audit("quarantine_restored", { id, path: this.quarantine.get(id)?.original ?? null });
 				return result;
 			}
+		}
+	}
+
+	/**
+	 * Runs a host-side change the human approved (`approval/lane.ts`) once no command is admitted, under the scan's lock,
+	 * then takes a snapshot, so the approved change is the copy the next review compares with and is never reverted.
+	 * Before the first snapshot there is nothing to refresh: that snapshot takes everything as it is. `work` runs after
+	 * the review of every command admitted before it, so it can check the change against what those reviews found.
+	 */
+	async hostChange<T>(work: () => T | Promise<T>): Promise<T> {
+		for (;;) {
+			const busy = this.admitted;
+			if (busy) {
+				await busy.done;
+				continue;
+			}
+			const result = await this.locked(async () => {
+				if (this.admitted !== undefined) return undefined;
+				this.usable();
+				const value = await work();
+				if (this.index === undefined) return { value };
+				try {
+					await this.snapshot([]);
+				} catch (error) {
+					this.fail(`the scan after an approved change failed: ${message(error)}`);
+					throw error;
+				}
+				return { value };
+			});
+			if (result !== undefined) return result.value;
 		}
 	}
 
@@ -576,7 +628,17 @@ export class PostCommandScan {
 		const next = refreshIndex(before, this.input(ctx), this.fs);
 		const denies = admitted.denies ?? [];
 		this.walkDenies.push(denies);
-		const report = await this.review(before, next, coveredBy([denies]));
+		const denied = coveredBy([denies]);
+		const approved = admitted.approved;
+		// An approval never reaches into a git directory, one the command made under an approved directory included.
+		const inGitDir = (path: string) =>
+			path.split("/").some((part) => this.fold(part) === ".git") ||
+			[...this.gitDirs.keys()].some((dir) => withinDeny(path, dir, this.ci));
+		const report = await this.review(
+			before,
+			next,
+			(path) => denied(path) || (approved.some((entry) => withinDeny(path, entry, this.ci)) && !inGitDir(path)),
+		);
 		this.scans++;
 		this.scansSinceWalk++;
 		this.deps.audit("scan", {
@@ -692,7 +754,8 @@ export class PostCommandScan {
 				continue;
 			}
 			if (now !== undefined && was === undefined) {
-				if (now.type === "file" && now.size === 0n && this.deps.isStub?.(path)) continue;
+				// srt's placeholder is an empty regular file with no write bit. A writable one at a recorded path is not it.
+				if (now.type === "file" && now.size === 0n && (now.mode & 0o222) === 0 && this.deps.isStub?.(path)) continue;
 				const verdict = this.acceptNew(path, now, verdicts);
 				if (verdict === true) {
 					if (now.type === "dir" && this.innermostGitDir(path) === undefined) accepted.push(path);

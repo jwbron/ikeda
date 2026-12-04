@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { sandboxPolicy } from "../../src/pi/deps.ts";
 import { localExec } from "../../src/pi/sandbox.ts";
 import type { ViolationLog } from "../../src/sandbox/denials.ts";
+import type { Profile } from "../../src/sandbox/profiles.ts";
 import { SandboxSession, type SandboxSessionDeps } from "../../src/sandbox/session.ts";
 import type { NetworkSettings, SandboxBackend } from "../../src/sandbox/srt.ts";
 import type { HarnessOptions } from "./harness.ts";
@@ -13,6 +14,8 @@ import type { HarnessOptions } from "./harness.ts";
 export class FakeBackend implements SandboxBackend {
 	started: NetworkSettings | undefined;
 	wraps: string[] = [];
+	/** The profile each tool call's wrap got, by command id. */
+	profiles = new Map<string, Profile>();
 	cleanups = 0;
 	lost = false;
 	/** While true, wraps of tool calls wait in `queued` until `releaseWraps()`. The startup probe never waits. */
@@ -24,7 +27,7 @@ export class FakeBackend implements SandboxBackend {
 	async start(network: NetworkSettings): Promise<void> {
 		this.started = network;
 	}
-	async wrap(command: string, _profile: unknown, signal: AbortSignal | undefined, commandId: string): Promise<string> {
+	async wrap(command: string, profile: Profile, signal: AbortSignal | undefined, commandId: string): Promise<string> {
 		signal?.throwIfAborted();
 		const probe = commandId.startsWith("probe-");
 		if (!probe && this.reject) throw this.reject;
@@ -37,6 +40,7 @@ export class FakeBackend implements SandboxBackend {
 			});
 		}
 		this.wraps.push(commandId);
+		this.profiles.set(commandId, profile);
 		// The flags the startup probe looks for, in a comment the shell ignores.
 		return `${command} # --unshare-pid --die-with-parent --unshare-net apply-seccomp --proc /proc`;
 	}

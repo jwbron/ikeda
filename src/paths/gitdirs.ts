@@ -395,7 +395,7 @@ export function physicalPath(path: string, fs: HooksPathFs): string {
  * away (`missing/../other.cfg` opens nothing), or a path ending in `/` or `/.` whose target is not a directory
  * (`other.cfg/` opens nothing), as written or through a symlink's target (`linked.cfg -> other.cfg/.`).
  */
-function openablePath(path: string, fs: HooksPathFs, visit: (here: string) => void): string | undefined {
+export function openablePath(path: string, fs: HooksPathFs, visit?: (here: string) => void): string | undefined {
 	const { walked, rest, dir, mustBeDir } = walkPhysical(path, fs, visit);
 	if (rest.length > 0) return undefined;
 	return dir || !mustBeDir ? walked : undefined;

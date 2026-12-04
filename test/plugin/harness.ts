@@ -67,13 +67,18 @@ const UI_METHODS = [
  * A UI context that records statuses and notices and does nothing else. It is a plain object because pi's runner
  * copies the context with object spread.
  */
-function recordingUi(record: UiRecord, inputs: string[]): ExtensionUIContext {
+function recordingUi(record: UiRecord, inputs: string[], confirms: Confirm[]): ExtensionUIContext {
 	const ui: Record<string, unknown> = Object.fromEntries(UI_METHODS.map((name) => [name, () => undefined]));
 	ui.setStatus = (key: string, text: string | undefined) => record.statuses.set(key, text);
 	ui.notify = (message: string) => record.notices.push(message);
 	ui.input = async (title: string) => {
 		record.prompts.push(title);
 		return inputs.shift();
+	};
+	ui.confirm = async (title: string, message: string) => {
+		record.prompts.push(`${title}\n${message}`);
+		const answer = confirms.shift() ?? false;
+		return typeof answer === "function" ? answer() : answer;
 	};
 	ui.getEditorText = () => "";
 	return ui as unknown as ExtensionUIContext;
@@ -112,9 +117,19 @@ export interface HarnessOptions {
 	tools?: string[];
 	/** Answers for `ctx.ui.input`, in order. */
 	inputs?: string[];
+	/**
+	 * Answers for `ctx.ui.confirm`, in order. A function runs while the dialog is open and gives the answer. A confirm
+	 * past the last answer is refused.
+	 */
+	confirms?: Confirm[];
+	/** Binds no UI context, so `ctx.hasUI` is false, as in print and rpc mode without a UI. */
+	noUi?: boolean;
 	/** Other extensions, loaded ahead of ikeda as top-level extensions load ahead of a package. */
 	extensions?: ExtensionFactory[];
 }
+
+/** One answer to `ctx.ui.confirm`: the answer, or a function run while the dialog is open that gives it. */
+export type Confirm = boolean | (() => boolean | Promise<boolean>);
 
 /** Where the harness put things, for a sandbox factory. */
 export interface SandboxWhere {
@@ -232,7 +247,9 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		tools: options.tools ?? ["bash"],
 	});
 	const ui: UiRecord = { statuses: new Map(), notices: [], prompts: [] };
-	await session.bindExtensions({ uiContext: recordingUi(ui, [...(options.inputs ?? [])]) });
+	await session.bindExtensions(
+		options.noUi ? {} : { uiContext: recordingUi(ui, [...(options.inputs ?? [])], [...(options.confirms ?? [])]) },
+	);
 	if (!runtime) throw new Error("ikeda did not load");
 	await runtime.ready;
 

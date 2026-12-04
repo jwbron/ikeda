@@ -8,10 +8,10 @@
 // decides loopback parity.
 import { createHash } from "node:crypto";
 import { isProtectedWritePath, type ProtectedContext } from "../paths/gitdirs.ts";
-import { expandPath, trimTrailingSlashes, unique, withinDeny } from "../paths/lists.ts";
+import { expandPath, hasGlob, trimTrailingSlashes, unique, within, withinDeny } from "../paths/lists.ts";
 import type { MarkerReads } from "./cleanup.ts";
 
-export type ProfileKind = "narrow" | "background" | "widened";
+export type ProfileKind = "narrow" | "background" | "widened" | "protected";
 
 export interface Profile {
 	kind: ProfileKind;
@@ -110,11 +110,23 @@ export const backgroundProfile = (ctx: ProfileContext): Profile =>
 	base(ctx, "background", ctx.roots, [...ctx.denyWrite, ...ctx.gitConfigs]);
 
 /**
+ * Throws a ProfileError when a path a profile would make writable holds a glob character: srt expands one, and strips a
+ * trailing `/**` or `/*` from an `allowWrite` entry, so the wrap would not get the one path that was checked.
+ */
+function refuseGlobs(kind: ProfileKind, paths: readonly string[]): void {
+	const globbed = paths.filter(hasGlob);
+	if (globbed.length > 0)
+		throw new ProfileError(`a ${kind} profile may not add ${globbed.join(", ")}, which holds a glob character`);
+}
+
+/**
  * The paths of a widening, absolute and without trailing slashes, after the checks: never `/`, home or its ancestors,
- * or relative.
+ * relative, or holding a glob character.
  */
 export function widenPaths(home: string, paths: readonly string[], caseInsensitive: boolean): string[] {
+	refuseGlobs("widened", paths);
 	const extra = paths.map((path) => expandPath(home, path));
+	refuseGlobs("widened", extra);
 	const broad = extra.filter((path) => tooBroad(path, home, caseInsensitive) || !path.startsWith("/"));
 	if (broad.length > 0) throw new ProfileError(`a widened profile may not add ${broad.join(", ")}`);
 	return extra;
@@ -147,7 +159,7 @@ export function protectedWidening(path: string, ctx: ProtectedContext): boolean 
 
 /**
  * One approved command: the narrow profile plus specific paths. Never `/`, the home directory, or an ancestor of it,
- * never a path that is, holds, or lies in a write-list entry (a persistence surface), and never a path whose name makes
+ * never a path holding a glob character (`widenPaths`), never a path that is, holds, or lies in a write-list entry (a persistence surface), and never a path whose name makes
  * it protected (`protectedWidening`, by name only here: the session checks the file system too). The caller passes denies
  * computed with the widened paths among the writable roots, so protected names under them stay denied. Together these
  * keep widening from opening a protected path. Every existing `.git/config` stays read-only, as in the background
@@ -163,6 +175,28 @@ export function widenedProfile(ctx: ProfileContext, paths: readonly string[]): P
 			throw new ProfileError(`a widened profile may not add ${path}, which is or lies in a protected path`);
 	}
 	return base(ctx, "widened", [...ctx.roots, ...extra], [...ctx.denyWrite, ...ctx.gitConfigs]);
+}
+
+/**
+ * One command the human approved through the protected lane (`approval/lane.ts`): the narrow profile with exactly the
+ * approved paths writable. Every write deny at or under an approved path is dropped, and an approved path outside the
+ * writable roots joins `allowWrite`. Every other deny stays, so a path with no lane stays denied, and every existing
+ * `.git/config` stays read-only, as in the background and widened profiles. A path holding a glob character is
+ * refused. The caller has checked each path with `canUseProtectedLane`, that no remaining deny holds one, and that one
+ * outside the writable roots is an existing regular file (`SandboxSession.validateProtected`).
+ */
+export function protectedProfile(ctx: ProfileContext, approved: readonly string[]): Profile {
+	refuseGlobs("protected", approved);
+	const paths = approved.map((path) => trimTrailingSlashes(path));
+	const broad = paths.filter((path) => !path.startsWith("/") || tooBroad(path, ctx.home, ctx.caseInsensitive));
+	if (broad.length > 0 || paths.length === 0)
+		throw new ProfileError(`a protected profile may not add ${broad.join(", ") || "no path"}`);
+	const outside = paths.filter((path) => !ctx.roots.some((root) => within(path, root)));
+	// A deny inside a git directory stays: the lane never reaches one.
+	const inGit = (deny: string) =>
+		deny.split("/").some((part) => (ctx.caseInsensitive ? part.toLowerCase() : part) === ".git");
+	const denyWrite = ctx.denyWrite.filter((deny) => inGit(deny) || !paths.some((path) => within(deny, path)));
+	return base(ctx, "protected", [...ctx.roots, ...outside], [...denyWrite, ...ctx.gitConfigs]);
 }
 
 /** A profile with a command's marker reads: on macos its own marker denied, its sibling re-allowed (`cleanup.ts`). */

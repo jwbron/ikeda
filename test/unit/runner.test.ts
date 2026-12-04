@@ -37,6 +37,7 @@ function fixture(
 		profile?: RunnerDeps["profile"];
 		scan?: RunnerDeps["scan"];
 		validateWidening?: RunnerDeps["validateWidening"];
+		validateProtected?: RunnerDeps["validateProtected"];
 		isDirectory?: RunnerDeps["isDirectory"];
 	} = {},
 ): Fixture {
@@ -72,6 +73,7 @@ function fixture(
 		audit: (kind, data) => audits.push({ kind, data }),
 		srtSetNames: (wrapped) => (wrapped.includes("--setenv HTTP_PROXY") ? ["HTTP_PROXY"] : []),
 		...(over.scan ? { scan: over.scan } : {}),
+		...(over.validateProtected ? { validateProtected: over.validateProtected } : {}),
 		// The tests' working directories are not on disk.
 		isDirectory: over.isDirectory ?? (() => true),
 	};
@@ -254,6 +256,9 @@ describe("the post-command scan around a command", () => {
 			covered: (id) => {
 				calls.push(`covered ${id}`);
 			},
+			approve: (id, paths) => {
+				calls.push(`approve ${id} ${paths.join(" ")}`);
+			},
 			end: async (id, clean) => {
 				calls.push(`end ${id} ${clean}`);
 				return { reverts: [], kept: [] };
@@ -284,6 +289,65 @@ describe("the post-command scan around a command", () => {
 		});
 		await expect(g.runner.exec("w", "x", "/p", opts)).rejects.toThrow("bwrap failed");
 		expect(unwrapped.calls).toEqual(["begin w", "covered w", "cancel w"]);
+	});
+
+	it("checks a protected command's approved set again once admitted, and passes that set to the profile and the scan", async () => {
+		const ran = recordingScan();
+		const asked: Array<{ kind: string; widen: readonly string[] | undefined }> = [];
+		const approved = ["/p/AGENTS.md", "/real/p/AGENTS.md"];
+		const f = fixture(async () => ({ exitCode: 0 }), {
+			scan: ran.scan,
+			validateProtected: async (paths) => {
+				ran.calls.push(`validate ${paths.join(" ")}`);
+				return [...paths];
+			},
+			profile: async (kind, widen) => {
+				asked.push({ kind, widen });
+				return { ...profile, kind };
+			},
+		});
+		await f.runner.exec("a", "x", "/p", opts, "protected", approved);
+		expect(asked).toEqual([{ kind: "protected", widen: approved }]);
+		expect(ran.calls).toEqual([
+			"begin a",
+			`validate ${approved.join(" ")}`,
+			"covered a",
+			`approve a ${approved.join(" ")}`,
+			"end a true",
+		]);
+	});
+
+	it("refuses a protected command whose approved set checks differently once admitted, without closing the session", {
+		tags: ["conformance"],
+	}, async () => {
+		const ran = recordingScan();
+		let profiled = false;
+		const f = fixture(async () => ({ exitCode: 0 }), {
+			scan: ran.scan,
+			// A symlink in the path changed between the dialog and the wrap: it now resolves somewhere else.
+			validateProtected: async (paths) => [...paths, "/p/elsewhere/AGENTS.md"],
+			profile: async (kind) => {
+				profiled = true;
+				return { ...profile, kind };
+			},
+		});
+		await expect(
+			f.runner.exec("c", "x", "/p", opts, "protected", ["/p/AGENTS.md", "/real/p/AGENTS.md"]),
+		).rejects.toThrow(/changed since the human approved them/);
+		expect(profiled).toBe(false);
+		expect(f.envs).toEqual([]);
+		expect(ran.calls).toEqual(["begin c", "cancel c"]);
+		expect(f.closes).toEqual([]);
+	});
+
+	it("refuses a protected command when the runner has no protected lane, without closing the session", async () => {
+		const refused = recordingScan();
+		const f = fixture(async () => ({ exitCode: 0 }), { scan: refused.scan });
+		await expect(f.runner.exec("n", "x", "/p", opts, "protected", ["/p/AGENTS.md"])).rejects.toThrow(
+			/no protected lane/,
+		);
+		expect(refused.calls).toEqual([]);
+		expect(f.closes).toEqual([]);
 	});
 
 	it("reviews a command that was handed to the shell, also when it failed", async () => {

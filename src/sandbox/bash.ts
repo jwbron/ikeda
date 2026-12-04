@@ -174,6 +174,8 @@ export interface CommandScan {
 	begin(id: string, widen?: readonly string[], signal?: AbortSignal): Promise<void>;
 	/** The write denies the command's wrap carries. */
 	covered(id: string, denyWrite: readonly string[]): void;
+	/** The paths the human approved this command to write (`approval/lane.ts`): kept by its review, not reverted. */
+	approve(id: string, paths: readonly string[]): void;
 	/** After the kill: reviews the command, returns its report, and admits the next one. Never rejects. */
 	end(id: string, clean: boolean): Promise<ScanReport | undefined>;
 	/** For a command that never ran (its profile or wrap failed first): admits the next one without a review. */
@@ -189,6 +191,14 @@ export interface RunnerDeps {
 	 * runner passes exactly these to the scan's snapshot and to the profile.
 	 */
 	validateWidening: (widen: readonly string[]) => Promise<string[]>;
+	/**
+	 * The paths of one protected command after the lane's checks (`SandboxSession.validateProtected`): each as named, with
+	 * its parent's symlinks resolved, and canonical, or a ProfileError. The dialog showed the set it returned before the
+	 * command reached the runner. The runner calls it again once the scan admitted the command, refuses the command when
+	 * the set differs from the approved one (a symlink changed since the dialog), and passes the approved set to the
+	 * profile and the scan. Absent, a protected command is refused.
+	 */
+	validateProtected?: (paths: readonly string[]) => Promise<string[]>;
 	/**
 	 * The current profile of a kind. Waits for the first index build. Runs the host-side prewrap. A widened profile takes
 	 * the paths `validateWidening` returned, and throws a ProfileError when they no longer pass its checks. Rejects when
@@ -298,25 +308,44 @@ export class SandboxRunner {
 		try {
 			// A widening's paths are checked once, here, and the scan and the profile both get exactly what passed.
 			let checked: string[] | undefined;
-			if (kind === "widened") {
+			const validated = async (check: () => Promise<string[]>): Promise<string[]> => {
 				try {
-					checked = await deps.validateWidening(widen ?? []);
+					return await check();
 				} catch (error) {
 					if (!(error instanceof ProfileError))
 						deps.close(`sandbox profile unavailable: ${error instanceof Error ? error.message : String(error)}`);
 					throw error;
 				}
+			};
+			if (kind === "protected" && !deps.validateProtected)
+				throw new ProfileError("ikeda has no protected lane for this runner");
+			if (kind === "widened") {
+				checked = await validated(() => deps.validateWidening(widen ?? []));
 				this.refuseIfClosed();
 			}
 			if (scan) {
 				try {
-					await scan.begin(id, checked, signal);
+					// A protected command's approved paths are not roots to walk: its review keeps changes to them.
+					await scan.begin(id, kind === "widened" ? checked : undefined, signal);
 				} catch (error) {
 					// A command waiting for the one before it when the session closed never runs.
 					if (this.closed && error instanceof Error && error.name === "AbortError") throw new Error(CLOSED_MESSAGE);
 					throw error;
 				}
 				scanning = true;
+				this.refuseIfClosed();
+			}
+			if (kind === "protected" && deps.validateProtected) {
+				// Checked again once admitted, so no change between the dialog and the wrap slips through: the approved set
+				// itself goes to the profile and the scan, and a set that no longer matches it refuses the command.
+				const approved = [...new Set(widen ?? [])].sort();
+				const validate = deps.validateProtected;
+				const now = [...new Set(await validated(() => validate(approved)))].sort();
+				if (now.length !== approved.length || now.some((path, i) => path !== approved[i]))
+					throw new ProfileError(
+						`the approved paths changed since the human approved them (${approved.join(", ")} now check as ${now.join(", ")}), so the command did not run`,
+					);
+				checked = approved;
 				this.refuseIfClosed();
 			}
 			let profile: Profile;
@@ -331,7 +360,10 @@ export class SandboxRunner {
 				throw error;
 			}
 			this.refuseIfClosed();
-			if (scanning) scan?.covered(id, profile.denyWrite);
+			if (scanning) {
+				scan?.covered(id, profile.denyWrite);
+				if (kind === "protected") scan?.approve(id, checked ?? []);
+			}
 			if (!deps.backend.alive()) {
 				deps.close("the srt SandboxManager was lost");
 				throw new Error("ikeda: the sandbox is gone, so the session is closed");

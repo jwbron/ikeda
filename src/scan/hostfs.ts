@@ -1,7 +1,9 @@
 // Host-side file operations on sandbox-writable paths (docs/plan.md P3a `scan/hostfs.ts`, design "Protected paths and
-// the post-command scan"): the scan's copies, reverts, removals, and quarantine moves, and later the stub sweep. A
-// sandboxed process may swap any component under a writable root for a symlink at any moment, so nothing here looks a
-// path up by its full name after checking it.
+// the post-command scan"): the scan's copies, reverts, removals, and quarantine moves, the stub sweep
+// (`safeRemoveStub`), and the writes the human approves (`approval/lane.ts`: a replacement checked against the file the
+// human saw, `SafeWriteOptions.expected`, or a new file made with O_EXCL, `safeCreateNew`). A sandboxed process may swap any
+// component under a writable root for a symlink at any moment, so nothing here looks a path up by its full name after
+// checking it.
 //
 // The mutations here (writes, removals, quarantine moves) run under post-command writer exclusion: the scan calls them
 // only after `killCommandTree` has finished, so no sandboxed process is left to race them. The checks below still hold
@@ -44,6 +46,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { macosOpenAt } from "../fs/macos-openat.ts";
+import type { StubRemoval } from "../paths/stubs.ts";
 
 const { O_RDONLY, O_WRONLY, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_CREAT, O_EXCL } = fs.constants;
 
@@ -311,24 +314,53 @@ export interface SafeReadOptions {
 	maxBytes?: number;
 }
 
+/** A regular file's bytes and its identity, read through one open descriptor. */
+export interface FileSnapshot {
+	bytes: Buffer;
+	dev: bigint;
+	ino: bigint;
+}
+
+/** The open regular file's snapshot. Refuses a file with more than one hard link and one over `maxBytes`. */
+function readSnapshot(parent: Parent, maxBytes: number): FileSnapshot {
+	const { fd, stat } = openRegularIn(parent, O_RDONLY);
+	try {
+		if (stat.nlink > 1n) throw new HostFsRefused(`${parent.display} has ${stat.nlink} hard links`);
+		checkSize(stat, maxBytes, parent.display);
+		const chunks: Buffer[] = [];
+		readChunks(fd, maxBytes, parent.display, (chunk) => chunks.push(chunk));
+		return { bytes: Buffer.concat(chunks), dev: stat.dev, ino: stat.ino };
+	} finally {
+		closeQuietly(fd);
+	}
+}
+
 /**
  * The bytes of the regular file at `relPath` below `root`. Refuses a file with more than one hard link and one over
  * `maxBytes`.
  */
 export function safeReadFile(root: string, relPath: string, options: SafeReadOptions = {}): Buffer {
+	return safeReadSnapshot(root, relPath, options).bytes;
+}
+
+/** As `safeReadFile`, with the file's device and inode, so a later write can check it is still the same file. */
+export function safeReadSnapshot(root: string, relPath: string, options: SafeReadOptions = {}): FileSnapshot {
 	const maxBytes = options.maxBytes ?? MAX_SAFE_READ_BYTES;
-	return withParent(root, relPath, (parent) => {
-		const { fd, stat } = openRegularIn(parent, O_RDONLY);
-		try {
-			if (stat.nlink > 1n) throw new HostFsRefused(`${parent.display} has ${stat.nlink} hard links`);
-			checkSize(stat, maxBytes, parent.display);
-			const chunks: Buffer[] = [];
-			readChunks(fd, maxBytes, parent.display, (chunk) => chunks.push(chunk));
-			return Buffer.concat(chunks);
-		} finally {
-			closeQuietly(fd);
-		}
-	});
+	return withParent(root, relPath, (parent) => readSnapshot(parent, maxBytes));
+}
+
+/** Refuses unless the file at the target is still `expected`: the same device, inode, and bytes. */
+function checkExpected(parent: Parent, expected: FileSnapshot): void {
+	let now: FileSnapshot;
+	try {
+		now = readSnapshot(parent, expected.bytes.length);
+	} catch (error) {
+		if (error instanceof HostFsRefused || codeOf(error) === "ENOENT")
+			throw new HostFsRefused(`${parent.display} changed since it was read`);
+		throw error;
+	}
+	if (now.dev !== expected.dev || now.ino !== expected.ino || !now.bytes.equals(expected.bytes))
+		throw new HostFsRefused(`${parent.display} changed since it was read`);
 }
 
 /** Refuses anything at the target but a regular file, so a rename never replaces a link, directory, or FIFO. */
@@ -348,6 +380,11 @@ export interface SafeWriteOptions {
 	 * sandbox-writable directory.
 	 */
 	stagingDir?: string;
+	/**
+	 * The file the write may replace (`safeReadSnapshot`): checked before the temporary file is made and again just
+	 * before the rename, which is refused when anything else is at the target, nothing included.
+	 */
+	expected?: FileSnapshot;
 }
 
 const tempName = (): string => `.ikeda-${randomBytes(8).toString("hex")}.tmp`;
@@ -358,6 +395,7 @@ const tempName = (): string => `.ikeda-${randomBytes(8).toString("hex")}.tmp`;
  */
 export function safeWriteFile(root: string, relPath: string, bytes: Uint8Array, options: SafeWriteOptions = {}): void {
 	withParent(root, relPath, (parent) => {
+		if (options.expected !== undefined) checkExpected(parent, options.expected);
 		const existing = checkWriteTarget(parent);
 		const bits = (options.mode ?? (existing ? Number(existing.mode) : 0o644)) & 0o777;
 		const stagingFd =
@@ -377,6 +415,7 @@ export function safeWriteFile(root: string, relPath: string, bytes: Uint8Array, 
 				fileFd = undefined;
 				fs.closeSync(done);
 				checkWriteTarget(parent);
+				if (options.expected !== undefined) checkExpected(parent, options.expected);
 				renameIn(tempDirFd, temp, parent.fd, parent.name);
 				placed = true;
 			} finally {
@@ -409,6 +448,49 @@ export function safeRemove(root: string, relPath: string): void {
 		const existing = lstatIn(parent.fd, parent.path, parent.name);
 		if (existing === undefined) throw noEntry(parent.display, "unlink");
 		unlinkIn(parent.fd, parent.name, existing.isDirectory());
+	});
+}
+
+/**
+ * Removes srt's leftover placeholder at `relPath` below `root` (`paths/stubs.ts`): an empty regular file with no write
+ * permission bit, or an empty directory. Anything else there is kept: a file with content or a write bit, a non-empty
+ * directory, or any other type. A symlink anywhere on the way, the last component included, is refused, never followed.
+ * A directory is removed with rmdir, which fails on one that is no longer empty.
+ */
+export function safeRemoveStub(root: string, relPath: string): StubRemoval {
+	return withParent(root, relPath, (parent) => {
+		const existing = lstatIn(parent.fd, parent.path, parent.name);
+		if (existing === undefined) return { removed: false, absent: true };
+		if (existing.isSymbolicLink()) throw new HostFsRefused(`${parent.display} is a symlink`);
+		if (existing.isDirectory()) {
+			const fd = openChildDir(parent.fd, parent.path, parent.name, parent.display);
+			try {
+				if (listIn(fd).length > 0) return { removed: false, kept: "a directory that is not empty" };
+			} finally {
+				closeQuietly(fd);
+			}
+			try {
+				unlinkIn(parent.fd, parent.name, true);
+			} catch (error) {
+				const code = codeOf(error);
+				if (code === "ENOTEMPTY" || code === "EEXIST") return { removed: false, kept: "a directory that is not empty" };
+				throw error;
+			}
+			return { removed: true };
+		}
+		if (!existing.isFile()) return { removed: false, kept: "neither a regular file nor a directory" };
+		const { fd, stat } = openRegularIn(parent, O_RDONLY);
+		try {
+			if (stat.size !== 0n) return { removed: false, kept: "a file that is not empty" };
+			if ((stat.mode & 0o222n) !== 0n) return { removed: false, kept: "a file with a write permission bit" };
+			const now = lstatIn(parent.fd, parent.path, parent.name);
+			if (now === undefined || !sameFile(now, stat))
+				throw new HostFsRefused(`${parent.display} changed between the check and the removal`);
+			unlinkIn(parent.fd, parent.name, false);
+			return { removed: true };
+		} finally {
+			closeQuietly(fd);
+		}
 	});
 }
 

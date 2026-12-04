@@ -316,12 +316,20 @@ describe("new protected paths", () => {
 		expect(reverted(report)).toEqual([join(l.repo, ".githooks/pre-commit")]);
 	});
 
-	it("keeps an empty file at a path the stub records name", async () => {
+	it("keeps an empty file with no write bit at a path the stub records name", async () => {
 		const l = layout();
 		const r = rig(l, { isStub: (path) => path === join(l.repo, ".envrc") });
-		const report = await run(l, r, ": > .envrc");
+		const report = await run(l, r, ": > .envrc && chmod 444 .envrc");
 		expect(report?.reverts).toEqual([]);
 		expect(existsSync(join(l.repo, ".envrc"))).toBe(true);
+	});
+
+	it("reverts an empty file with a write bit at a path the stub records name", conformance, async () => {
+		const l = layout();
+		const r = rig(l, { isStub: (path) => path === join(l.repo, ".envrc") });
+		const report = await run(l, r, ": > .envrc && chmod 644 .envrc");
+		expect(reverted(report)).toEqual([join(l.repo, ".envrc")]);
+		expect(existsSync(join(l.repo, ".envrc"))).toBe(false);
 	});
 
 	it("hands new secret files and protected names to the index before the next wrap", async () => {
@@ -1724,4 +1732,60 @@ describe("the quarantine", () => {
 		expect(readFileSync(join(l.repo, ".vscode/a.json"), "utf8")).toBe("a");
 		expect(readFileSync(join(l.repo, ".vscode/b.json"), "utf8")).toBe("b");
 	});
+});
+
+describe("the protected lane", () => {
+	/** Runs `command` as a protected command the human approved to write `approved`. */
+	async function runApproved(l: Layout, r: Rig, command: string, approved: string[]): Promise<ScanReport | undefined> {
+		const id = `c${++ids}`;
+		await r.scan.begin(id);
+		r.scan.covered(id, []);
+		r.scan.approve(id, approved);
+		sh(l, command, l.repo);
+		return r.scan.end(id, true);
+	}
+
+	it("keeps an approved command's change to its approved path and reverts any other", conformance, async () => {
+		const l = layout();
+		writeFileSync(join(l.repo, "AGENTS.md"), "old\n");
+		const r = rig(l);
+		await run(l, r, "true");
+		const report = await runApproved(l, r, "printf new > AGENTS.md && printf x > .envrc", [join(l.repo, "AGENTS.md")]);
+		expect(reverted(report)).toEqual([join(l.repo, ".envrc")]);
+		expect(readFileSync(join(l.repo, "AGENTS.md"), "utf8")).toBe("new");
+		// The approved content is the copy now: the next command does not revert it.
+		expect(reverted(await run(l, r, "true"))).toEqual([]);
+		expect(readFileSync(join(l.repo, "AGENTS.md"), "utf8")).toBe("new");
+	});
+
+	it("never extends an approved directory to a git directory a command makes inside it", conformance, async () => {
+		const l = layout();
+		mkdirSync(join(l.repo, ".pi"));
+		const r = rig(l);
+		await run(l, r, "true");
+		const report = await runApproved(
+			l,
+			r,
+			"printf '{}' > .pi/settings.json && git init -q .pi/x && printf '#!/bin/sh\\n' > .pi/x/.git/hooks/post-checkout",
+			[join(l.repo, ".pi")],
+		);
+		const hook = join(l.repo, ".pi/x/.git/hooks/post-checkout");
+		expect(reverted(report).filter((path) => hook.startsWith(path))).toHaveLength(1);
+		expect(existsSync(hook)).toBe(false);
+		expect(readFileSync(join(l.repo, ".pi/settings.json"), "utf8")).toBe("{}");
+	});
+
+	it(
+		"takes a host change the human approved as the copy, so the next command does not revert it",
+		conformance,
+		async () => {
+			const l = layout();
+			writeFileSync(join(l.repo, "AGENTS.md"), "old\n");
+			const r = rig(l);
+			await run(l, r, "true");
+			await r.scan.hostChange(() => writeFileSync(join(l.repo, "AGENTS.md"), "approved\n"));
+			expect(reverted(await run(l, r, "true"))).toEqual([]);
+			expect(readFileSync(join(l.repo, "AGENTS.md"), "utf8")).toBe("approved\n");
+		},
+	);
 });

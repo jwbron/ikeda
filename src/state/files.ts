@@ -1,12 +1,31 @@
 // node's file system for the state directory's records: the broker CA, the session record, and the branches record.
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { userInfo } from "node:os";
 import { dirname } from "node:path";
 
 export interface StateFs {
 	/** A file's text, or undefined when it does not exist. */
 	read(path: string): string | undefined;
+	/**
+	 * A private file's text, or undefined when it does not exist. Opened with O_NOFOLLOW and O_NONBLOCK, so a symlink or
+	 * a FIFO there is refused, and refused unless the open file is a regular file of this user's with no group or other
+	 * permission bits.
+	 */
+	readPrivate(path: string): string | undefined;
 	/** A file's type, owner, and mode bits without following a symlink, or undefined when it does not exist. */
 	lstat(path: string): { file: boolean; uid: number; mode: number } | undefined;
 	/** Makes a directory and its parents, and sets the last one's mode. */
@@ -26,6 +45,25 @@ export const nodeStateFs: StateFs = {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 			throw error;
+		}
+	},
+	readPrivate(path) {
+		let fd: number;
+		try {
+			fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "ENOENT") return undefined;
+			if (code === "ELOOP" || code === "EMLINK") throw new Error(`${path} is a symlink, so it was not read`);
+			throw error;
+		}
+		try {
+			const stat = fstatSync(fd);
+			if (!stat.isFile() || stat.uid !== userInfo().uid || (stat.mode & 0o077) !== 0)
+				throw new Error(`${path} is not a private regular file of this user's, so it was not read`);
+			return readFileSync(fd, "utf8");
+		} finally {
+			closeSync(fd);
 		}
 	},
 	lstat(path) {

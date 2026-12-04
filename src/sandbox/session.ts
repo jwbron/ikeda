@@ -20,12 +20,14 @@ import {
 	realpathSync,
 	rmdirSync,
 	rmSync,
+	type Stats,
 	statSync,
 	symlinkSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { posix } from "node:path";
+import { canUseProtectedLane, type LaneContext, LaneRefusal, laneContext } from "../approval/lane.ts";
 import type { Json } from "../audit/log.ts";
 import { caKeyPath, loadOrCreateCa } from "../broker/ca.ts";
 import { BrokerChannel } from "../broker/channel.ts";
@@ -35,7 +37,7 @@ import { FileWorker, type FileWorkerDeps } from "../fs/client.ts";
 import { ADDON_DIR } from "../fs/macos-openat.ts";
 import type { FsPolicy } from "../fs/protocol.ts";
 import { computeDenies } from "../paths/denies.ts";
-import { GIT_DIR_MARKERS, GIT_WORKTREE_MARKERS, gitDirKind } from "../paths/gitdirs.ts";
+import { GIT_DIR_MARKERS, GIT_WORKTREE_MARKERS, gitDirKind, type HooksPathFs, openablePath } from "../paths/gitdirs.ts";
 import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
 import {
 	appData,
@@ -47,10 +49,30 @@ import {
 	readList,
 	type SandboxPaths,
 	sandboxPaths,
+	trimTrailingSlashes,
 	unique,
 	within,
 } from "../paths/lists.ts";
+import {
+	nodeStubFs,
+	type StubFs,
+	type StubLockDeps,
+	StubRecorder,
+	type StubRemoval,
+	stubPaths,
+	sweepDeadStubs,
+	withStubLock,
+} from "../paths/stubs.ts";
 import { stockHookSamples, trustedGitConfigFiles } from "../scan/git-host.ts";
+import {
+	type FileSnapshot,
+	HostFsRefused,
+	safeCreateNew,
+	safeMakeDir,
+	safeReadSnapshot,
+	safeRemoveStub,
+	safeWriteFile,
+} from "../scan/hostfs.ts";
 import { PostCommandScan, type PostCommandScanDeps, type ScanContext, type ScanReport } from "../scan/scan.ts";
 import { nodeStateFs, type StateFs } from "../state/files.ts";
 import { TreeService } from "../state/tree.ts";
@@ -93,6 +115,7 @@ import {
 	type ProfileContext,
 	ProfileError,
 	type ProfileKind,
+	protectedProfile,
 	protectedWidening,
 	widenedProfile,
 	widenPaths,
@@ -179,8 +202,12 @@ export interface SandboxSessionDeps {
 	stateFs?: StateFs;
 	/** pi's process trust, where the broker CA goes. Default: node's default CA set. */
 	trust?: TrustStore;
-	/** Whether a process is alive, for the tree service. Default: signal 0. */
+	/** Whether a process is alive, for the tree service and the stub sweep. Default: signal 0 (`processAlive`). */
 	alive?: (pid: number) => boolean;
+	/** The stub records in the state directory (`paths/stubs.ts`). Default: node's file system. */
+	stubFs?: StubFs;
+	/** Changes to the stub lock's wait (`withStubLock`). Tests only. */
+	stubLock?: Partial<Pick<StubLockDeps, "waitMs" | "stepMs" | "sleep">>;
 	/** Shows the reverts of the scan's full walk, which no command result carries (the footer). */
 	reverted?: (report: ScanReport) => void;
 	/** Changes to the post-command scan's settings (its full-walk period, the host git reads). Tests only. */
@@ -192,12 +219,13 @@ export interface SandboxSessionDeps {
 	>;
 }
 
-const processAlive = (pid: number): boolean => {
+/** Whether a process is alive: only ESRCH tells it is gone, and any other answer (EPERM included) counts as alive. */
+export const processAlive = (pid: number): boolean => {
 	try {
 		process.kill(pid, 0);
 		return true;
 	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
+		return (error as NodeJS.ErrnoException).code !== "ESRCH";
 	}
 };
 
@@ -395,6 +423,146 @@ const readMaybe = (path: string): string | undefined => {
 const optional = <K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> =>
 	(value === undefined ? {} : { [key]: value }) as Partial<Record<K, string>>;
 
+/**
+ * Removes the stub at an absolute path through hostfs from `/` (`safeRemoveStub`): a symlink on the way is kept, never
+ * followed, and a path whose directory is gone counts as absent.
+ */
+export function removeStubOnHost(path: string): StubRemoval {
+	try {
+		return safeRemoveStub("/", path.slice(1));
+	} catch (error) {
+		if (error instanceof HostFsRefused) return { removed: false, kept: error.message };
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return { removed: false, absent: true };
+		throw error;
+	}
+}
+
+const hardLinkProblem = (path: string, links: number): string =>
+	`${path} is a regular file with ${links} hard links: a write to it would change its other names too, which the human does not see`;
+
+/** The file system `protectedTreeCheck` walks, injected so a test can give it names not every file system can hold. */
+export interface ProtectedTreeFs {
+	/** The names in a directory, as the bytes the file system holds. */
+	list(dir: string): Buffer[];
+	/** A path's type and hard link count, never following a symlink. Throws as node's `lstatSync` does. */
+	lstat(path: string): Pick<Stats, "isDirectory" | "isFile" | "isSymbolicLink" | "nlink">;
+	/** A symlink's target, as the bytes the file system holds. */
+	readlink(path: string): Buffer;
+}
+
+export const nodeProtectedTreeFs: ProtectedTreeFs = {
+	list: (dir) => readdirSync(dir, { encoding: "buffer" }),
+	lstat: (path) => lstatSync(path),
+	readlink: (path) => readlinkSync(path, { encoding: "buffer" }),
+};
+
+/** `bytes` as text, or a ProfileError naming `what` when they are not valid UTF-8, which no path ikeda checks could name. */
+function utf8Text(bytes: Buffer, what: () => string): string {
+	const text = bytes.toString("utf8");
+	if (!Buffer.from(text, "utf8").equals(bytes))
+		throw new ProfileError(`${what()} is not valid UTF-8, so ikeda cannot check it`);
+	return text;
+}
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Checks what an approved protected directory holds now (`SandboxSession.validateProtected`), never following a
+ * symlink: a regular file with more than one hard link, or a symlink whose target has no lane, is refused, since the
+ * command could write through it to a path the dialog does not show. A symlink's target is checked as written (joined
+ * to the directory holding it, lexically normalized) and as the kernel resolves it (`openablePath`, so a `..` after a
+ * symlink on the way steps back from where that symlink led). A name or target that is not valid UTF-8, an entry that
+ * cannot be checked, and a target that cannot be resolved are refused too: a dangling one, and one the kernel would fail
+ * with ENOTDIR, such as `settings.json/` on a regular file. Throws a ProfileError.
+ */
+export function protectedTreeCheck(dir: string, ctx: LaneContext, fs: ProtectedTreeFs = nodeProtectedTreeFs): void {
+	// Strict, unlike git hooks resolution: a missing component throws an error with no ENOENT code, so the walk never
+	// folds the rest lexically and a dangling target is refused.
+	const targetFs: HooksPathFs = {
+		lstatType: (path) => {
+			let stat: ReturnType<ProtectedTreeFs["lstat"]>;
+			try {
+				stat = fs.lstat(path);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`${path} does not exist`);
+				throw error;
+			}
+			return stat.isDirectory() ? "dir" : stat.isSymbolicLink() ? "symlink" : stat.isFile() ? "file" : "other";
+		},
+		readlink: (path) => utf8Text(fs.readlink(path), () => `the target of the symlink ${path}`),
+	};
+	const pending = [dir];
+	for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+		let names: Buffer[];
+		try {
+			names = fs.list(next);
+		} catch (error) {
+			throw new ProfileError(`${next} in an approved directory cannot be listed (${errorText(error)})`);
+		}
+		for (const raw of names) {
+			const name = utf8Text(
+				raw,
+				() => `a name in ${next} in an approved directory (${JSON.stringify(raw.toString("utf8"))})`,
+			);
+			const path = posix.join(next, name);
+			let stat: ReturnType<ProtectedTreeFs["lstat"]>;
+			try {
+				stat = fs.lstat(path);
+			} catch (error) {
+				throw new ProfileError(`${path} in an approved directory cannot be checked (${errorText(error)})`);
+			}
+			if (stat.isDirectory()) pending.push(path);
+			else if (stat.isFile() && stat.nlink > 1) throw new ProfileError(hardLinkProblem(path, stat.nlink));
+			else if (stat.isSymbolicLink()) {
+				let link: string;
+				try {
+					link = utf8Text(fs.readlink(path), () => `the target of the symlink ${path} in an approved directory`);
+				} catch (error) {
+					if (error instanceof ProfileError) throw error;
+					throw new ProfileError(`the symlink ${path} in an approved directory cannot be read (${errorText(error)})`);
+				}
+				const written = link.startsWith("/") ? link : `${next}/${link}`;
+				let physical: string | undefined;
+				try {
+					physical = openablePath(written, targetFs);
+				} catch (error) {
+					if (error instanceof ProfileError) throw error;
+					throw new ProfileError(
+						`the symlink ${path} in an approved directory points to ${written}, which cannot be resolved (${errorText(error)})`,
+					);
+				}
+				if (physical === undefined)
+					throw new ProfileError(
+						`the symlink ${path} in an approved directory points to ${written}, which cannot be resolved (ENOTDIR: a component of it is not a directory)`,
+					);
+				for (const candidate of unique([posix.normalize(written), physical])) {
+					const verdict = canUseProtectedLane(candidate, ctx);
+					if (!verdict.allowed)
+						throw new ProfileError(
+							`the symlink ${path} in an approved directory points to ${written}: ${verdict.reason}`,
+						);
+				}
+			}
+		}
+	}
+}
+
+/** An approved write or edit of one protected file, as the dialog shows it (`SandboxSession.planProtectedFile`). */
+export interface ProtectedFilePlan {
+	/** The path as the agent named it, absolute. */
+	path: string;
+	/** The path written: its parent's symlinks resolved, its last component as named. */
+	target: string;
+	/**
+	 * Its bytes and identity when the plan was made, or undefined when it did not exist: the write replaces only this
+	 * file, and a target that did not exist is created with O_EXCL.
+	 */
+	current: FileSnapshot | undefined;
+	/** The missing parent directories it makes, outermost first. */
+	parents: string[];
+}
+
 export class SandboxSession {
 	readonly paths: SandboxPaths;
 	readonly roots: string[];
@@ -409,9 +577,15 @@ export class SandboxSession {
 	readonly scan: PostCommandScan;
 	/** What kills each command's processes when it ends (`cleanup.ts`). */
 	readonly killer: CommandKiller;
+	/** The stub paths this session's wraps passed srt (`paths/stubs.ts`), recorded on linux. */
+	readonly stubs: StubRecorder;
 	/** This process's broker channel (`broker/channel.ts`), once started. */
 	channel: BrokerChannel | undefined;
 	readonly sessionId: string;
+	/** The home directory, where `~` in a path the agent names expands. */
+	get home(): string {
+		return this.deps.home;
+	}
 	private readonly deps: SandboxSessionDeps;
 	private readonly lists: ListContext;
 	private readonly exists: (path: string) => boolean;
@@ -502,6 +676,12 @@ export class SandboxSession {
 			},
 		});
 		this.ledger = createCleanupLedger(() => deps.backend.cleanup());
+		this.stubs = new StubRecorder({
+			stateDir: deps.stateDir,
+			sessionId: this.sessionId,
+			pid: deps.pid,
+			fs: deps.stubFs ?? nodeStubFs,
+		});
 		const pathDirs = pathDirectories(deps.env);
 		const gitPath = deps.env.PATH ?? "/usr/bin:/bin";
 		this.scan = new PostCommandScan({
@@ -517,6 +697,7 @@ export class SandboxSession {
 			stockSamples: (untrusted) =>
 				stockHookSamples(pathDirs, gitPath, { roots: untrusted, caseInsensitive: this.caseInsensitive }),
 			trustedConfigFiles: () => trustedGitConfigFiles(pathDirs, deps.home, deps.env),
+			isStub: (path) => this.stubs.isStub(path),
 			...(deps.reverted ? { reverted: deps.reverted } : {}),
 			...(deps.now ? { now: deps.now } : {}),
 			...deps.scan,
@@ -538,6 +719,7 @@ export class SandboxSession {
 			ledger: this.ledger,
 			localExec: deps.localExec,
 			validateWidening: (widen) => this.validateWidening(widen),
+			validateProtected: (paths) => this.validateProtected(paths),
 			profile: (kind, widen, signal) => this.profile(kind, widen, signal),
 			// The broker capability goes to bash commands only, never to the file worker, which has no use for it.
 			env: (marker) =>
@@ -672,6 +854,7 @@ export class SandboxSession {
 			};
 			return this.build(kind, current, this.roots, []);
 		}
+		if (kind === "protected") return this.build(kind, index, this.roots, widen ?? []);
 		if (kind !== "widened") return this.build(kind, index, this.roots, []);
 		const extra = this.widenedRoots(index, widen ?? []);
 		if (extra.length !== (widen ?? []).length || extra.some((path, i) => path !== widen?.[i]))
@@ -830,9 +1013,252 @@ export class SandboxSession {
 			writeList: denies.writeList,
 			caseInsensitive: this.caseInsensitive,
 		};
-		if (kind === "background") return backgroundProfile(ctx);
-		if (kind === "widened") return widenedProfile(ctx, widen);
-		return narrowProfile(ctx);
+		const profile =
+			kind === "background"
+				? backgroundProfile(ctx)
+				: kind === "widened"
+					? widenedProfile(ctx, widen)
+					: kind === "protected"
+						? protectedProfile(ctx, widen)
+						: narrowProfile(ctx);
+		this.recordStubs(profile);
+		return profile;
+	}
+
+	/**
+	 * On linux, records the placeholders srt will make for this profile's absent write denies before the wrap makes them
+	 * (`paths/stubs.ts`), so a startup after a crash can remove them. Throws when the record cannot be written.
+	 */
+	private recordStubs(profile: Profile): void {
+		if (this.deps.platform !== "linux") return;
+		this.stubs.record(stubPaths(profile.denyWrite, profile.allowWrite, this.exists).map(canonicalPath));
+	}
+
+	/**
+	 * Removes the stubs of dead sessions (`sweepDeadStubs`) while holding the stub lock (`withStubLock`), before this
+	 * session wraps anything (G-0.9), so no session wraps while another's sweep unlinks. Returns a startup problem when
+	 * the records cannot be read or another live process holds the lock for too long.
+	 */
+	private async sweepStubs(): Promise<string[]> {
+		const { deps } = this;
+		const fs = deps.stubFs ?? nodeStubFs;
+		const alive = deps.alive ?? processAlive;
+		try {
+			const lock: StubLockDeps = {
+				stateDir: deps.stateDir,
+				fs,
+				pid: deps.pid,
+				alive,
+				sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+				...deps.stubLock,
+			};
+			const swept = await withStubLock(lock, () =>
+				sweepDeadStubs({
+					stateDir: deps.stateDir,
+					fs,
+					alive,
+					otherRunLive: () => this.otherRunLive(),
+					remove: removeStubOnHost,
+				}),
+			);
+			if (swept.removed.length > 0 || swept.kept.length > 0 || swept.deleted.length > 0 || swept.skipped !== undefined)
+				deps.audit("stale_stubs", {
+					removed: swept.removed,
+					kept: swept.kept.map(({ path, why }) => ({ path, why })),
+					deleted: swept.deleted,
+					skipped: swept.skipped ?? null,
+				});
+			return [];
+		} catch (error) {
+			return [`srt's leftover stubs could not be swept: ${error instanceof Error ? error.message : String(error)}`];
+		}
+	}
+
+	/**
+	 * Whether another pi run or ikeda session may be live, for the stub sweep: a live process with a TMPDIR under the
+	 * launcher's root or another session's directory, or working in another session's anchor. When live processes cannot
+	 * be known, true. Read after the stub records were listed, as `residue.ts` reads liveness.
+	 */
+	private otherRunLive(): boolean {
+		const { deps } = this;
+		const linux = deps.platform === "linux";
+		// On macos one listing gives both.
+		let darwin: { live: DarwinLiveness | undefined } | undefined;
+		const mac = () => {
+			darwin ??= { live: this.darwinLiveness() };
+			return darwin.live;
+		};
+		const tmps = (deps.liveTmpDirs ?? (() => (linux ? linuxLiveTmpDirs() : mac()?.tmpDirs)))();
+		const cwds = (deps.liveCwds ?? (() => (linux ? linuxLiveCwds() : mac()?.cwds)))();
+		if (tmps === undefined || cwds === undefined) return true;
+		const ownTmp = ownPiTmpDir(deps.piTmpRoot, deps.piTmpDir);
+		const other = (path: string, root: string, own: string | undefined) =>
+			within(path, root) && trimTrailingSlashes(path) !== trimTrailingSlashes(root) && !(own && within(path, own));
+		return (
+			[...tmps].some(
+				(tmp) => other(tmp, deps.piTmpRoot, ownTmp) || other(tmp, this.paths.sessions, this.paths.sessionDir),
+			) || [...cwds].some((cwd) => other(cwd, this.paths.anchors, this.paths.anchor))
+		);
+	}
+
+	/** The protected lane's context as of the latest index (`approval/lane.ts`). */
+	private async laneContext(): Promise<LaneContext> {
+		const index = await this.index.current();
+		const { policy } = this.deps;
+		return laneContext({
+			lists: this.lists,
+			roots: unique([...this.roots, ...this.roots.map(canonicalPath)]),
+			credentialFiles: policy.credentialFiles,
+			appDataAllow: policy.appDataAllow,
+			denyWrite: policy.denyWrite,
+			denyRead: policy.denyRead,
+			secrets: index.secrets,
+			sandbox: this.paths,
+			addonDir: this.addonDir,
+			markers: this.markers,
+			pythonTree: this.python && "tree" in this.python ? this.python.tree : undefined,
+			gitDirs: unique([...this.gitDirs, ...index.gitDirs]),
+			caseInsensitive: this.caseInsensitive,
+			resolve: canonicalPath,
+		});
+	}
+
+	/**
+	 * Checks `path` against the protected lane (`canUseProtectedLane`), and returns it with its parent's symlinks
+	 * resolved, its last component as named, so a symlink there is refused rather than followed. Throws a LaneRefusal.
+	 */
+	async protectedTarget(path: string): Promise<string> {
+		const ctx = await this.laneContext();
+		const target = posix.join(canonicalPath(posix.dirname(path)), posix.basename(path));
+		for (const candidate of unique([path, target])) {
+			const verdict = canUseProtectedLane(candidate, ctx);
+			if (!verdict.allowed) throw new LaneRefusal(verdict.reason);
+		}
+		return target;
+	}
+
+	/**
+	 * What an approved write or edit of `path` would do, for the dialog: the target, its bytes now (undefined when it
+	 * does not exist), and the parent directories it would make. Throws a LaneRefusal when the path or a missing parent
+	 * has no lane, and HostFsRefused when hostfs refuses to read it.
+	 */
+	async planProtectedFile(path: string): Promise<ProtectedFilePlan> {
+		const target = await this.protectedTarget(path);
+		const parents: string[] = [];
+		for (let dir = posix.dirname(target); !this.exists(dir) && dir !== "/"; dir = posix.dirname(dir))
+			parents.unshift(dir);
+		await this.checkMissingParents(parents);
+		return { path, target, current: parents.length > 0 ? undefined : this.readProtected(target), parents };
+	}
+
+	/** Refuses a missing parent directory outside the writable roots that has no lane. Throws a LaneRefusal. */
+	private async checkMissingParents(parents: readonly string[]): Promise<void> {
+		const ctx = await this.laneContext();
+		for (const dir of parents) {
+			if (this.roots.some((root) => within(dir, canonicalPath(root)) && dir !== canonicalPath(root))) continue;
+			const verdict = canUseProtectedLane(dir, ctx);
+			if (!verdict.allowed) throw new LaneRefusal(`its parent directory is missing: ${verdict.reason}`);
+		}
+	}
+
+	/** The regular file at a canonical `target`, read through hostfs, or undefined when there is none. */
+	private readProtected(target: string): FileSnapshot | undefined {
+		try {
+			return safeReadSnapshot("/", target.slice(1));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+			throw error;
+		}
+	}
+
+	/**
+	 * Writes the bytes the human approved to the plan's target through hostfs, once no command is admitted, under the
+	 * scan's lock, and refreshes the scan's copies (`PostCommandScan.hostChange`), so the next command's review keeps
+	 * it. Under the lock a target that did not exist is created with O_EXCL, so one made since the dialog is never
+	 * replaced, and an existing one is replaced only while it is the file the dialog showed (its device, inode, and
+	 * bytes, checked again just before the rename). The lane is checked again under the lock, against the index as the
+	 * reviews of the commands before it left it, so a secret one of them made (a symlink to the target) refuses the write.
+	 * Throws a LaneRefusal when the target no longer has a lane or resolves elsewhere, and an error when it changed since
+	 * the plan was shown, or hostfs refuses it.
+	 */
+	async applyProtectedFile(plan: ProtectedFilePlan, bytes: Uint8Array): Promise<void> {
+		const changed = (why: string) =>
+			new Error(`${plan.path} changed after the human saw the change, so nothing was written (${why})`);
+		await this.scan.hostChange(async () => {
+			const target = await this.protectedTarget(plan.path);
+			if (target !== plan.target) throw new LaneRefusal(`${plan.path} now resolves to ${target}, not ${plan.target}`);
+			await this.checkMissingParents(plan.parents);
+			const rel = target.slice(1);
+			const { current } = plan;
+			try {
+				if (current === undefined) {
+					for (const dir of plan.parents) safeMakeDir("/", dir.slice(1), 0o755);
+					safeCreateNew("/", rel, { type: "file", mode: 0o644, bytes: () => bytes });
+				} else {
+					safeWriteFile("/", rel, bytes, {
+						stagingDir: this.scan.quarantine.stagingDir(),
+						expected: current,
+					});
+				}
+			} catch (error) {
+				if (error instanceof HostFsRefused) throw changed(error.message);
+				throw error;
+			}
+		});
+	}
+
+	/**
+	 * The paths of one protected command, checked against the lane: each as named, with its parent's symlinks resolved,
+	 * and canonical, sorted. The dialog shows this set, the runner checks it again once the scan admitted the command
+	 * (the same paths give the same set unless a symlink changed), and the profile and the scan get it as it is. A path a
+	 * remaining write deny holds is refused, since the deny would still apply to it. Outside the writable roots, which
+	 * the post-command scan walks and the deny lists cover, only an existing regular file may be approved: a directory
+	 * there (`~/.config/fish`), a symlink, or a missing path, which the command could make a directory, would open what
+	 * no scan checks. A regular file with more than one hard link is refused wherever it lies, since a write to it changes
+	 * a name the dialog does not show, and so is an approved directory holding one, or a symlink whose target has no lane.
+	 * Throws a ProfileError.
+	 */
+	async validateProtected(paths: readonly string[]): Promise<string[]> {
+		if (paths.length === 0) throw new ProfileError("a protected command needs at least one approved path");
+		const approved: string[] = [];
+		for (const path of paths) {
+			try {
+				const target = await this.protectedTarget(path);
+				approved.push(...unique([path, target, canonicalPath(path)]));
+			} catch (error) {
+				if (error instanceof LaneRefusal) throw new ProfileError(error.message);
+				throw error;
+			}
+		}
+		const checked = unique(approved).sort();
+		const ctx = await this.laneContext();
+		for (const path of checked) {
+			const verdict = canUseProtectedLane(path, ctx);
+			if (!verdict.allowed) throw new ProfileError(verdict.reason);
+		}
+		const roots = unique([...this.roots, ...this.roots.map(canonicalPath)]);
+		for (const path of checked) {
+			if (roots.some((root) => within(path, root))) continue;
+			const stat = lstatOrUndefined(path);
+			if (!stat?.isFile())
+				throw new ProfileError(
+					`${path} lies outside the writable roots and is ${stat === undefined ? "missing" : stat.isDirectory() ? "a directory" : stat.isSymbolicLink() ? "a symlink" : "not a regular file"}: there a command may write only an existing regular file`,
+				);
+		}
+		const dirs: string[] = [];
+		for (const path of checked) {
+			const stat = lstatOrUndefined(path);
+			if (stat?.isFile() && stat.nlink > 1) throw new ProfileError(hardLinkProblem(path, stat.nlink));
+			if (stat?.isDirectory()) dirs.push(canonicalPath(path));
+		}
+		for (const dir of unique(dirs)) protectedTreeCheck(dir, ctx);
+		const denies = this.denies(await this.index.current(), this.roots).denyWrite;
+		for (const path of checked) {
+			const holder = denies.find((deny) => within(path, deny) && deny !== path);
+			if (holder !== undefined)
+				throw new ProfileError(`${path} lies in the write-denied ${holder}: name ${holder} itself to approve it`);
+		}
+		return checked;
 	}
 
 	/** Starts srt, the index, the flag probe, and the canary. Returns every problem found. */
@@ -850,6 +1276,8 @@ export class SandboxSession {
 		this.anchored = true;
 		this.removeStaleAnchors();
 		this.removeResidue();
+		const swept = await this.sweepStubs();
+		if (swept.length > 0) return swept;
 		const runtimeDir = sessionRuntimeDir(this.paths.sessionTmp);
 		this.madeSessionDir = true;
 		for (const dir of [this.paths.sessionTmp, runtimeDir, this.paths.userCache, this.paths.userState])
@@ -1064,6 +1492,12 @@ export class SandboxSession {
 			// Resolves once the worker's kill has finished, whoever started it (`FileWorker.close`).
 			await this.files.stop();
 			await this.deps.backend.stop();
+			// srt's reset removed its placeholders, so the record of them goes too.
+			try {
+				this.stubs.forget();
+			} catch (error) {
+				this.deps.audit("stub_record_kept", { error: error instanceof Error ? error.message : String(error) });
+			}
 		} finally {
 			// After every command's and the file worker's kill, the last ones. Also when the worker or srt failed to stop.
 			await this.killer.stop();
