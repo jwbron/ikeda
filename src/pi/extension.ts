@@ -74,7 +74,7 @@ import {
 import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
 import { registerFileTools } from "./fs-tools.ts";
-import { gitPushReview } from "./git-review.ts";
+import { ghWriteReview, gitPushReview } from "./git-review.ts";
 import {
 	AuthorityRecorder,
 	type GateDecision,
@@ -339,6 +339,12 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		ctx: () => lastCtx,
 		timeoutMs: () => result?.policy?.effective.judge.timeoutMs ?? 15_000,
 	});
+	/** The gh broker's writes (`broker/gh.ts`): its dialogs and its judge, through this process's gate. */
+	const ghReview = ghWriteReview({
+		gate: () => gate,
+		ctx: () => lastCtx,
+		timeoutMs: () => result?.policy?.effective.judge.timeoutMs ?? 15_000,
+	});
 
 	const close = (reason: string) => {
 		if (!started) {
@@ -388,6 +394,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 							noticeReverts,
 							networkJudge: judgeNetwork,
 							gitReview,
+							ghReview,
 							isChild: !root,
 						});
 						return sandbox.start();

@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// An extensionless node script outside the spawn areas, as the gh shim is, that starts a process.
+import { execFileSync } from "node:child_process";
+
+execFileSync("git", ["status"]);

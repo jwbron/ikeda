@@ -1,6 +1,6 @@
 // The /ikeda command: doctor, log, mode, policy, restore. Each works whatever the session state, and doctor reports
-// what P1 can check, and from P6 the GitHub credential's type and permissions (`githubCredentialReport`), never the
-// credential itself. `restore` lists the post-command scan's quarantine, or puts one entry back (P3a, `scan/scan.ts`):
+// what P1 can check, from P6 the GitHub credential's type and permissions (`githubCredentialReport`), never the
+// credential itself, and from P7a that configured `apis[]` brokers are not served in v0 (`deferredApisReport`). `restore` lists the post-command scan's quarantine, or puts one entry back (P3a, `scan/scan.ts`):
 // only the human runs it, since the scan cannot tell the agent's write from the human's own.
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { classifyGithubToken } from "../broker/credentials.ts";
@@ -38,6 +38,18 @@ export function githubCredentialReport(token: string, scopes: readonly string[] 
 			lines.push("warning: the GitHub credential carries the workflow scope, so it can change CI configuration");
 	}
 	return [...lines, ...warnings.map((warning) => `warning: ${warning}`), PUSH_CI_WARNING];
+}
+
+/**
+ * `/ikeda doctor`'s note about `credentials.apis`: generic API brokers are deferred to after v0 (ledger L-133), so none
+ * of the configured ones is served, while each `{ file }` credential source stays read-denied and write-denied with no
+ * lane (`policy/load.ts` `credentialFileDenies`). Nothing when none is configured.
+ */
+export function deferredApisReport(apis: readonly { name: string }[]): string[] {
+	if (apis.length === 0) return [];
+	return [
+		`api brokers: ${apis.length} configured in credentials.jsonc (${apis.map((api) => api.name).join(", ")}), none served: generic apis[] brokers are deferred to after v0, and their { file } credential sources stay read-denied and write-denied in the sandbox`,
+	];
 }
 
 /** The GitHub credential's lines of `/ikeda doctor`. */
@@ -80,6 +92,7 @@ async function doctor(_args: string, runtime: Runtime): Promise<string> {
 			: "other pi executables on PATH: none",
 		"unverified: shell functions, editor integrations, and scripts that start pi directly are not detected yet",
 		...(await githubLines(runtime, startup.policy?.credentials.github !== undefined)),
+		...deferredApisReport(startup.policy?.credentials.apis ?? []),
 	].join("\n");
 }
 

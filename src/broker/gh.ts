@@ -32,11 +32,13 @@
 // public target after a private read goes to the human in the root, trigger `private-to-public`, and is refused in a
 // child), and the judge, as an off-machine write whose allow is never cached. Right before the write is sent, its
 // addresses are checked, the pushed head is looked up again, and the repository's default branch and visibility are
-// read again last, right before the tree's private-data flag. The write is refused when the default branch, the
-// visibility, or the pushed head changed, or when the tree read private data while a write to a target that may be
-// public was checked.
+// read again last, right before the tree's private-data flag and the judge's allow (`GhWriteVerdict` `isFresh`). The
+// write is refused when the default branch, the visibility, or the pushed head changed, when the tree read private
+// data while a write to a target that may be public was checked, or when the allow went stale (a mode change or the
+// session's close).
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { createGunzip } from "node:zlib";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -80,6 +82,22 @@ export const REDACTED = "[redacted]";
 
 /** The broker's one route. */
 export const GH_ROUTE = "/gh";
+
+/**
+ * The directory of the sandbox's `gh` shim (`shim/gh`), first on every bash command's PATH. Write-denied in every
+ * profile and with no human lane (`DenyContext.ghShimPaths`), also when the ikeda checkout itself is the project.
+ */
+export const GH_SHIM_DIR = fileURLToPath(new URL("./shim/", import.meta.url));
+
+/**
+ * Everything the shim runs: its directory, and every module it imports (`git/config-allow.ts`, which imports nothing).
+ * Write-denied in every profile and with no human lane (`DenyContext.ghShimPaths`, `LaneInput.ghShimPaths`), so no
+ * sandboxed process can change the code the shim runs when the ikeda checkout itself is the project.
+ */
+export const GH_SHIM_PATHS: readonly string[] = [
+	GH_SHIM_DIR,
+	fileURLToPath(new URL("../git/config-allow.ts", import.meta.url)),
+];
 
 /** What the shim posts: its raw argv, and the repository its checkout names, which the sandbox chose. */
 export const GhBrokerRequestSchema = Type.Object(
@@ -128,12 +146,21 @@ export interface GhJudgedWrite {
 	offMachineWrite: true;
 }
 
+/**
+ * The judge's verdict on one write. An allow's `isFresh` is undefined while the allow still holds, and otherwise why it
+ * no longer does (the mode changed since it was decided, or the session closed): the broker asks it right before the
+ * write is sent.
+ */
+export type GhWriteVerdict =
+	| { allowed: true; reason: string; isFresh: () => string | undefined }
+	| { allowed: false; reason: string };
+
 /** The human and the judge, from the pi wiring. `signal` ends the request's wait. */
 export interface GhWriteReview {
 	/** Asks the human in the root. Resolves false without a UI, on a timeout, on abort, and on any failure. */
 	confirm(trigger: "private-to-public", write: GhJudgedWrite, signal?: AbortSignal): Promise<boolean>;
 	/** The judge, for an off-machine write. Resolves a deny on abort and on any failure. */
-	judge(write: GhJudgedWrite, signal?: AbortSignal): Promise<{ allowed: boolean; reason: string }>;
+	judge(write: GhJudgedWrite, signal?: AbortSignal): Promise<GhWriteVerdict>;
 }
 
 /** The session tree: its private-data flag and the read budget's counter. */
@@ -725,6 +752,13 @@ export class GhBroker {
 				409,
 				"the session tree read private data while the write to a repository that may be public was checked, so it was not sent",
 			);
+		}
+		// The judge's allow is asked again last, so a mode change or the session's close during the lookups above sends
+		// nothing.
+		const stale = verdict.isFresh();
+		if (stale !== undefined) {
+			deps.audit("gh_write_stale", { repository });
+			throw new GhBrokerRefusal(403, stale);
 		}
 		if (signal.aborted) throw signal.reason;
 		const answer = await this.upstream(

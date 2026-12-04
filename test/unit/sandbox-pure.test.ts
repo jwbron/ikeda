@@ -1,8 +1,10 @@
 // The pure parts of P2a: deny lists, profiles, network rules, srt checks, the environment, prewrap, and the cleanup
 // ledger (docs/plan.md P2a).
+import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { wrapCommandWithSandboxMacOS } from "@anthropic-ai/sandbox-runtime/dist/sandbox/macos-sandbox-utils.js";
 import { describe, expect, it } from "vitest";
+import { GH_SHIM_DIR, GH_SHIM_PATHS } from "../../src/broker/gh.ts";
 import { ADDON_DIR } from "../../src/fs/macos-openat.ts";
 import { assertNoGlobs, computeDenies, type DenyContext } from "../../src/paths/denies.ts";
 import type { WalkResult } from "../../src/paths/index.ts";
@@ -68,6 +70,7 @@ const denyContext = (exists: (path: string) => boolean, over: Partial<DenyContex
 	sandbox: sandboxPaths(home, "s"),
 	gitDirs: [],
 	addonDir: "/opt/ikeda/src/fs/addon",
+	ghShimPaths: ["/opt/ikeda/src/broker/shim", "/opt/ikeda/src/git/config-allow.ts"],
 	markers: `${home}/.ikeda-sandbox/markers`,
 	pythonTree: undefined,
 	scripts: [`${home}/.ikeda-sandbox/scripts`],
@@ -379,6 +382,103 @@ describe("deny lists", () => {
 		// A trailing slash names the same directory, so it overlaps the addon directory just the same.
 		for (const path of [`${checkout}/`, `${checkout}///`, `${addonDir}/`, `${posix.dirname(addonDir)}//`])
 			expect(() => widenedProfile(ctx, [path])).toThrow(/write-list entry/);
+	});
+
+	it("write-denies the gh shim directory and the modules it imports when the ikeda checkout itself is the project, and refuses to widen to them", {
+		tags: ["conformance"],
+	}, () => {
+		const ghShimDir = posix.resolve(GH_SHIM_DIR);
+		const checkout = posix.resolve(ghShimDir, "../../..");
+		const configAllow = posix.join(checkout, "src/git/config-allow.ts");
+		const ghShimPaths = GH_SHIM_PATHS.map((path) => posix.resolve(path));
+		expect(ghShimPaths).toEqual([ghShimDir, configAllow]);
+		for (const platform of ["linux", "darwin"]) {
+			const denies = computeDenies(
+				denyContext(() => true, { lists: { ...lists, platform }, writableRoots: [checkout], ghShimPaths }),
+			);
+			expect(denies.denyWrite).toEqual(expect.arrayContaining(ghShimPaths));
+			expect(denies.writeList).toEqual(expect.arrayContaining(ghShimPaths));
+			const ctx: ProfileContext = {
+				home,
+				roots: [checkout],
+				denyRead: denies.denyRead,
+				allowRead: denies.allowRead,
+				denyWrite: denies.denyWrite,
+				allowedDomains: [],
+				deniedDomains: [],
+				gitConfigs: [],
+				writeList: denies.writeList,
+				caseInsensitive: platform === "darwin",
+			};
+			for (const profile of [narrowProfile(ctx), backgroundProfile(ctx), widenedProfile(ctx, [`${home}/elsewhere`])])
+				expect(profile.denyWrite).toEqual(expect.arrayContaining(ghShimPaths));
+			for (const path of [
+				ghShimDir,
+				posix.join(ghShimDir, "gh"),
+				posix.dirname(ghShimDir),
+				configAllow,
+				posix.dirname(configAllow),
+				`${checkout}/`,
+			])
+				expect(() => widenedProfile(ctx, [path])).toThrow(/write-list entry/);
+		}
+	});
+
+	it("lists every module the gh shim imports in GH_SHIM_PATHS", () => {
+		const shim = readFileSync(posix.join(GH_SHIM_DIR, "gh"), "utf8");
+		const imported = [...shim.matchAll(/^import\b[^;]*?\bfrom\s+"(\.{1,2}\/[^"]+)";/gm)].map((match) =>
+			posix.resolve(GH_SHIM_DIR, match[1] ?? ""),
+		);
+		expect(imported).toEqual([posix.resolve(GH_SHIM_DIR, "../../git/config-allow.ts")]);
+		const listed = GH_SHIM_PATHS.map((path) => posix.resolve(path));
+		for (const path of imported) expect(listed).toContain(path);
+		// Each listed module imports nothing itself, so the list is closed.
+		for (const path of listed.filter((path) => path.endsWith(".ts")))
+			expect(readFileSync(path, "utf8")).not.toMatch(/^import\b/m);
+	});
+
+	it("write-denies the gh shim directory and the modules it imports, as named and canonical, in every profile, also when a writable root names the gh executable or an imported module", {
+		tags: ["conformance"],
+	}, () => {
+		const named = "/opt/ikeda/src/broker/shim";
+		const canonical = "/data/ikeda/src/broker/shim";
+		const namedModule = "/opt/ikeda/src/git/config-allow.ts";
+		const canonicalModule = "/data/ikeda/src/git/config-allow.ts";
+		const ghShimPaths = [named, canonical, namedModule, canonicalModule];
+		for (const platform of ["linux", "darwin"])
+			for (const writableRoots of [
+				[`${named}/gh`],
+				[`${canonical}/gh`],
+				[namedModule],
+				[posix.dirname(canonicalModule)],
+				[`${home}/repo`],
+			]) {
+				const denies = computeDenies(
+					denyContext(() => true, { lists: { ...lists, platform }, writableRoots, ghShimPaths }),
+				);
+				const ctx: ProfileContext = {
+					home,
+					roots: writableRoots,
+					denyRead: denies.denyRead,
+					allowRead: denies.allowRead,
+					denyWrite: denies.denyWrite,
+					allowedDomains: [],
+					deniedDomains: [],
+					gitConfigs: [],
+					writeList: denies.writeList,
+					caseInsensitive: platform === "darwin",
+				};
+				for (const profile of [
+					narrowProfile(ctx),
+					backgroundProfile(ctx),
+					widenedProfile(ctx, [`${home}/elsewhere`]),
+					protectedProfile(ctx, [`${home}/.bashrc`]),
+				])
+					expect(profile.denyWrite).toEqual(expect.arrayContaining(ghShimPaths));
+			}
+		// An absent path gets no deny, so srt leaves no placeholder for it on linux.
+		const absent = computeDenies(denyContext(() => false, { ghShimPaths }));
+		for (const path of ghShimPaths) expect(absent.denyWrite).not.toContain(path);
 	});
 
 	it("keeps protected names and git directories under a writable root configured in another case on macos", {

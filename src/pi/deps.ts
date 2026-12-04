@@ -24,6 +24,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AuditFs, Json } from "../audit/log.ts";
+import type { GhWriteReview } from "../broker/gh.ts";
 import type { GitPushReview } from "../broker/git.ts";
 import { macosOpenAt } from "../fs/macos-openat.ts";
 import type { CallJudgeModel } from "../judge/judge.ts";
@@ -49,6 +50,8 @@ export interface SandboxRequest {
 	networkJudge: NetworkJudge;
 	/** The human and the judge for the git broker's pushes (`src/pi/extension.ts`). */
 	gitReview?: GitPushReview;
+	/** The human and the judge for the gh broker's writes (`src/pi/extension.ts`). */
+	ghReview?: GhWriteReview;
 	/** Whether this pi process is a subagent. */
 	isChild?: boolean;
 }
@@ -329,7 +332,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 		hostIps: unicastHostIps,
 		userMcpConfig: () => userMcpConfigText(getAgentDir()),
 		projectMcpConfig: readProjectMcpConfig,
-		sandbox: ({ policy, close, audit, noticeReverts, networkJudge, gitReview, isChild }) =>
+		sandbox: ({ policy, close, audit, noticeReverts, networkJudge, gitReview, ghReview, isChild }) =>
 			new SandboxSession({
 				backend: new SrtBackend({ platform: process.platform }),
 				localExec: localExec(),
@@ -353,6 +356,7 @@ export function hostDeps(piVersion: string): IkedaDeps {
 				lookupHost: lookupAll,
 				hostIps: unicastHostIps,
 				...(gitReview ? { gitReview } : {}),
+				...(ghReview ? { ghReview } : {}),
 				...(isChild !== undefined ? { isChild } : {}),
 				...(noticeReverts ? { reverted: noticeReverts } : {}),
 			}),

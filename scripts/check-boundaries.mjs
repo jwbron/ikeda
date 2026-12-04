@@ -27,6 +27,8 @@ const SPAWN_EDGES = ["extensions/ikeda.ts", "src/pi/"];
 const SPAWNING_PACKAGES = new Set(["child_process", "cross-spawn", "execa", "@anthropic-ai/sandbox-runtime", "module"]);
 const PI_API = "@earendil-works/pi-coding-agent";
 const CODE_FILE = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
+/** An executable node script with no extension, as the sandbox's `gh` shim (`src/broker/shim/gh`) is. */
+const NODE_SCRIPT = /^#![^\n]*\bnode\b/;
 
 const ESCAPE_HATCHES = [
 	{ pattern: /\bgetBuiltinModule\b/, what: "getBuiltinModule" },
@@ -119,14 +121,17 @@ export function checkFile(path, source) {
 }
 
 /**
- * Checks every code file under `src` and `extensions` below `root`.
+ * Checks every code file under `src` and `extensions` below `root`, extensionless node scripts included.
  * @param {string} root
  * @returns {string[]}
  */
 export function checkBoundaries(root) {
-	const keep = (/** @type {string} */ name) => CODE_FILE.test(name);
+	const keep = (/** @type {string} */ name) => CODE_FILE.test(name) || !name.includes(".");
 	const files = [...listFiles(root, "src", keep), ...listFiles(root, "extensions", keep)];
-	return files.flatMap((path) => checkFile(path, readFileSync(join(root, path), "utf8")));
+	return files.flatMap((path) => {
+		const source = readFileSync(join(root, path), "utf8");
+		return CODE_FILE.test(path) || NODE_SCRIPT.test(source) ? checkFile(path, source) : [];
+	});
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

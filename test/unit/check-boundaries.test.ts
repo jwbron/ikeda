@@ -18,6 +18,7 @@ describe("check-boundaries", () => {
 			"src/judge/template-import.ts: import(`node:child_process`); is not a plain string literal import",
 			"src/judge/variable-import.ts: import(name); is not a plain string literal import",
 			"src/judge/via-state.ts: src/judge may import only within src/judge and typebox, not ../state/reads.ts",
+			"src/state/node-script: only src/sandbox, src/fs, and src/scan may import node:child_process",
 			"src/state/pi-api.ts: only extensions/ikeda.ts and src/pi may import @earendil-works/pi-coding-agent",
 			"src/state/spawns.ts: only src/sandbox, src/fs, and src/scan may import child_process",
 			"src/state/uses-sandbox.ts: only extensions/ikeda.ts and src/pi may import the spawn area ../sandbox/wrap.ts",

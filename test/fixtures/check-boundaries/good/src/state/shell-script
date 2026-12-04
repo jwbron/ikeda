@@ -1,0 +1,3 @@
+#!/bin/sh
+# Not a node script, so its text is not checked: import { execFileSync } from "node:child_process";
+exit 0

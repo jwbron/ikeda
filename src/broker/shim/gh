@@ -1,0 +1,439 @@
+#!/usr/bin/env node
+// The sandbox's `gh` (docs/plan.md P7a, design "Credentials and brokers", ledger L-132): first on every bash command's
+// PATH (`sandbox/bash.ts` `sandboxEnv`), it posts its raw argv to the gh broker (`broker/gh.ts`) at
+// IKEDA_GH_BROKER_URL with the session's capability token, IKEDA_BROKER_TOKEN, and prints the answer. It parses no
+// flag itself (the broker parses the argv and trusts nothing the shim says), never starts another `gh`, and never
+// looks for one on PATH. It starts no process at all: the repository the working directory's checkout names as `origin`
+// is read from the checkout's git config (`checkoutRepo`), and goes with the request as `repo` when it is a GitHub one.
+//
+// The request goes through srt's proxy when HTTPS_PROXY or https_proxy is set, as a CONNECT tunnel whose proxy URL
+// userinfo (`srt:<token>`, whose username carries srt's command attribution) is sent as `Proxy-Authorization: Basic`,
+// since node passes no userinfo on by itself. The TLS inside the tunnel is always verified (`rejectUnauthorized`, so
+// NODE_TLS_REJECT_UNAUTHORIZED cannot turn it off) against node's default trust, which NODE_EXTRA_CA_CERTS extends, and
+// SSL_CERT_FILE's bundle when it is set. No proxy variable is read otherwise, and the request is never sent through
+// node's own environment proxy support: the shim dials its own sockets.
+//
+// Every file the shim reads (the git config, a `.git` file, `commondir`, SSL_CERT_FILE) is opened nonblocking, read
+// only when it is a regular file, and within a size cap (`readBounded`), so a FIFO or a huge file cannot hold it past
+// the watchdog. Everything it writes to stderr goes through `clean`, which escapes control characters and bidirectional
+// formatting marks. A watchdog ends the shim with exit 124 after `WATCHDOG_MS`, whatever it waits for.
+// IKEDA_GH_SHIM_WATCHDOG_MS may set it lower (tests), never higher.
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { connect as netConnect } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { getCACertificates, connect as tlsConnect } from "node:tls";
+import { parseGitConfig } from "../../git/config-allow.ts";
+
+/** The longest the shim runs. */
+const WATCHDOG_MS = 60_000;
+/** The most bytes of a git config, a `.git` file, or a `commondir` file the shim reads. */
+const MAX_GIT_FILE_BYTES = 256 * 1024;
+/** The most bytes of SSL_CERT_FILE the shim reads. */
+const MAX_CERT_FILE_BYTES = 2 * 1024 * 1024;
+/** The most bytes of the broker's answer the shim reads: the broker's `MAX_OUTPUT_BYTES`, with room to spare. */
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+/** A GitHub owner or repository name, as the broker takes it (`gh-parse.ts` `parseRepoName`). */
+const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+/** The most characters of a diagnostic the shim writes to stderr, after `clean`. */
+const MAX_DIAGNOSTIC_CHARS = 4096;
+/** How long a failure waits for stderr to drain before it exits anyway. */
+const DRAIN_MS = 500;
+
+/** Whether a code point is a control character (C0, DEL, C1) or a bidirectional or line-separator mark. */
+const unsafe = (code) =>
+	code <= 0x1f ||
+	(code >= 0x7f && code <= 0x9f) ||
+	code === 0x061c ||
+	code === 0x200e ||
+	code === 0x200f ||
+	(code >= 0x202a && code <= 0x202e) ||
+	(code >= 0x2066 && code <= 0x2069) ||
+	code === 0x2028 ||
+	code === 0x2029;
+
+const NAMED_ESCAPES = { 9: "\\t", 10: "\\n", 13: "\\r", 27: "\\x1b" };
+
+/**
+ * A text for stderr with every control character, DEL, C1 character, and bidirectional or line-separator mark written
+ * visibly (`\t`, `\n`, `\r`, `\x1b`, `\xHH`, or `\u{HHHH}`, as `approval/lane.ts` `dialogText` writes them), so a reason
+ * the broker passed on, or an error's message, cannot move the cursor, recolor the terminal, or reorder what is shown.
+ */
+function clean(text) {
+	let out = "";
+	for (const char of text) {
+		const code = char.codePointAt(0) ?? 0;
+		if (!unsafe(code)) out += char;
+		else
+			out +=
+				NAMED_ESCAPES[code] ??
+				(code <= 0xff ? `\\x${code.toString(16).padStart(2, "0")}` : `\\u{${code.toString(16)}}`);
+	}
+	return out.trim();
+}
+
+/** What ends a diagnostic that was cut. */
+const CUT_MARKER = ` [cut at ${MAX_DIAGNOSTIC_CHARS} characters]`;
+
+/** At most `MAX_DIAGNOSTIC_CHARS` characters of a cleaned text, the marker included when cut. */
+function bounded(text) {
+	const chars = [...text];
+	return chars.length <= MAX_DIAGNOSTIC_CHARS
+		? text
+		: `${chars.slice(0, MAX_DIAGNOSTIC_CHARS - CUT_MARKER.length).join("")}${CUT_MARKER}`;
+}
+
+/** Thrown by `fail` once the exit is on its way, so nothing after a failure runs while stderr drains. */
+const EXITING = Symbol("ikeda gh shim exiting");
+let exiting = false;
+
+/** Rethrows anything but `EXITING`. */
+function unlessExiting(error) {
+	if (error !== EXITING) throw error;
+}
+
+/**
+ * Writes `message` to stderr, cleaned and bounded, exits with `code` once stderr has taken it (a pipe may not take it
+ * at once) or after `DRAIN_MS`, and throws `EXITING` so nothing after it runs. Only the first failure is written. The
+ * answer's body on stdout is never cleaned.
+ */
+function fail(message, code = 1) {
+	if (!exiting) {
+		exiting = true;
+		process.exitCode = code;
+		process.stderr.write(`${bounded(clean(message))}\n`, () => process.exit(code));
+		setTimeout(() => process.exit(code), DRAIN_MS).unref();
+	}
+	throw EXITING;
+}
+
+/** Fails with the shim's own `message`. */
+const refuse = (message, code = 1) => fail(`ikeda gh shim: ${message}`, code);
+
+/** At most 500 characters of a text the shim did not write, for stderr. */
+const shown = (text) => clean(text).slice(0, 500);
+
+const errorText = (error) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * The text of the regular file at `path`, at most `max` bytes. Opened nonblocking, so a FIFO never holds the shim, and
+ * refused when it is not a regular file or is larger than `max`.
+ */
+function readBounded(path, max) {
+	const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
+		if (stat.size > max) throw new Error(`${path} is more than ${max} bytes`);
+		const buffer = Buffer.alloc(max + 1);
+		let total = 0;
+		for (;;) {
+			const read = readSync(fd, buffer, total, buffer.length - total, null);
+			if (read === 0) break;
+			total += read;
+			if (total > max) throw new Error(`${path} is more than ${max} bytes`);
+		}
+		return buffer.subarray(0, total).toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** The watchdog's time: `WATCHDOG_MS`, or a lower positive whole number from IKEDA_GH_SHIM_WATCHDOG_MS. */
+function watchdogMs(value) {
+	const asked = /^[0-9]{1,9}$/.test(value ?? "") ? Number(value) : Number.NaN;
+	return asked > 0 && asked < WATCHDOG_MS ? asked : WATCHDOG_MS;
+}
+
+const watchdog = watchdogMs(process.env.IKEDA_GH_SHIM_WATCHDOG_MS);
+setTimeout(() => {
+	try {
+		refuse(`the gh broker did not answer within ${watchdog / 1000} s, so the request was given up`, 124);
+	} catch (error) {
+		unlessExiting(error);
+	}
+}, watchdog).unref();
+
+/** The owner and repository a remote URL names on github.com, directly or through the sandbox's git broker. */
+function githubRepoOf(remote) {
+	let host;
+	let path;
+	const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)(.+)$/.exec(remote);
+	if (scp) {
+		host = scp[1];
+		path = scp[2];
+	} else {
+		let url;
+		try {
+			url = new URL(remote);
+		} catch {
+			return undefined;
+		}
+		host = url.hostname;
+		path = url.pathname.replace(/^\/+/, "");
+		// The sandbox's git rewrites github.com URLs to the git broker's `/<host>/` path (`sandbox/bash.ts`
+		// `gitBrokerConfig`), and a checkout's config may name such a URL itself.
+		if (host.toLowerCase() === "git.ikeda.internal") {
+			const [brokered = "", ...rest] = path.split("/");
+			host = brokered;
+			path = rest.join("/");
+		}
+	}
+	if (host.toLowerCase() !== "github.com") return undefined;
+	const match = /^([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(path);
+	if (!match || !NAME.test(match[1]) || !NAME.test(match[2]) || [".", ".."].includes(match[2])) return undefined;
+	return { owner: match[1], repo: match[2] };
+}
+
+/**
+ * The git directory of the checkout `start` lies in: the nearest `.git` directory above it, or the directory a `.git`
+ * file (a worktree's or a submodule's) names with `gitdir:`. Undefined outside a checkout.
+ */
+function gitDirOf(start) {
+	for (let dir = resolve(start); ; dir = dirname(dir)) {
+		const dotGit = join(dir, ".git");
+		let stat;
+		try {
+			stat = statSync(dotGit);
+		} catch (error) {
+			if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") return undefined;
+			if (dirname(dir) === dir) return undefined;
+			continue;
+		}
+		if (stat.isDirectory()) return dotGit;
+		if (!stat.isFile()) return undefined;
+		const named = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(readBounded(dotGit, MAX_GIT_FILE_BYTES));
+		return named ? resolve(dir, named[1]) : undefined;
+	}
+}
+
+/**
+ * The first `url` of `[remote "origin"]` in a git config's text, or undefined. Read with the scan's parser
+ * (`git/config-allow.ts` `parseGitConfig`), so quoting, escapes, comments, and backslash line continuations read as git
+ * reads them, and a config git would refuse throws.
+ */
+function originUrl(config) {
+	const entry = parseGitConfig(config).find(
+		(entry) => entry.section === "remote" && entry.subsection === "origin" && entry.key === "url" && entry.value !== null,
+	);
+	return entry?.value ?? undefined;
+}
+
+/**
+ * The GitHub repository the working directory's checkout names as `origin`, from its git config (a worktree's through
+ * its `commondir`), or undefined. No process is started for it.
+ */
+function checkoutRepo() {
+	try {
+		const gitDir = gitDirOf(process.cwd());
+		if (!gitDir) return undefined;
+		let commonDir = gitDir;
+		try {
+			commonDir = resolve(gitDir, readBounded(join(gitDir, "commondir"), MAX_GIT_FILE_BYTES).trim());
+		} catch (error) {
+			if (error?.code !== "ENOENT") throw error;
+		}
+		const remote = originUrl(readBounded(join(commonDir, "config"), MAX_GIT_FILE_BYTES));
+		return remote ? githubRepoOf(remote) : undefined;
+	} catch {
+		// No repository, no origin, or an unreadable config: `gh api` and reads naming -R still work without one.
+		return undefined;
+	}
+}
+
+/** The broker certificate's trust: node's default (NODE_EXTRA_CA_CERTS included), and SSL_CERT_FILE's bundle. */
+function trustedCas() {
+	const file = process.env.SSL_CERT_FILE;
+	if (!file) return undefined;
+	try {
+		return [...getCACertificates("default"), readBounded(file, MAX_CERT_FILE_BYTES)];
+	} catch (error) {
+		return refuse(`SSL_CERT_FILE could not be read: ${errorText(error)}`);
+	}
+}
+
+/** The proxy from HTTPS_PROXY or https_proxy, or undefined when neither is set. */
+function proxyOf(env) {
+	const value = env.https_proxy || env.HTTPS_PROXY;
+	if (!value) return undefined;
+	let url;
+	try {
+		url = new URL(value);
+	} catch {
+		return refuse("HTTPS_PROXY is not a URL");
+	}
+	if (url.protocol !== "http:") return refuse(`HTTPS_PROXY must be an http:// proxy, not ${url.protocol}`);
+	const headers = {};
+	if (url.username !== "" || url.password !== "") {
+		const user = decodeURIComponent(url.username);
+		const password = decodeURIComponent(url.password);
+		headers["proxy-authorization"] = `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
+	}
+	return { host: url.hostname.replace(/^\[(.*)\]$/, "$1"), port: Number(url.port || 80), headers };
+}
+
+/** A TCP socket to `host:port` through the proxy's CONNECT tunnel. */
+function tunnel(proxy, host, port) {
+	return new Promise((resolve, reject) => {
+		const authority = `${host.includes(":") ? `[${host}]` : host}:${port}`;
+		const connect = httpRequest({
+			method: "CONNECT",
+			path: authority,
+			headers: { host: authority, ...proxy.headers },
+			createConnection: () => netConnect(proxy.port, proxy.host),
+		});
+		connect.once("connect", (response, socket) => {
+			if (response.statusCode === 200) resolve(socket);
+			else {
+				socket.destroy();
+				reject(new Error(`the proxy refused the tunnel to ${authority} (HTTP ${response.statusCode})`));
+			}
+		});
+		connect.once("response", (response) => {
+			response.resume();
+			reject(new Error(`the proxy refused the tunnel to ${authority} (HTTP ${response.statusCode})`));
+		});
+		connect.once("error", reject);
+		connect.end();
+	});
+}
+
+/** A verified TLS socket to the broker, through the proxy when one is set. */
+async function brokerSocket(url) {
+	const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+	const port = Number(url.port || 443);
+	const proxy = proxyOf(process.env);
+	const ca = trustedCas();
+	// Verified whatever NODE_TLS_REJECT_UNAUTHORIZED says.
+	const options = { servername: host, ALPNProtocols: ["http/1.1"], rejectUnauthorized: true, ...(ca ? { ca } : {}) };
+	const socket = proxy
+		? tlsConnect({ ...options, socket: await tunnel(proxy, host, port) })
+		: tlsConnect({ ...options, host, port });
+	await new Promise((resolve, reject) => {
+		socket.once("secureConnect", resolve);
+		socket.once("error", reject);
+	});
+	return socket;
+}
+
+/** Posts `body` to the broker and resolves its status and answer. */
+async function post(url, token, body) {
+	const socket = await brokerSocket(url);
+	return new Promise((resolve, reject) => {
+		const request = httpRequest({
+			method: "POST",
+			path: `${url.pathname}${url.search}`,
+			headers: {
+				host: url.host,
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json; charset=utf-8",
+				"content-length": String(Buffer.byteLength(body)),
+				"user-agent": "ikeda-gh-shim",
+			},
+			createConnection: () => socket,
+		});
+		request.once("response", (response) => {
+			const chunks = [];
+			let total = 0;
+			response.on("data", (chunk) => {
+				total += chunk.length;
+				if (total > MAX_ANSWER_BYTES) {
+					response.destroy();
+					reject(new Error(`the gh broker answered with more than ${MAX_ANSWER_BYTES} bytes`));
+					return;
+				}
+				chunks.push(chunk);
+			});
+			response.once("end", () =>
+				resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }),
+			);
+			response.once("error", reject);
+		});
+		request.once("error", reject);
+		request.end(body);
+	});
+}
+
+/** An answer body with one trailing newline, or nothing when it is empty. */
+const withNewline = (text) => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
+
+/** The issue's comments, `--comments` on `pr view` and `issue view`, as text. */
+function commentsText(comments) {
+	let list;
+	try {
+		list = JSON.parse(comments.body);
+	} catch {
+		return withNewline(comments.body);
+	}
+	if (!Array.isArray(list)) return withNewline(comments.body);
+	if (list.length === 0) return "--\nno comments\n";
+	return list
+		.map((comment) => {
+			const author = typeof comment?.user?.login === "string" ? comment.user.login : "unknown";
+			const when = typeof comment?.created_at === "string" ? ` ${comment.created_at}` : "";
+			const text = typeof comment?.body === "string" ? comment.body : JSON.stringify(comment);
+			return `--\n${author}${when}\n${withNewline(text)}`;
+		})
+		.join("");
+}
+
+const ok = (status) => typeof status === "number" && status >= 200 && status <= 299;
+
+/** What went wrong upstream, in the broker's words. */
+const upstreamError = (answer) =>
+	typeof answer.error === "string" ? answer.error : `GitHub answered HTTP ${answer.status}`;
+
+async function main() {
+	const target = process.env.IKEDA_GH_BROKER_URL;
+	const token = process.env.IKEDA_BROKER_TOKEN;
+	if (!target || !token)
+		refuse(
+			"no gh broker serves this session (IKEDA_GH_BROKER_URL or IKEDA_BROKER_TOKEN is not set): ikeda's gh broker needs github.com brokered, through a GitHub credential in credentials.jsonc or github.com in network.gitHosts",
+		);
+	let url;
+	try {
+		url = new URL(target);
+	} catch {
+		refuse("IKEDA_GH_BROKER_URL is not a URL");
+	}
+	if (url.protocol !== "https:") refuse("IKEDA_GH_BROKER_URL must be an https:// URL");
+	const repo = checkoutRepo();
+	const body = JSON.stringify({ argv: process.argv.slice(2), ...(repo ? { repo } : {}) });
+	let reply;
+	try {
+		reply = await post(url, token, body);
+	} catch (error) {
+		refuse(`the gh broker could not be reached: ${errorText(error)}`);
+	}
+	// The watchdog may have fired while the reply came in: its exit 124 stands, and nothing is printed.
+	if (exiting) return;
+	let answer;
+	try {
+		answer = JSON.parse(reply.text);
+	} catch {
+		refuse(`the gh broker answered HTTP ${reply.status}: ${shown(reply.text) || "with no body"}`);
+	}
+	if (typeof answer !== "object" || answer === null)
+		refuse(`the gh broker answered HTTP ${reply.status} with no answer`);
+	// A refusal's reason, a judge's included, is the broker's: `fail` escapes its control characters.
+	if (!ok(reply.status))
+		fail(typeof answer.error === "string" ? answer.error : `ikeda gh shim: the gh broker answered HTTP ${reply.status}`);
+	if (!ok(answer.status)) fail(`ikeda gh broker: ${upstreamError(answer)}`);
+	process.stdout.write(withNewline(typeof answer.body === "string" ? answer.body : ""));
+	if (answer.comments !== undefined) {
+		if (!ok(answer.comments?.status))
+			fail(`ikeda gh broker: the comments could not be read: ${upstreamError(answer.comments ?? {})}`);
+		process.stdout.write(commentsText(answer.comments));
+	}
+	// stdout may be a pipe: the exit waits for it to drain.
+	process.stdout.write("", () => {
+		if (exiting) return;
+		process.exit(0);
+	});
+}
+
+try {
+	await main();
+} catch (error) {
+	unlessExiting(error);
+}

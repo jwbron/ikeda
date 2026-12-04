@@ -68,12 +68,12 @@ export const CACHE_DIRS: Readonly<Record<string, string>> = {
 export const sessionRuntimeDir = (sessionTmp: string): string => posix.join(sessionTmp, "runtime");
 
 /**
- * The broker variables (docs/plan.md P2c `broker/channel.ts`): this pi process's capability for its broker channel and
- * the channel's URL. ikeda sets them itself in bash commands' environment, so the token never comes from the host
- * environment (a host variable of the same name is not passed), and the token's secret-looking name is allowed here
- * by exact name only. The file worker does not get them.
+ * The broker variables (docs/plan.md P2c `broker/channel.ts`, P7a `brokers/gh.ts`): this pi process's capability for
+ * its broker channel, the channel's URL, and the gh broker's URL, which the `gh` shim posts to. ikeda sets them itself
+ * in bash commands' environment, so none comes from the host environment (a host variable of the same name is not
+ * passed), and the token's secret-looking name is allowed here by exact name only. The file worker does not get them.
  */
-export const BROKER_ENV_NAMES = ["IKEDA_BROKER_TOKEN", "IKEDA_BROKER_URL"] as const;
+export const BROKER_ENV_NAMES = ["IKEDA_BROKER_TOKEN", "IKEDA_BROKER_URL", "IKEDA_GH_BROKER_URL"] as const;
 
 /**
  * The git broker's variables (docs/plan.md P6 `brokers/git.ts`): git's environment configuration (`GIT_CONFIG_COUNT`
@@ -145,10 +145,20 @@ export function sandboxEnv(
 		paths: SandboxPaths;
 		marker: string;
 		/**
-		 * The broker channel's token and URL, for bash commands, and when the git broker serves the session, its URL and
-		 * the hosts it brokers (`gitBrokerConfig`).
+		 * The broker channel's token and URL, for bash commands, when the git broker serves the session, its URL and the
+		 * hosts it brokers (`gitBrokerConfig`), and when the gh broker does, the URL the `gh` shim posts to.
 		 */
-		broker?: { token: string; url: string; git?: { url: string; hosts: readonly string[] } };
+		broker?: {
+			token: string;
+			url: string;
+			git?: { url: string; hosts: readonly string[] };
+			gh?: { url: string };
+		};
+		/**
+		 * The `gh` shim's directory (`broker/gh.ts` `GH_SHIM_DIR`), put first on PATH for bash commands, so `gh` is always
+		 * the shim and never a host `gh`.
+		 */
+		ghShimDir?: string;
 	},
 ): Record<string, string> {
 	const env: Record<string, string> = {};
@@ -173,9 +183,12 @@ export function sandboxEnv(
 	for (const [name, dir] of Object.entries(CACHE_DIRS)) env[name] = posix.join(userCache, dir);
 	env.MAVEN_OPTS = `-Dmaven.repo.local=${posix.join(userCache, "m2")}`;
 	env.GOTELEMETRY = "off";
+	if (options.ghShimDir !== undefined)
+		env.PATH = env.PATH === undefined || env.PATH === "" ? options.ghShimDir : `${options.ghShimDir}:${env.PATH}`;
 	if (options.broker) {
 		env.IKEDA_BROKER_TOKEN = options.broker.token;
 		env.IKEDA_BROKER_URL = options.broker.url;
+		if (options.broker.gh) env.IKEDA_GH_BROKER_URL = options.broker.gh.url;
 	}
 	if (git && options.broker) {
 		Object.assign(env, gitConfigEnv(gitBrokerConfig(git.url, git.hosts, options.broker.token)));

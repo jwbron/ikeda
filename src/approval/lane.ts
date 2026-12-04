@@ -3,7 +3,7 @@
 // home write list with a lane) goes to a dialog showing the exact diff or command, in every mode, and is refused when no
 // UI is present. Credential stores and secrets, `~/.ssh`, `~/.rustup`, pi's agent directory, ikeda's own state, config,
 // session, anchor, marker, and pinned-script directories, every `{ file }` credential source, every secret the index found (a symlink's
-// target included), the openat addon, the host python3's tree, the shared cache configuration, the policy's `denyRead`
+// target included), the openat addon, the `gh` shim and the modules it imports, the host python3's tree, the shared cache configuration, the policy's `denyRead`
 // and `denyWrite`, git directories, and `/`, the home directory, and their ancestors have no lane: those are refused
 // before any dialog or read. A path holding a glob character is refused too, since srt would expand it (or strip a
 // trailing `/**`) rather than take it as one path. Every untrusted string a dialog shows goes through `dialogText`,
@@ -72,6 +72,8 @@ export interface LaneInput {
 	secrets: readonly string[];
 	sandbox: SandboxPaths;
 	addonDir: string;
+	/** The `gh` shim's directory and every module the shim imports (`broker/gh.ts` `GH_SHIM_PATHS`), as named and canonical. */
+	ghShimPaths: readonly string[];
 	markers: string;
 	pythonTree: string | undefined;
 	gitDirs: readonly string[];
@@ -107,6 +109,7 @@ export function laneContext(input: LaneInput): LaneContext {
 		input.sandbox.scripts,
 		input.markers,
 		input.addonDir,
+		...input.ghShimPaths,
 		...(input.pythonTree ? [input.pythonTree] : []),
 	];
 	return {

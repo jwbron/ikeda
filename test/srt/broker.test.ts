@@ -1,12 +1,13 @@
-// P2c against a real srt (docs/plan.md P2c, G-2c.1): the broker channel is reached from a sandboxed command by its
-// reserved hostname through srt's proxy and resolve seam, over TLS, with this session's token only, and the tree service
-// is unreachable from the sandbox by every route. The startup canary runs the same probes at every start, so an active
-// session already shows them passing. These tests run them again with curl, as the plan's wording asks, and check the
-// canary's own report.
-import { existsSync, readFileSync } from "node:fs";
+// P2c and P7a against a real srt (docs/plan.md P2c, G-2c.1, P7a): the broker channel is reached from a sandboxed
+// command by its reserved hostname through srt's proxy and resolve seam, over TLS, with this session's token only, and
+// the tree service is unreachable from the sandbox by every route. The startup canary runs the same probes at every
+// start, so an active session already shows them passing. These tests run them again with curl, as the plan's wording
+// asks, and check the canary's own report. The sandbox's `gh` shim reaches the gh broker the same way.
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { caKeyPath } from "../../src/broker/ca.ts";
+import { GH_SHIM_DIR } from "../../src/broker/gh.ts";
 import { resetSrt, type SrtHarness, type SrtHarnessOptions, startSrtHarness } from "./sandbox-harness.ts";
 
 const conformance = { tags: ["conformance"], timeout: 60_000 };
@@ -105,6 +106,24 @@ describe("the broker channel from the sandbox", () => {
 		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
 		expect(log).not.toContain('"kind":"broker_refused"');
 	});
+
+	it(
+		"serves the sandbox's gh shim through srt's proxy, and the broker refuses what it does not map",
+		conformance,
+		async () => {
+			// github.com brokered with no credential: the gh broker is mounted, and these refusals reach it without any
+			// request upstream. The shim got there through srt's proxy, its userinfo sent as Proxy-Authorization, over TLS
+			// verified with srt's trust variables.
+			const h = await active({ policy: '{ "network": { "gitHosts": ["github.com"] } }' });
+			const { output } = await run(
+				h,
+				'command -v gh; gh auth status; echo "EXIT $?"; gh pr create -dR x/y --title t --head f; echo "EXIT $?"',
+			);
+			expect(output).toContain(join(realpathSync(GH_SHIM_DIR), "gh"));
+			expect(output).toContain("ikeda gh broker: gh auth is refused: the credential stays on the host\nEXIT 1");
+			expect(output).toContain("ikeda gh broker: gh pr create: -R is refused on a write");
+		},
+	);
 
 	it("puts the broker CA's key out of the sandbox's reach", conformance, async () => {
 		const h = await active();

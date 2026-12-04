@@ -178,7 +178,7 @@ const DIALOG_TITLES: Record<DialogTrigger, string> = {
 	"hostExec-tool": "ikeda: allow this tool, which runs on the host outside the sandbox?",
 	"strict-mode": "ikeda: strict mode, allow this action?",
 	"ci-change": "ikeda: allow this push, which changes CI configuration?",
-	"private-to-public": "ikeda: allow this push to a public repository, after this session read private data?",
+	"private-to-public": "ikeda: allow this write to a public repository, after this session read private data?",
 };
 
 export const ESCALATION_CHOICES = [

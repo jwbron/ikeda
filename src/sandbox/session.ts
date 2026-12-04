@@ -40,6 +40,7 @@ import type { Json } from "../audit/log.ts";
 import { caKeyPath, loadOrCreateCa } from "../broker/ca.ts";
 import { BrokerChannel } from "../broker/channel.ts";
 import { type CommandRunner, type CredentialFs, nodeCredentialFs, resolveCredential } from "../broker/credentials.ts";
+import { GH_ROUTE, GH_SHIM_DIR, GH_SHIM_PATHS, GhBroker, GhBrokerRefusal, type GhWriteReview } from "../broker/gh.ts";
 import {
 	GitBroker,
 	GitBrokerRefusal,
@@ -265,7 +266,12 @@ export interface SandboxSessionDeps {
 	 * is refused.
 	 */
 	gitReview?: GitPushReview;
-	/** Whether this pi process is a subagent, whose CI and private-to-public pushes the git broker refuses. */
+	/**
+	 * The human and the judge for the gh broker's writes (`broker/gh.ts`), from the pi wiring. Without one every write
+	 * is refused.
+	 */
+	ghReview?: GhWriteReview;
+	/** Whether this pi process is a subagent, whose CI and private-to-public pushes and writes the brokers refuse. */
 	isChild?: boolean;
 	/** Runs a credential command on the host. Default: `hostCommandRunner` with pi's environment. */
 	credentialRunner?: CommandRunner;
@@ -301,6 +307,12 @@ const interfaceAddresses = (): readonly string[] =>
 const REFUSING_GIT_REVIEW: GitPushReview = {
 	confirm: async () => false,
 	judge: async () => ({ allowed: false, reason: "ikeda has no judge for git pushes in this session" }),
+};
+
+/** The gh broker's review without the pi wiring: every write is refused. */
+const REFUSING_GH_REVIEW: GhWriteReview = {
+	confirm: async () => false,
+	judge: async () => ({ allowed: false, reason: "ikeda has no judge for gh writes in this session" }),
 };
 
 /**
@@ -686,7 +698,9 @@ export class SandboxSession {
 	channel: BrokerChannel | undefined;
 	/** The git broker on the channel's `git` name, when the session brokers any git host. */
 	gitBroker: GitBroker | undefined;
-	/** The resolved GitHub credential, held in memory for the git broker only. */
+	/** The gh broker on the channel's `gh` name, when the session brokers github.com. */
+	ghBroker: GhBroker | undefined;
+	/** The resolved GitHub credential, held in memory for the git and gh brokers only. */
 	private githubToken: string | undefined;
 	/** Why the configured GitHub credential could not be resolved. */
 	private githubProblem: string | undefined;
@@ -733,6 +747,13 @@ export class SandboxSession {
 	private readonly caseInsensitive: boolean;
 	/** The macos openat addon directory, canonical, write-denied in every profile (`DenyContext.addonDir`). */
 	private readonly addonDir = canonicalPath(ADDON_DIR);
+	/** The `gh` shim directory, canonical, first on bash commands' PATH. */
+	private readonly ghShimDir = canonicalPath(GH_SHIM_DIR);
+	/**
+	 * The `gh` shim directory and every module the shim imports, as named and canonical, write-denied in every profile
+	 * and with no human lane (`DenyContext.ghShimPaths`).
+	 */
+	private readonly ghShimPaths = unique(GH_SHIM_PATHS.flatMap((path) => [posix.resolve(path), canonicalPath(path)]));
 	/** The macos command markers of every session, canonical, write-denied in every macos profile (`DenyContext.markers`). */
 	private readonly markers: string;
 	/**
@@ -861,18 +882,21 @@ export class SandboxSession {
 			validateWidening: (widen) => this.validateWidening(widen),
 			validateProtected: (paths) => this.validateProtected(paths),
 			profile: (kind, widen, signal) => this.profile(kind, widen, signal),
-			// The broker capability goes to bash commands only, never to the file worker, which has no use for it.
+			// The broker capability and the gh shim go to bash commands only, never to the file worker, which has no use for
+			// either.
 			env: (marker) =>
 				sandboxEnv(deps.env, {
 					envAllow: policy.envAllow,
 					paths: this.paths,
 					marker,
+					ghShimDir: this.ghShimDir,
 					...(this.channel
 						? {
 								broker: {
 									token: this.channel.token,
 									url: this.channel.url(),
 									...(this.gitBroker ? { git: { url: this.channel.url("git"), hosts: this.brokeredGitHosts } } : {}),
+									...(this.ghBroker ? { gh: { url: `${this.channel.url("gh")}${GH_ROUTE}` } } : {}),
 								},
 							}
 						: {}),
@@ -1252,6 +1276,7 @@ export class SandboxSession {
 			sandbox: this.paths,
 			gitDirs: this.gitDirs,
 			addonDir: this.addonDir,
+			ghShimPaths: this.ghShimPaths,
 			markers: this.markers,
 			pythonTree: this.python && "tree" in this.python ? this.python.tree : undefined,
 			scripts: unique([this.paths.scripts, canonicalPath(this.paths.scripts)]),
@@ -1313,12 +1338,15 @@ export class SandboxSession {
 			trustCa(ca.certPem, deps.trust);
 			const problems = await this.prepareGitBroker();
 			if (problems.length > 0) return problems;
-			const gitBroker = this.gitBroker;
+			const { gitBroker, ghBroker } = this;
 			const channel = new BrokerChannel({
 				ca,
 				now,
 				onRefused: (refusal) => deps.audit("broker_refused", { ...refusal }),
-				...(gitBroker ? { handlers: { git: gitBroker.handle } } : {}),
+				handlers: {
+					...(gitBroker ? { git: gitBroker.handle } : {}),
+					...(ghBroker ? { gh: ghBroker.handle } : {}),
+				},
 			});
 			await channel.start();
 			this.channel = channel;
@@ -1416,6 +1444,22 @@ export class SandboxSession {
 	}
 
 	/**
+	 * The GitHub credential for the gh broker: undefined when none is configured, once resolved otherwise. Rejects with
+	 * ikeda's own words when the configured credential could not be resolved, so no gh request goes out without it.
+	 */
+	private async githubTokenForGh(signal: AbortSignal): Promise<string | undefined> {
+		if (!this.deps.policy.github) return undefined;
+		await untilAborted(this.githubResolution ?? Promise.resolve(), signal);
+		const token = this.githubToken;
+		if (token === undefined)
+			throw new GhBrokerRefusal(
+				503,
+				"the GitHub credential configured in credentials.jsonc could not be resolved, so ikeda refuses every gh request: see /ikeda doctor",
+			);
+		return token;
+	}
+
+	/**
 	 * The values the audit log drops wherever they appear: the resolved GitHub credential, and its base64 form inside
 	 * the git broker's `Authorization: Basic` header (`githubBasicCredential`).
 	 */
@@ -1443,7 +1487,9 @@ export class SandboxSession {
 	 * Builds the git broker when the session brokers any git host: the policy's `network.gitHosts`, and `github.com`
 	 * when a GitHub credential is configured. Only `github.com` gets the credential and the REST facts. A configured
 	 * credential is resolved later (`resolveInBackground`), and every github.com request waits for it and is refused
-	 * when it could not be resolved, never sent without it. Returns every problem found.
+	 * when it could not be resolved, never sent without it. When `github.com` is brokered, the gh broker
+	 * (`prepareGhBroker`) is built too, sharing the tree, the facts, the credential, and the network policy. Returns
+	 * every problem found.
 	 */
 	private async prepareGitBroker(): Promise<string[]> {
 		const { deps } = this;
@@ -1482,6 +1528,7 @@ export class SandboxSession {
 			),
 		);
 		const tree = this.tree;
+		if (this.githubFacts) this.ghBroker = this.prepareGhBroker(network, this.githubFacts);
 		this.trustedGit = git;
 		this.brokeredGitHosts = hosts;
 		this.gitBroker = new GitBroker({
@@ -1501,6 +1548,32 @@ export class SandboxSession {
 			launchVisibilitySeeded: (signal) => untilAborted(this.launchVisibilitySeeding ?? Promise.resolve(), signal),
 		});
 		return [];
+	}
+
+	/**
+	 * The gh broker (`broker/gh.ts`) for github.com: the session tree's private-data flag (true until the launch
+	 * visibility is recorded) and read budget, the GitHub credential once resolved, the policy's `ci.paths`, and the pi
+	 * wiring's human and judge.
+	 */
+	private prepareGhBroker(network: UpstreamNetwork, facts: GithubFacts): GhBroker {
+		const { deps } = this;
+		const tree = this.tree;
+		return new GhBroker({
+			...(deps.githubApiBase === undefined ? {} : { apiBase: deps.githubApiBase }),
+			network,
+			facts,
+			credential: (signal) => this.githubTokenForGh(signal),
+			tree: {
+				set: (key, value) => tree.set(key, value),
+				privateData: () => this.treeReadPrivate(),
+				chargeIfWithin: treeStoreOf(tree).chargeIfWithin,
+			},
+			review: deps.ghReview ?? REFUSING_GH_REVIEW,
+			isChild: deps.isChild ?? false,
+			extraCiPaths: () => deps.policy.ciPaths ?? [],
+			audit: deps.audit,
+			launchVisibilitySeeded: (signal) => untilAborted(this.launchVisibilitySeeding ?? Promise.resolve(), signal),
+		});
 	}
 
 	/**
@@ -1666,6 +1739,7 @@ export class SandboxSession {
 			secrets: index.secrets,
 			sandbox: this.paths,
 			addonDir: this.addonDir,
+			ghShimPaths: this.ghShimPaths,
 			markers: this.markers,
 			pythonTree: this.python && "tree" in this.python ? this.python.tree : undefined,
 			gitDirs: unique([...this.gitDirs, ...index.gitDirs]),

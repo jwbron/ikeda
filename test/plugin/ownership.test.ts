@@ -1,7 +1,7 @@
 // P2c's pi wiring over a fake backend (docs/plan.md P2c, G-2c.1): another extension's `read` or `powershell` closes the
 // session, an undeclared tool is refused and a `local` one passes, and the session starts the broker channel and the
 // tree service and hands bash commands the broker variables.
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { caCertPath, caKeyPath } from "../../src/broker/ca.ts";
 import type { CommandRunResult } from "../../src/broker/credentials.ts";
+import { GH_SHIM_DIR } from "../../src/broker/gh.ts";
 import { githubBasicCredential } from "../../src/broker/git.ts";
 import type { SandboxSession } from "../../src/sandbox/session.ts";
 import { fakeSandbox } from "./fake-sandbox.ts";
@@ -209,6 +210,49 @@ describe("the broker channel and tree service at session start", () => {
 		const [result] = toolResults(h.session);
 		expect(result?.text).toContain(`url=https://channel.ikeda.internal:${channel?.port}`);
 	});
+
+	it(
+		"give bash commands the gh shim first on PATH, and the gh broker's URL once github.com is brokered",
+		conformance,
+		async () => {
+			const shim = realpathSync(GH_SHIM_DIR);
+			const probe =
+				'echo "gh=$IKEDA_GH_BROKER_URL"; echo "first=$(printf %s "$PATH" | cut -d: -f1)"; echo "found=$(command -v gh)"';
+			const responses = () => [
+				fauxAssistantMessage([fauxToolCall("bash", { command: probe }, { id: "b1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage(fauxText("done")),
+			];
+			const pat: CommandRunResult = {
+				exitCode: 0,
+				signal: null,
+				stdout: Buffer.from("github_pat_ikedaShimFixture0123456789\n"),
+				timedOut: false,
+				truncated: false,
+			};
+			const brokered = await start({
+				sandbox: fakeSandbox({ over: { credentialRunner: { run: async () => pat } } }).sandbox,
+				homeFiles: {
+					".config/ikeda/credentials.jsonc": JSON.stringify({ github: { source: { command: "/usr/bin/true" } } }),
+				},
+				responses: responses(),
+			});
+			const session = brokered.runtime.sandbox();
+			expect(session?.ghBroker).toBeDefined();
+			await brokered.session.prompt("run");
+			const [withGh] = toolResults(brokered.session);
+			expect(withGh?.text).toContain(`gh=https://gh.ikeda.internal:${session?.channel?.port}/gh`);
+			expect(withGh?.text).toContain(`first=${shim}\n`);
+			expect(withGh?.text).toContain(`found=${join(shim, "gh")}`);
+			await brokered.dispose();
+			// Without github.com brokered there is no gh broker, and `gh` is still the shim, which says so.
+			const plain = await start({ sandbox: fakeSandbox().sandbox, responses: responses() });
+			expect(plain.runtime.sandbox()?.ghBroker).toBeUndefined();
+			await plain.session.prompt("run");
+			const [withoutGh] = toolResults(plain.session);
+			expect(withoutGh?.text).toContain("gh=\n");
+			expect(withoutGh?.text).toContain(`found=${join(shim, "gh")}`);
+		},
+	);
 
 	it("keep the broker token out of the audit log, wherever it appears", conformance, async () => {
 		const { sandbox } = fakeSandbox();

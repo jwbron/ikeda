@@ -154,6 +154,25 @@ describe("/ikeda", () => {
 		expect(report).toMatch(/alias line: alias pi='.*launcher\/ikeda-pi\.sh'/);
 	});
 
+	it("doctor says configured apis[] brokers are deferred to after v0 and their file sources stay denied", async () => {
+		const credentials = {
+			apis: [
+				{
+					name: "linear",
+					base: "https://api.linear.app",
+					header: "Authorization",
+					format: "{token}",
+					source: { file: "/h/.secrets/linear" },
+				},
+			],
+		};
+		const h = await start({ homeFiles: { ".config/ikeda/credentials.jsonc": JSON.stringify(credentials) } });
+		await h.session.prompt("/ikeda doctor");
+		const [report] = h.ui.notices;
+		expect(report).toContain("api brokers: 1 configured in credentials.jsonc (linear), none served");
+		expect(report).toContain("deferred to after v0");
+	});
+
 	it("mode shows and changes the mode, and the change is audited", async () => {
 		const h = await start({ homeFiles: { ".config/ikeda/policy.jsonc": '{ "mode": "strict" }' } });
 		await h.session.prompt("/ikeda mode");

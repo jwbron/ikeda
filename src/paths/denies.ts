@@ -15,8 +15,8 @@
 // scan catches a new protected file instead.
 //
 // Also: other sessions' directories (read), the configuration inside the shared toolchain caches (`CACHE_CONFIG`),
-// ikeda's macos openat addon directory (write, `fs/macos-openat.ts`), the macos command markers (write, on macos in
-// every profile, `sandbox/macos-reaper.ts`), the macos host python3's runtime tree (write, the same way), and every git
+// ikeda's `gh` shim directory and the modules it imports (write, in every profile whenever they exist, `broker/gh.ts`), its macos openat addon directory (write, `fs/macos-openat.ts`),
+// the macos command markers (write, on macos in every profile, `sandbox/macos-reaper.ts`), the macos host python3's runtime tree (write, the same way), and every git
 // directory's hooks (absent included), which srt used to deny at its anchor (`sandbox/prewrap.ts`). From P3a each repository's `config` is
 // writable by foreground commands, whose changes the post-command scan checks against `git/config-allow.ts`, and
 // `gitConfigs` lists them for the background profile, which keeps them read-only (`sandbox/profiles.ts`).
@@ -65,6 +65,14 @@ export interface DenyContext {
 	 * is the writable project, and no widening can reach it.
 	 */
 	addonDir: string;
+	/**
+	 * ikeda's `gh` shim directory (`src/broker/shim`, first on every bash command's PATH) and every module the shim
+	 * imports (`src/git/config-allow.ts`), as named and canonical (`broker/gh.ts` `GH_SHIM_PATHS`). Write list entries,
+	 * so no widening can reach them, and write-denied in every profile whenever they exist, whatever the writable roots
+	 * are, like `scripts`: no sandboxed process can change the code the shim runs when the ikeda checkout itself is the
+	 * writable project, or when a writable root names the `gh` executable itself.
+	 */
+	ghShimPaths: readonly string[];
 	/**
 	 * ikeda's macos command marker directory for every session (`SandboxPaths.markers`, canonical), whose files the
 	 * host's reaper finds each command's processes by (`sandbox/macos-reaper.ts`). A write-list entry everywhere, and
@@ -151,6 +159,7 @@ export function computeDenies(ctx: DenyContext): Denies {
 		...homeWriteLane(ctx.lists),
 		...homeWriteNoLane(ctx.lists, ctx.credentialFiles),
 		ctx.addonDir,
+		...ctx.ghShimPaths,
 		ctx.markers,
 		...(ctx.pythonTree ? [ctx.pythonTree] : []),
 		...policyWrite,
@@ -174,6 +183,7 @@ export function computeDenies(ctx: DenyContext): Denies {
 		// A Seatbelt deny leaves no placeholder, so on macos the markers and the host python3 are denied wherever they are.
 		...(darwin ? [ctx.markers, ...(ctx.pythonTree ? [ctx.pythonTree] : [])] : []),
 		...ctx.scripts.filter((path) => ctx.exists(path)),
+		...ctx.ghShimPaths.filter((path) => ctx.exists(path)),
 	]);
 	const gitConfigs = unique([...ctx.index.gitConfigs, ...gitDirs.map((dir) => posix.join(dir, "config"))]).filter(
 		(path) => underWritable(path) && ctx.exists(path),

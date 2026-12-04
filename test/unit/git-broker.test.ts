@@ -7,8 +7,8 @@ import { decodeBody, githubGitAuthorization, outboundPrelude, parseGitBrokerPath
 import { createGithubFacts, type FetchLike, repoVisibility } from "../../src/broker/github-facts.ts";
 import { parseReceivePackPrelude } from "../../src/broker/pktline.ts";
 import { sandboxPaths } from "../../src/paths/lists.ts";
-import { githubCredentialReport, PUSH_CI_WARNING } from "../../src/pi/commands.ts";
-import { judgedPush } from "../../src/pi/git-review.ts";
+import { deferredApisReport, githubCredentialReport, PUSH_CI_WARNING } from "../../src/pi/commands.ts";
+import { judgedGhWrite, judgedPush } from "../../src/pi/git-review.ts";
 import { allowedNames, gitBrokerConfig, gitConfigEnv, sandboxEnv } from "../../src/sandbox/bash.ts";
 import { parseRemote } from "../../src/sandbox/session.ts";
 import { checkMirrorName } from "../../src/scan/git-broker-worker.ts";
@@ -309,5 +309,41 @@ describe("judgedPush", () => {
 			changedPaths: ["src/a.ts"],
 		});
 		expect(request.target.paths).toEqual(["src/a.ts"]);
+	});
+});
+
+describe("judgedGhWrite", () => {
+	it("is an off-machine write of the gh operation with the target's visibility and its body", () => {
+		const request = judgedGhWrite({
+			op: "pr create",
+			targetRepo: "o/r",
+			method: "POST",
+			path: "/repos/o/r/pulls",
+			body: { title: "t", head: "feat", base: "main" },
+			targetVisibility: "internal",
+			treeReadPrivate: false,
+			offMachineWrite: true,
+		});
+		expect(request.offMachineWrite).toBe(true);
+		expect(request.targetVisibility).toBe("private");
+		expect(request.action.tool).toBe("gh_write");
+		expect(request.action.command).toBe("gh pr create");
+		expect(request.action.arguments).toEqual({
+			repository: "o/r",
+			method: "POST",
+			path: "/repos/o/r/pulls",
+			body: { title: "t", head: "feat", base: "main" },
+		});
+	});
+});
+
+describe("deferredApisReport", () => {
+	it("says nothing without apis, and names each configured one as not served in v0", () => {
+		expect(deferredApisReport([])).toEqual([]);
+		const [line, ...rest] = deferredApisReport([{ name: "linear" }, { name: "sentry" }]);
+		expect(rest).toEqual([]);
+		expect(line).toContain("2 configured in credentials.jsonc (linear, sentry), none served");
+		expect(line).toContain("deferred to after v0");
+		expect(line).toContain("read-denied and write-denied");
 	});
 });

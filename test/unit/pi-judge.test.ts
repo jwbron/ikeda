@@ -6,6 +6,7 @@
 // signal and a finite timeout, and one that times out, aborts, or fails denies.
 import { describe, expect, it } from "vitest";
 import { JudgeEngine } from "../../src/judge/judge.ts";
+import { ghWriteReview } from "../../src/pi/git-review.ts";
 import {
 	DIALOG_TIMEOUT_MS,
 	ESCALATION_CHOICES,
@@ -307,6 +308,59 @@ describe("the gate's dialogs", () => {
 		await strict.decide(binary, ctx);
 		expect(messages[0]).toContain("Body 1 of 1 (base64, not UTF-8 text)");
 	});
+
+	it("names a private-to-public dialog a write, which covers a push and a gh write", conformance, async () => {
+		const titles: string[] = [];
+		const ctx = ctxWith({
+			confirm: async (title: string) => {
+				titles.push(title);
+				return false;
+			},
+		});
+		await gate().judgeGate.human("private-to-public", REQUEST, ctx);
+		expect(titles).toEqual(["ikeda: allow this write to a public repository, after this session read private data?"]);
+	});
+
+	it(
+		"gives a gh write's allow a freshness check that goes stale with a mode change or the session's close",
+		conformance,
+		async () => {
+			let modeGen = 0;
+			let closed = false;
+			const allowing = new JudgeEngine({
+				callModel: async () => ({ stopReason: "stop", text: '{"decision":"allow","reason":"ok"}' }),
+				now: Date.now,
+				hash: sha256Hex,
+			});
+			const { judgeGate } = gate({ engine: allowing, modeGen: () => modeGen, closed: () => closed });
+			const review = ghWriteReview({
+				gate: () => judgeGate,
+				ctx: () => ctxWith({}),
+				timeoutMs: () => 1000,
+			});
+			const write = {
+				op: "issue comment",
+				targetRepo: "o/r",
+				method: "POST",
+				path: "/repos/o/r/issues/1/comments",
+				body: { body: "hi" },
+				targetVisibility: "public",
+				treeReadPrivate: false,
+				offMachineWrite: true,
+			} as const;
+			const verdict = await review.judge(write);
+			if (!verdict.allowed) throw new Error(`the judge denied: ${verdict.reason}`);
+			expect(verdict.isFresh()).toBeUndefined();
+			modeGen = 1;
+			expect(verdict.isFresh()).toMatch(/the mode changed/);
+
+			const again = await review.judge(write);
+			if (!again.allowed) throw new Error(`the judge denied: ${again.reason}`);
+			expect(again.isFresh()).toBeUndefined();
+			closed = true;
+			expect(again.isFresh()).toMatch(/the session closed/);
+		},
+	);
 
 	it("acknowledges the tree's watermark once the human answers an escalation", async () => {
 		const { judgeGate, acknowledged } = gate();

@@ -47,6 +47,8 @@ interface Harness {
 	answers: { confirm: boolean; judge: boolean };
 	/** While set, runs while the judge judges, as a change during the review would. */
 	duringJudge: { run: (() => void) | undefined };
+	/** What the judge's allow answers when the broker asks whether it still holds (`GhWriteVerdict` `isFresh`). */
+	stale: { reason: string | undefined };
 	audits: { kind: string; data: unknown }[];
 	lookups: string[];
 	deniedDomains: string[];
@@ -111,6 +113,7 @@ beforeEach(async () => {
 	const judged: GhJudgedWrite[] = [];
 	const answers = { confirm: true, judge: true };
 	const duringJudge: Harness["duringJudge"] = { run: undefined };
+	const stale: Harness["stale"] = { reason: undefined };
 	const audits: Harness["audits"] = [];
 	const lookups: string[] = [];
 	const deniedDomains: string[] = [];
@@ -146,7 +149,9 @@ beforeEach(async () => {
 				judge: async (write) => {
 					judged.push(write);
 					duringJudge.run?.();
-					return answers.judge ? { allowed: true, reason: "ok" } : { allowed: false, reason: "the judge denied it" };
+					return answers.judge
+						? { allowed: true, reason: "ok", isFresh: () => stale.reason }
+						: { allowed: false, reason: "the judge denied it" };
 				},
 			},
 			isChild: false,
@@ -173,6 +178,7 @@ beforeEach(async () => {
 		judged,
 		answers,
 		duringJudge,
+		stale,
 		audits,
 		lookups,
 		deniedDomains,
@@ -666,6 +672,28 @@ describe("gh broker writes", () => {
 		expect(String(read.json.error)).toMatch(/read private data while/);
 		expect(upstreamCalls("POST")).toHaveLength(0);
 	});
+
+	it(
+		"an allow that went stale during the last lookups (a mode change) sends nothing upstream",
+		conformance,
+		async () => {
+			let judgedOnce = false;
+			h.duringJudge.run = () => {
+				judgedOnce = true;
+			};
+			// The repository is read again after the judge's allow, and the mode changes during that last lookup.
+			h.route("GET", /^\/repos\/pub\/repo$/, () => {
+				if (judgedOnce) h.stale.reason = "the mode changed while this action was being decided";
+				return undefined;
+			});
+			const refused = await gh(["issue", "comment", "1", "-b", "x"], { owner: "pub", repo: "repo" });
+			expect(refused.status).toBe(403);
+			expect(String(refused.json.error)).toMatch(/the mode changed while this action was being decided/);
+			expect(h.judged).toHaveLength(1);
+			expect(h.audits.map((audit) => audit.kind)).toContain("gh_write_stale");
+			expect(upstreamCalls("POST")).toHaveLength(0);
+		},
+	);
 
 	it("a write waits for launch visibility, and is refused when it could not be recorded", conformance, async () => {
 		await h.restart({ launchVisibilitySeeded: async () => Promise.reject(new Error("no facts")) });
