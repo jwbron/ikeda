@@ -6,7 +6,8 @@
 // marker) and holds its srt cleanup count for its life. Its count goes back once, after its processes are killed, and
 // is held for good when a kill fails (G-0.9). A worker that exits, breaks the protocol, or stops answering pings (a
 // blocked system call wedges its event loop) is killed and counts as a crash. The first crash restarts it, and the
-// second closes the session. There is no fallback to pi's own tools, which would run on the host.
+// second closes the session. There is no fallback to pi's own tools, which would run on the host. The session's worker
+// starts and restarts holding the widening exclusivity lock shared (P4), so none begins while a widened command runs.
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,7 @@ import {
 	NO_MARKER_READS,
 	type WrapRelease,
 } from "../sandbox/cleanup.ts";
+import type { ExclusivityLock } from "../sandbox/escalate.ts";
 import { type Profile, withMarkerReads } from "../sandbox/profiles.ts";
 import type { SandboxBackend } from "../sandbox/srt.ts";
 import {
@@ -61,6 +63,12 @@ export interface FileWorkerDeps {
 	/** Test mode: pause points. Never in production. */
 	test?: boolean;
 	script?: string;
+	/**
+	 * The widening exclusivity lock (`sandbox/escalate.ts`), held shared from a start's wrap to its ready message, so no
+	 * start or restart begins while a widened command runs. A one-off widened worker, started inside an exclusive hold,
+	 * has none.
+	 */
+	lock?: ExclusivityLock;
 }
 
 /** The error a call gets when the worker refused or failed, worded as pi's own tool would word it where it can. */
@@ -156,18 +164,26 @@ export class FileWorker {
 		this.pingTimer.unref();
 	}
 
-	/** Runs one tool call in the worker. Rejects with the worker's error text, or when the worker is gone. */
+	/**
+	 * Runs one tool call in the worker. Rejects with the worker's error text, or when the worker is gone. `beforeSend`
+	 * runs once the worker is there, synchronously just before the request is written to it, and a throw from it refuses
+	 * the call with nothing sent.
+	 */
 	async call(
 		tool: ToolName,
 		params: Record<string, unknown>,
 		cwd: string,
 		options: CallOptions = {},
+		beforeSend?: () => void,
 	): Promise<unknown> {
 		if (this.closed || !this.current) throw new Error(FILES_CLOSED);
 		options.signal?.throwIfAborted();
 		const instance = await this.current;
 		if (this.closed) throw new Error(FILES_CLOSED);
 		if (instance.exited) throw new Error(WORKER_GONE);
+		// The wait for the worker (a restart queued behind a widening) may outlast the call: nothing is sent once it aborted.
+		options.signal?.throwIfAborted();
+		beforeSend?.();
 		const id = this.nextId++;
 		return new Promise<unknown>((resolve, reject) => {
 			const onAbort = () => this.write(instance, { type: "cancel", id });
@@ -307,7 +323,13 @@ export class FileWorker {
 		this.write(live, { type: "ping", seq: ++this.pingSeq });
 	}
 
-	private async spawnInstance(): Promise<Instance> {
+	private spawnInstance(): Promise<Instance> {
+		const { lock } = this.deps;
+		// A call waiting for this start may hold the lock shared, so the start joins an active shared hold (`sharedJoining`).
+		return lock ? lock.sharedJoining(() => this.spawnUnlocked()) : this.spawnUnlocked();
+	}
+
+	private async spawnUnlocked(): Promise<Instance> {
 		const { deps } = this;
 		const instance = new Instance(randomBytes(16).toString("hex"));
 		const id = `file-worker-${randomBytes(4).toString("hex")}`;

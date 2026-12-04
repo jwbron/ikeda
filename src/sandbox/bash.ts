@@ -23,6 +23,12 @@
 // same checked paths go to the scan and to its profile, which refuses them when they no longer pass. A background
 // command runs between scans, so its profile denies every repository's `.git/config` as it is at its wrap
 // (`SandboxSession.profile`).
+//
+// The widening exclusivity lock (P4, `sandbox/escalate.ts`): a widened command holds it alone from before its checks to
+// after its review, and every other command holds it shared, so no other command starts while a widened one runs. A
+// widened command may also carry a preflight (its allow still fresh, and a named script's and its pinned copy's hashes
+// unchanged), run holding the lock, after its wrap and just before the command is handed to the shell, which refuses the
+// command when it throws.
 
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
@@ -33,6 +39,7 @@ import type { SandboxPaths } from "../paths/lists.ts";
 import type { ScanReport } from "../scan/scan.ts";
 import { isSecretName } from "../startup/secret-names.ts";
 import { type CleanupLedger, type KillRecord, MARKER_NAME, type MarkerReads, NO_MARKER_READS } from "./cleanup.ts";
+import type { ExclusivityLock } from "./escalate.ts";
 import { type Profile, ProfileError, type ProfileKind, profileHash, withMarkerReads } from "./profiles.ts";
 import type { SandboxBackend } from "./srt.ts";
 
@@ -222,6 +229,8 @@ export interface RunnerDeps {
 	scan?: CommandScan;
 	/** Whether a command's working directory is a directory, checked just before it is handed over. Default: node's stat. */
 	isDirectory?: (path: string) => boolean;
+	/** The widening exclusivity lock: widened commands hold it alone, every other command shared. */
+	lock?: ExclusivityLock;
 }
 
 const nodeIsDirectory = (path: string): boolean => {
@@ -274,11 +283,17 @@ export class SandboxRunner {
 		while (this.unfinished.size > 0) await Promise.all([...this.unfinished]);
 	}
 
-	private refuseIfClosed(): void {
+	/** Throws once the runner was closed, as the session's close does: nothing sandboxed starts after it. */
+	refuseIfClosed(): void {
 		if (this.closed) throw new Error(CLOSED_MESSAGE);
 	}
 
-	/** Runs one command in a fresh wrap. `id` is the tool call id, or a generated one for `!` commands. */
+	/**
+	 * Runs one command in a fresh wrap. `id` is the tool call id, or a generated one for `!` commands. A widened command
+	 * holds the exclusivity lock alone, any other shared, each for `id`, so a call nested in one holding the lock shared
+	 * joins that hold, or for a widened command is refused at once (`ExclusivityLock`). `preflight` runs after the wrap,
+	 * just before the command is handed to the shell, and refuses the command when it throws.
+	 */
 	async exec(
 		id: string,
 		command: string,
@@ -286,6 +301,30 @@ export class SandboxRunner {
 		options: ExecOptions,
 		kind: ProfileKind = "narrow",
 		widen?: readonly string[],
+		preflight?: () => void,
+	): Promise<{ exitCode: number | null }> {
+		this.refuseIfClosed();
+		const lock = this.deps.lock;
+		const run = () => this.run(id, command, cwd, options, kind, widen, preflight);
+		if (!lock) return run();
+		try {
+			return await (kind === "widened"
+				? lock.exclusive(run, options.signal, id)
+				: lock.shared(run, options.signal, id));
+		} catch (error) {
+			if (this.closed && isAbort(error, options.signal)) throw new Error(CLOSED_MESSAGE);
+			throw error;
+		}
+	}
+
+	private async run(
+		id: string,
+		command: string,
+		cwd: string,
+		options: ExecOptions,
+		kind: ProfileKind,
+		widen: readonly string[] | undefined,
+		preflight: (() => void) | undefined,
 	): Promise<{ exitCode: number | null }> {
 		const { deps } = this;
 		this.refuseIfClosed();
@@ -396,6 +435,7 @@ export class SandboxRunner {
 			// A working directory found missing here is a command that never launched. One that goes missing after this
 			// check makes pi's exec throw before its spawn too, but the runner cannot tell that from a later failure.
 			if (!(deps.isDirectory ?? nodeIsDirectory)(cwd)) throw new Error(missingCwdMessage(cwd));
+			preflight?.();
 			record = { toolCallId: id, profileHash: profileHash(profile), kind, srtSet: deps.srtSetNames(wrapped) };
 			this.records.set(id, record);
 			marker = commandMarker;

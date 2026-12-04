@@ -3,8 +3,8 @@
 // one verdict. A thrown error, a timeout, an abort, a stop reason other than "stop", or text that is not one verdict
 // makes the judge unavailable for that call, which denies with a retry reason and is never cached. So does a verdict
 // that arrives when the deadline or the caller has already aborted, an action that is not bounded plain JSON (prompt.ts
-// `boundUntrustedJson`), and a verdict that comes back after a new user message, since it judged against authority
-// that has since changed.
+// `boundUntrustedJson`), and a verdict that comes back after a new user message or a mode change, since it judged
+// against authority or a mode that has since changed: it never enters the cache or grants a path.
 //
 // Circuit breaker: 5 consecutive failures open it for 60 s and set the status to `degraded`. While open, every call
 // denies at once without a model call, cached verdicts and path grants included. After 60 s one call probes the model
@@ -12,8 +12,9 @@
 // another 60 s. Each opening starts a new breaker generation, and only a call admitted in the current generation moves
 // the breaker, so a call already in flight when it opened cannot close it or extend it. `escalation()` reports when the
 // human should be asked: after `escalateAfter.consecutive` model denials in a row, after `escalateAfter.session` model
-// denials in this process (the caller adds them to the session tree's count), or after `escalateAfter.degradedMinutes`
-// of `degraded`. Unavailable denials never count toward escalation. A threshold of 0 escalates at once, the stricter
+// denials in the session tree since the human last answered an escalation (`sessionDenials`, which the caller reads from
+// the tree's count and its acknowledged watermark, and this process's own count without one), or after
+// `escalateAfter.degradedMinutes` of `degraded`. Unavailable denials never count toward escalation. A threshold of 0 escalates at once, the stricter
 // reading.
 //
 // Pure: the model call, the clock, the hash, and the deadline timer are injected. The pi adapter calls
@@ -60,6 +61,11 @@ export interface JudgeEngineOptions {
 	/** Cancels a deadline once the model call settles. Defaults to `clearTimeout`. */
 	clearTimer?: (timer: unknown) => void;
 	escalateAfter?: Partial<EscalateAfter>;
+	/**
+	 * The model denials in the whole session tree since the human last answered an escalation, which
+	 * `escalateAfter.session` is compared with. Undefined (or no function) falls back to this engine's own count.
+	 */
+	sessionDenials?: () => number | undefined;
 }
 
 export interface JudgeRequest {
@@ -135,6 +141,7 @@ export class JudgeEngine {
 	readonly #setTimer: (onDeadline: () => void, ms: number) => unknown;
 	readonly #clearTimer: (timer: unknown) => void;
 	readonly #escalateAfter: EscalateAfter;
+	readonly #treeDenials: (() => number | undefined) | undefined;
 	readonly #cache: JudgeCache;
 	#status: JudgeStatus = "active";
 	#degradedSince: number | undefined;
@@ -143,8 +150,8 @@ export class JudgeEngine {
 	#probing = false;
 	/** Starts again at each opening of the breaker. Only a call admitted in the current generation moves the breaker. */
 	#breakerGen = 0;
-	/** Counts user messages. A verdict asked for under an earlier one is stale. */
-	#userMessageGen = 0;
+	/** Counts user messages and mode changes. A verdict asked for under an earlier one is stale. */
+	#verdictGen = 0;
 	#consecutiveDenials = 0;
 	#sessionDenials = 0;
 
@@ -156,12 +163,13 @@ export class JudgeEngine {
 		this.#clearTimer =
 			options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout> | undefined));
 		this.#escalateAfter = { ...DEFAULT_ESCALATE_AFTER, ...options.escalateAfter };
+		this.#treeDenials = options.sessionDenials;
 		this.#cache = new JudgeCache(options.hash);
 	}
 
 	/** Judges one action. Never throws for a model failure or an unjudgeable action: those are unavailable denies. */
 	async judge(request: JudgeRequest, signal?: AbortSignal): Promise<JudgeDecision> {
-		const userMessageGen = this.#userMessageGen;
+		const verdictGen = this.#verdictGen;
 		if (signal?.aborted) return this.#unavailable("the call was aborted before the judge was asked");
 		let input: JudgeInput;
 		let prompt: JudgePrompt;
@@ -210,8 +218,8 @@ export class JudgeEngine {
 			else this.#succeeded();
 		}
 		if (outcome.source === "unavailable") return this.#unavailable(outcome.reason);
-		if (userMessageGen !== this.#userMessageGen)
-			return this.#unavailable("a new user message arrived while the judge was deciding");
+		if (verdictGen !== this.#verdictGen)
+			return this.#unavailable("a new user message or a mode change arrived while the judge was deciding");
 		this.#cache.remember(action, facts, outcome);
 		if (outcome.verdict.decision === "allow") this.#cache.grantPaths(paths, facts);
 		return this.#decided(outcome, "model");
@@ -291,13 +299,16 @@ export class JudgeEngine {
 	escalation(): EscalationReason | undefined {
 		const after = this.#escalateAfter;
 		if (this.#consecutiveDenials >= after.consecutive) return "consecutive";
-		if (this.#sessionDenials >= after.session) return "session";
+		if ((this.#treeDenials?.() ?? this.#sessionDenials) >= after.session) return "session";
 		if (this.#degradedSince !== undefined && this.#now() - this.#degradedSince >= after.degradedMinutes * 60_000)
 			return "degraded";
 		return undefined;
 	}
 
-	/** After the human chose to continue: the denial counts start again, and so does the degraded clock. */
+	/**
+	 * After the human answered an escalation: this engine's denial counts start again, and so does the degraded clock.
+	 * The caller moves the tree's acknowledged watermark (`sessionDenials`) itself.
+	 */
 	acknowledgeEscalation(): void {
 		this.#consecutiveDenials = 0;
 		this.#sessionDenials = 0;
@@ -306,8 +317,16 @@ export class JudgeEngine {
 
 	/** On each new user message: drops cached allows, path grants, and model denies, and makes calls in flight stale. */
 	clearOnUserMessage(): void {
-		this.#userMessageGen++;
+		this.#verdictGen++;
 		this.#cache.clearOnUserMessage();
+	}
+
+	/**
+	 * On each mode change (`/ikeda mode`): makes calls in flight stale, so a verdict asked for in the old mode never
+	 * enters the cache or grants a path. The cache stays.
+	 */
+	invalidateGeneration(): void {
+		this.#verdictGen++;
 	}
 
 	get status(): JudgeStatus {

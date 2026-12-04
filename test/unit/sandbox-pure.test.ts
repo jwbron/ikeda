@@ -25,6 +25,7 @@ import {
 	narrowProfile,
 	type ProfileContext,
 	profileHash,
+	protectedProfile,
 	protectedWidening,
 	widenedProfile,
 	withMarkerReads,
@@ -69,6 +70,7 @@ const denyContext = (exists: (path: string) => boolean, over: Partial<DenyContex
 	addonDir: "/opt/ikeda/src/fs/addon",
 	markers: `${home}/.ikeda-sandbox/markers`,
 	pythonTree: undefined,
+	scripts: [`${home}/.ikeda-sandbox/scripts`],
 	...over,
 });
 
@@ -244,6 +246,39 @@ describe("deny lists", () => {
 		for (const widen of [tree, "/opt/homebrew", `${tree}/lib/python3.15`])
 			expect(() => widenedProfile(ctx, [widen])).toThrow(/write-list entry/);
 		expect(computeDenies(denyContext(() => false, { lists: darwinLists })).writeList).not.toContain(tree);
+	});
+
+	it("write-denies the pinned scripts directory, as named and canonical, in every profile, also under a trailing /** root", {
+		tags: ["conformance"],
+	}, () => {
+		const named = `${home}/.ikeda-sandbox/scripts`;
+		const canonical = "/data/u/.ikeda-sandbox/scripts";
+		// srt strips the trailing /** and makes the directory writable, which the raw path never lies in.
+		for (const writableRoots of [[`${home}/repo`], [`${home}/.ikeda-sandbox/**`], ["/data/u/.ikeda-sandbox/**"]]) {
+			const denies = computeDenies(denyContext(() => true, { writableRoots, scripts: [named, canonical] }));
+			const ctx: ProfileContext = {
+				home,
+				roots: writableRoots,
+				denyRead: denies.denyRead,
+				allowRead: denies.allowRead,
+				denyWrite: denies.denyWrite,
+				allowedDomains: [],
+				deniedDomains: [],
+				gitConfigs: [],
+				writeList: denies.writeList,
+				caseInsensitive: false,
+			};
+			for (const profile of [
+				narrowProfile(ctx),
+				backgroundProfile(ctx),
+				widenedProfile(ctx, [`${home}/elsewhere`]),
+				protectedProfile(ctx, [`${home}/.bashrc`]),
+			])
+				expect(profile.denyWrite).toEqual(expect.arrayContaining([named, canonical]));
+		}
+		// An absent directory gets no deny, so srt leaves no placeholder for it on linux.
+		const absent = computeDenies(denyContext(() => false, { scripts: [named, canonical] }));
+		expect(absent.denyWrite).not.toContain(named);
 	});
 
 	it("resolves the host python3 to its canonical executable and framework or prefix tree", () => {

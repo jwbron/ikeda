@@ -18,6 +18,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { AuditFs, Json } from "../audit/log.ts";
+import type { CallJudgeModel } from "../judge/judge.ts";
 import { piTmpRoot, stateDir } from "../paths/state.ts";
 import { credentialFileDenies, type Exists, type LoadedPolicy, type ReadText } from "../policy/load.ts";
 import { SandboxSession, type SandboxSessionDeps } from "../sandbox/session.ts";
@@ -74,6 +75,11 @@ export interface IkedaDeps extends StartupDeps {
 	isExecutable: (path: string) => boolean;
 	/** Builds the session's sandbox. Absent in tests that do not exercise it: the session closes "sandbox not built". */
 	sandbox?: SandboxFactory;
+	/**
+	 * The judge's model call. Absent on the host, where `src/pi/judge.ts` calls the policy's `judge.model` through pi's
+	 * model registry. Plugin tests pass a scripted judge (`test/fixtures/judge-stub.ts`), so no live model is called.
+	 */
+	judgeModel?: CallJudgeModel;
 	/** The process's SIGTERM, SIGINT, and SIGHUP handling (`signals.ts`). Absent in tests in memory, which must not exit the test process. */
 	signals?: SignalHost;
 }

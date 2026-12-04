@@ -1,5 +1,6 @@
 // The ownership gate's verdicts (docs/plan.md P2c `gate/ownership.ts`): a built-in name owned by anything but ikeda
-// closes, a tool ikeda does not own is refused unless declared, and until P4 and P5 only `local` passes.
+// closes, a tool ikeda does not own is refused unless declared, `local` passes, and every other class goes on to
+// `gate/toolcall.ts` (P4).
 import { describe, expect, it } from "vitest";
 import {
 	BUILTIN_TOOLS,
@@ -15,8 +16,8 @@ const isOwn = (path: string) => path === IKEDA;
 const tool = (name: string, path = IKEDA, source = "local"): ToolOwner => ({ name, sourceInfo: { path, source } });
 const ikedaTools = BUILTIN_TOOLS.map((name) => tool(name));
 
-const decide = (toolName: string, tools: ToolOwner[], declared: Record<string, unknown> = {}, mode = "auto" as const) =>
-	decideToolCall({ toolName, tools, isOwn, declared, mode });
+const decide = (toolName: string, tools: ToolOwner[], declared: Record<string, unknown> = {}) =>
+	decideToolCall({ toolName, tools, isOwn, declared });
 
 describe("built-in names", () => {
 	it("are all eight of pi 1.7.0's", () => {
@@ -65,21 +66,9 @@ describe("other tools", () => {
 		expect(decide("todo", tools, { todo: "local" })).toEqual({ action: "allow" });
 	});
 
-	it("are refused when declared readOnly, judged, or hostExec, until P4 and P5", conformance, () => {
-		for (const cls of ["readOnly", "judged", "hostExec"]) {
-			const verdict = decide("todo", tools, { todo: cls });
-			expect(verdict.action, cls).toBe("refuse");
-			expect(verdict).toMatchObject({ reason: expect.stringContaining(`declared ${cls}`) });
-		}
-	});
-
-	it("say that sandbox-only mode denies them", conformance, () => {
-		expect(
-			decideToolCall({ toolName: "todo", tools, isOwn, declared: { todo: "judged" }, mode: "sandbox-only" }),
-		).toMatchObject({
-			action: "refuse",
-			reason: expect.stringContaining("sandbox-only mode denies"),
-		});
+	it("go on to the class gate when declared readOnly, judged, or hostExec", conformance, () => {
+		for (const cls of ["readOnly", "judged", "hostExec"])
+			expect(decide("todo", tools, { todo: cls }), cls).toEqual({ action: "classed", toolClass: cls });
 	});
 
 	it("are refused when no such tool is registered", () => {

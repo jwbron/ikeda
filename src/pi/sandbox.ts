@@ -26,6 +26,17 @@
 // host through `scan/hostfs.ts`, and an allowed command runs once in the protected profile, with exactly the path set
 // the dialog showed writable, refused when that set no longer checks the same once the scan admitted it. Either way the post-command scan takes the result as its
 // copy, so the next command's review does not revert it.
+//
+// `sandbox_escalate` with `kind: "widen"` (P4, `sandbox/escalate.ts`): one command, or one named script with args, run
+// once with declared directories writable. The refusals that need no judge come first (`SandboxSession.planWiden`, a
+// script's read policy among them, before it is read), then the judge gate decides in the current mode (`pi/judge.ts`),
+// with the declared paths as the grant for a command and no grant for a script, and on allow the command runs in the widened profile, holding the exclusivity
+// lock alone. A script runs only as ikeda's `/bin/sh <pinned copy> <args>`, the pinned copy holding exactly the judged
+// bytes, and just before the command is handed to the shell the original's and the pinned copy's hashes are checked
+// again, and so is the allow, which a mode change or a close since the verdict makes stale.
+// The `!` widened rerun takes the same lock and size limit through the runner and `validateWidening` [ledger L-051].
+// A widening asked for from inside a tool call that holds the lock shared (a nested call, `ctx.executeTool`) is refused
+// before the judge, since it would wait for that call forever.
 
 import { isUtf8 } from "node:buffer";
 import { randomBytes } from "node:crypto";
@@ -42,7 +53,7 @@ import {
 	applyExactEdits,
 	dialogText,
 	LaneRefusal,
-	ProtectedEscalationSchema,
+	type ProtectedEscalationParams,
 	type ProtectedRequest,
 	protectedRequest,
 	quotedBlock,
@@ -51,10 +62,23 @@ import {
 import type { Json } from "../audit/log.ts";
 import { gitProtectedHint, refusalHint } from "../sandbox/bash.ts";
 import { type Denial, denialKind, denialNotice } from "../sandbox/denials.ts";
+import {
+	type EscalationParams,
+	EscalationSchema,
+	NestedExclusiveRefusal,
+	removePinnedScript,
+	type ScriptSnapshot,
+	scriptCommand,
+	verifyPinnedScript,
+	verifyScript,
+	type WidenRequest,
+	widenRequest,
+} from "../sandbox/escalate.ts";
 import { ProfileError } from "../sandbox/profiles.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
 import { formatScanReport, type ScanReport } from "../scan/scan.ts";
 import type { SessionState } from "../state/session.ts";
+import type { JudgeGate } from "./judge.ts";
 
 /** What the wiring needs from the runtime. */
 export interface SandboxRuntime {
@@ -65,6 +89,8 @@ export interface SandboxRuntime {
 	audit(kind: string, data: Record<string, Json>): void;
 	/** Shows the scan's reverts in the footer. */
 	noticeReverts(report: ScanReport): void;
+	/** The judge gate, once startup has finished. */
+	judge(): JudgeGate | undefined;
 }
 
 /** The hints for a finished command's output, each once, in order. */
@@ -181,7 +207,7 @@ export function registerSandboxTools(pi: ExtensionAPI, runtime: SandboxRuntime, 
 		},
 	});
 
-	registerProtectedEscalation(pi, runtime);
+	registerEscalation(pi, runtime);
 
 	pi.registerTool({
 		name: "powershell",
@@ -321,14 +347,17 @@ export const ESCALATE_TOOL = "sandbox_escalate";
 const laneRefusedText = (reason: string): string =>
 	`ikeda refused this change: ${reason}. No one can approve it from here. Report this to the human word for word and do not try to work around it.`;
 
-/** `sandbox_escalate` (P3b): the human lane for one write to a protected path, or one command that writes some. */
-function registerProtectedEscalation(pi: ExtensionAPI, runtime: SandboxRuntime): void {
+/**
+ * `sandbox_escalate`: the human lane for one write to a protected path, or one command that writes some (P3b,
+ * `kind: "protected"`), and one judged command with declared directories writable (P4, `kind: "widen"`).
+ */
+function registerEscalation(pi: ExtensionAPI, runtime: SandboxRuntime): void {
 	pi.registerTool({
 		name: ESCALATE_TOOL,
 		label: ESCALATE_TOOL,
 		description:
-			'Ask the human to approve one change to a protected path (agent and editor configuration such as AGENTS.md, .pi, .vscode, .husky, .envrc, and shell or tool startup files such as ~/.zshrc and ~/.gitconfig), which the sandbox refuses or reverts. kind is "protected". operation "write" (path, content) or "edit" (path, edits) changes one file, shown to the human as a diff. operation "bash" (command, paths) runs one command once with exactly those paths writable. Credential stores, ~/.ssh, pi\'s and ikeda\'s own directories, and git directories have no lane and are always refused. Without a human at the terminal every request is denied.',
-		parameters: ProtectedEscalationSchema,
+			'Ask for one action the sandbox refuses. kind "protected": ask the human to approve one change to a protected path (agent and editor configuration such as AGENTS.md, .pi, .vscode, .husky, .envrc, and shell or tool startup files such as ~/.zshrc and ~/.gitconfig), which the sandbox refuses or reverts. operation "write" (path, content) or "edit" (path, edits) changes one file, shown to the human as a diff. operation "bash" (command, paths) runs one command once with exactly those paths writable. Credential stores, ~/.ssh, pi\'s and ikeda\'s own directories, and git directories have no lane and are always refused. Without a human at the terminal every request is denied. kind "widen": run one command (command, reason, paths), or one script with /bin/sh (script, args, reason, paths, no command), once with the existing directories in paths writable, as the judge decides. / and the home directory, their ancestors, protected paths, and directories with over 50,000 entries are refused. A script must be readable under the read policy and at most 8,192 bytes, is judged on every request, is pinned by its sha256, runs from a read-only copy of exactly the judged bytes, and is refused if it changes. Request widening before running a command you know writes outside the allowed directories.',
+		parameters: EscalationSchema,
 		async execute(toolCallId, params, signal, _onUpdate, ctx) {
 			// Decide on a copy: another extension may hold the input object and change it later (F-0.1).
 			const args = structuredClone(params);
@@ -336,9 +365,18 @@ function registerProtectedEscalation(pi: ExtensionAPI, runtime: SandboxRuntime):
 			const state = runtime.state();
 			const session = runtime.sandbox();
 			if (state.status === "closed" || !session) throw new Error(refusedText(state));
+			if (args.kind === "widen") return widenCommand(session, runtime, args, toolCallId, signal, ctx);
+			if (args.operation === undefined) throw new Error("a protected escalation needs an operation");
+			if (args.script !== undefined || args.args !== undefined)
+				throw new Error("a protected escalation takes no script or args");
+			const { script: _script, args: _args, ...rest } = args;
 			let request: ProtectedRequest;
 			try {
-				request = protectedRequest(args, ctx.cwd, session.home);
+				request = protectedRequest(
+					{ ...rest, kind: "protected", operation: args.operation } as ProtectedEscalationParams,
+					ctx.cwd,
+					session.home,
+				);
 			} catch (error) {
 				if (!(error instanceof LaneRefusal)) throw error;
 				runtime.audit("protected_lane_refused", { tool: ESCALATE_TOOL, reason: error.message });
@@ -511,6 +549,108 @@ async function protectedBash(
 		throw new Error([failure ?? "the command did not run", ...(reverts ? [reverts] : [])].join("\n\n"));
 	if (!reverts) return result;
 	// A revert denies part of the command's change, so the result reads as an error.
+	const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+	throw new Error([text, reverts].join("\n\n"));
+}
+
+/** The text of a widening refused before the judge: the path can never be widened, so the agent must not try another. */
+const widenRefusedText = (reason: string): string =>
+	`ikeda refused this widening before asking the judge: ${reason}. Report this to the user word for word and do not try to work around it.`;
+
+/**
+ * One widened command (`kind: "widen"`): the checks that need no judge, then the judge gate, then one run in the widened
+ * profile with exactly the checked paths writable. A named script runs from its pinned copy, both hashes and the allow
+ * checked again just before the run, and the copy removed after it.
+ */
+async function widenCommand(
+	session: SandboxSession,
+	runtime: SandboxRuntime,
+	args: EscalationParams,
+	toolCallId: string,
+	signal: AbortSignal | undefined,
+	ctx: ExtensionToolContext,
+) {
+	let request: WidenRequest;
+	let paths: string[];
+	let script: ScriptSnapshot | undefined;
+	try {
+		// A widening asked for from inside a tool call holding the lock shared would wait for that call forever.
+		const holder = session.exclusivity.sharedHolder(toolCallId);
+		if (holder !== undefined) throw new NestedExclusiveRefusal(holder);
+		request = widenRequest(args, ctx.cwd, session.home);
+		({ paths, script } = await session.planWiden(request));
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (!(error instanceof ProfileError)) throw error;
+		runtime.audit("widen_refused", { tool: ESCALATE_TOOL, reason: message });
+		throw new Error(widenRefusedText(message));
+	}
+	const gate = runtime.judge();
+	if (!gate) throw new Error(refusedText(runtime.state()));
+	const decision = await gate.decide(
+		{
+			action: {
+				tool: ESCALATE_TOOL,
+				command: request.command,
+				paths,
+				reason: request.reason,
+				...(script ? { script: { path: script.path, sha256: script.sha256, content: script.content } } : {}),
+			},
+			offMachineWrite: false,
+			// A script's allow grants no path, and no path grant covers a script: the judge always reads the script, and
+			// only the exact action (its sha256 and args) is cached.
+			...(script ? {} : { grantPaths: paths }),
+			target: { command: request.command, paths },
+		},
+		ctx,
+		signal,
+	);
+	if (!decision.allowed) throw new Error(decision.reason);
+	if (runtime.sandbox() !== session) throw new Error(refusedText(runtime.state()));
+	const pinned = script ? session.pinScript(script) : undefined;
+	// Run holding the lock, just before the shell: the allow is still fresh, and a script and its pinned copy unchanged.
+	const preflight = () => {
+		const stale = gate.staleReason(decision);
+		if (stale !== undefined) throw new Error(stale);
+		if (script && pinned !== undefined) {
+			verifyScript(script);
+			verifyPinnedScript(pinned, script);
+		}
+	};
+	const command = script && pinned !== undefined ? scriptCommand(pinned, request.args) : request.command;
+	const perCall = createBashToolDefinition(ctx.cwd, {
+		exposeSessionEnvironment: false,
+		operations: {
+			// The command ikeda built, whatever reaches exec: a script runs only from its pinned copy.
+			exec: (_command, cwd, options) =>
+				session.runner.exec(toolCallId, command, cwd, options, "widened", paths, preflight),
+		},
+	});
+	const scanned = (): string | undefined => {
+		const report = session.runner.records.get(toolCallId)?.scan;
+		if (report && report.reverts.length > 0) runtime.noticeReverts(report);
+		return formatScanReport(report);
+	};
+	let result: Awaited<ReturnType<typeof perCall.execute>> | undefined;
+	let failure: string | undefined;
+	try {
+		result = await perCall.execute(toolCallId, { command }, signal, undefined, ctx);
+	} catch (error) {
+		failure = error instanceof Error ? error.message : String(error);
+	} finally {
+		if (pinned !== undefined) removePinnedScript(pinned);
+	}
+	const reverts = scanned();
+	if (failure !== undefined || result === undefined)
+		throw new Error([failure ?? "the command did not run", ...(reverts ? [reverts] : [])].join("\n\n"));
+	runtime.audit("widen_ran", {
+		toolCallId,
+		command: request.command,
+		paths,
+		by: decision.by,
+		...(script ? { script: script.path, sha256: script.sha256 } : {}),
+	});
+	if (!reverts) return result;
 	const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 	throw new Error([text, reverts].join("\n\n"));
 }

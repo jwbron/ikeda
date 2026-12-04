@@ -27,15 +27,22 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { posix } from "node:path";
-import { canUseProtectedLane, type LaneContext, LaneRefusal, laneContext } from "../approval/lane.ts";
+import {
+	canUseProtectedLane,
+	type LaneContext,
+	LaneRefusal,
+	laneContext,
+	protectedContaining,
+} from "../approval/lane.ts";
 import type { Json } from "../audit/log.ts";
 import { caKeyPath, loadOrCreateCa } from "../broker/ca.ts";
 import { BrokerChannel } from "../broker/channel.ts";
 import { type TrustStore, trustCa } from "../broker/trust.ts";
 import { type FileCanaryHost, runFileCanary } from "../fs/canary.ts";
-import { FileWorker, type FileWorkerDeps } from "../fs/client.ts";
+import { type CallOptions, FileWorker, type FileWorkerDeps } from "../fs/client.ts";
 import { ADDON_DIR } from "../fs/macos-openat.ts";
-import type { FsPolicy } from "../fs/protocol.ts";
+import { readDenial } from "../fs/names.ts";
+import type { FsPolicy, ToolName } from "../fs/protocol.ts";
 import { computeDenies } from "../paths/denies.ts";
 import { GIT_DIR_MARKERS, GIT_WORKTREE_MARKERS, gitDirKind, type HooksPathFs, openablePath } from "../paths/gitdirs.ts";
 import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
@@ -86,6 +93,17 @@ import {
 	type ProcessTable,
 } from "./cleanup.ts";
 import { type Denial, denialReporter, outputDenials } from "./denials.ts";
+import {
+	checkWidenSize,
+	ExclusivityLock,
+	readScript,
+	type ScriptSnapshot,
+	WIDEN_MAX_ENTRIES,
+	WidenRefusal,
+	type WidenRequest,
+	widenPathRefusal,
+	writePinnedScript,
+} from "./escalate.ts";
 import {
 	type DarwinLiveness,
 	darwinLiveness,
@@ -210,6 +228,8 @@ export interface SandboxSessionDeps {
 	stubLock?: Partial<Pick<StubLockDeps, "waitMs" | "stepMs" | "sleep">>;
 	/** Shows the reverts of the scan's full walk, which no command result carries (the footer). */
 	reverted?: (report: ScanReport) => void;
+	/** The most entries a widened directory may hold (`sandbox/escalate.ts`). Default `WIDEN_MAX_ENTRIES`. */
+	widenMaxEntries?: number;
 	/** Changes to the post-command scan's settings (its full-walk period, the host git reads). Tests only. */
 	scan?: Partial<
 		Pick<
@@ -581,7 +601,20 @@ export class SandboxSession {
 	readonly stubs: StubRecorder;
 	/** This process's broker channel (`broker/channel.ts`), once started. */
 	channel: BrokerChannel | undefined;
+	/**
+	 * The widening exclusivity lock (`sandbox/escalate.ts`): a widened command or widened file write holds it alone, and
+	 * every other command, file write, and spawn holds it shared.
+	 */
+	readonly exclusivity = new ExclusivityLock();
+	/** The one-off widened file workers running now (`widenedFileCall`), closed with the session. */
+	private readonly oneOffWorkers = new Set<FileWorker>();
 	readonly sessionId: string;
+	/**
+	 * Where this session's judged scripts' pinned copies go (`sandbox/escalate.ts` `writePinnedScript`): its directory
+	 * under `SandboxPaths.scripts`, readable in the sandbox, on the write list so no widening may reach it, and
+	 * write-denied in every profile (`DenyContext.scripts`).
+	 */
+	private readonly pinnedScriptDir: string;
 	/** The home directory, where `~` in a path the agent names expands. */
 	get home(): string {
 		return this.deps.home;
@@ -619,6 +652,7 @@ export class SandboxSession {
 		this.sessionId = deps.sessionId ?? randomBytes(8).toString("hex");
 		this.paths = sandboxPaths(deps.home, this.sessionId);
 		this.markers = canonicalPath(this.paths.markers);
+		this.pinnedScriptDir = posix.join(this.paths.scripts, this.sessionId);
 		this.python = deps.platform === "darwin" ? resolvePython(findPython3()) : undefined;
 		this.tree = new TreeService({
 			stateDir: deps.stateDir,
@@ -735,27 +769,48 @@ export class SandboxSession {
 			audit: deps.audit,
 			srtSetNames: (wrapped) => srtSetNames(wrapped, deps.platform),
 			scan: this.scan,
+			lock: this.exclusivity,
 		};
 		this.runner = new SandboxRunner(runnerDeps);
-		this.files = new FileWorker({
+		// The session's worker starts and restarts holding the exclusivity lock shared, so no restart begins while a widened
+		// command runs. A one-off widened worker starts inside its own exclusive hold, so it never takes the lock.
+		this.files = this.newFileWorker({
+			profile: () => this.profile("narrow"),
+			policy: () => this.startPolicy(),
+			agentDir: posix.join(this.paths.sessionTmp, "file-worker-agent"),
+			lock: this.exclusivity,
+		});
+	}
+
+	/** A file worker with the session's settings, wrapped in `profile` and checking against `policy`. */
+	private newFileWorker(parts: {
+		profile: () => Promise<Profile>;
+		policy: () => Promise<FsPolicy>;
+		agentDir: string;
+		lock?: ExclusivityLock;
+	}): FileWorker {
+		const { deps } = this;
+		const pathDirs = pathDirectories(deps.env);
+		return new FileWorker({
 			backend: deps.backend,
 			ledger: this.ledger,
-			profile: () => this.profile("narrow"),
+			profile: parts.profile,
 			config: async () => ({
-				policy: await this.startPolicy(),
+				policy: await parts.policy(),
 				home: deps.home,
 				...optional("rg", toolOnPath(["rg"], pathDirs)),
 				...optional("fd", toolOnPath(["fd", "fdfind"], pathDirs)),
 				...(deps.fileWorker?.test ? { test: true } : {}),
 			}),
-			env: (marker) => sandboxEnv(deps.env, { envAllow: policy.envAllow, paths: this.paths, marker }),
-			agentDir: posix.join(this.paths.sessionTmp, "file-worker-agent"),
+			env: (marker) => sandboxEnv(deps.env, { envAllow: deps.policy.envAllow, paths: this.paths, marker }),
+			agentDir: parts.agentDir,
 			killTree: (record: KillRecord) => this.killer.killCommandTree(record),
 			markerReads: (marker) => this.killer.markerReads(marker),
 			close: deps.close,
 			audit: deps.audit,
 			nodePath: deps.nodePath,
 			spawn,
+			...(parts.lock ? { lock: parts.lock } : {}),
 			...deps.fileWorker,
 		});
 	}
@@ -803,11 +858,12 @@ export class SandboxSession {
 	 * The file worker's policy: the read list whether or not each entry exists, the app data trees, the credential
 	 * files, the index's matches, and the policy's denies, re-allowed where srt binds a path back (the writable roots and
 	 * `appDataAllow`); the writable roots; and every write deny and write-list entry. Paths are canonical, as the
-	 * worker's are.
+	 * worker's are. `extra` are a widened file write's checked paths, writable roots for that one worker.
 	 */
-	async fsPolicy(): Promise<FsPolicy> {
+	async fsPolicy(extra: readonly string[] = []): Promise<FsPolicy> {
 		const index = await this.index.current();
-		const denies = this.denies(index, this.roots);
+		const roots = unique([...this.roots, ...extra]);
+		const denies = this.denies(index, roots);
 		const { policy } = this.deps;
 		const apps = appData(this.lists, policy.appDataAllow);
 		const expand = (path: string) =>
@@ -824,8 +880,8 @@ export class SandboxSession {
 				...policy.denyRead.map(expand),
 				...denies.denyRead,
 			]),
-			readAllow: canon([...this.roots, ...apps.allow, ...denies.allowRead]),
-			writeRoots: canon(this.roots),
+			readAllow: canon([...roots, ...apps.allow, ...denies.allowRead]),
+			writeRoots: canon(roots),
 			writeDeny: canon([...denies.denyWrite, ...denies.writeList]),
 			gitDirs: canon([...this.gitDirs, ...index.gitDirs]),
 			caseInsensitive: this.caseInsensitive,
@@ -919,7 +975,135 @@ export class SandboxSession {
 	 * widened command, before its snapshot, and passes the result to both the scan and `profile`. Throws ProfileError.
 	 */
 	async validateWidening(widen: readonly string[]): Promise<string[]> {
-		return this.widenedRoots(await this.index.current(), widen);
+		const checked = this.widenedRoots(await this.index.current(), widen);
+		// The size limit (`sandbox/escalate.ts`), for every widening, the `!` widened rerun's included [ledger L-051].
+		for (const dir of checked) checkWidenSize(dir, this.deps.widenMaxEntries ?? WIDEN_MAX_ENTRIES);
+		return checked;
+	}
+
+	/**
+	 * A `sandbox_escalate` widening checked before the judge (`sandbox/escalate.ts`): a named script, as named and
+	 * canonical, is not read-denied by the file worker's full read policy (`fsPolicy`: the read list, ikeda's and pi's
+	 * directories, the index's secrets, secret names, and the policy's `denyRead`), checked before it is read. Each path,
+	 * as named and canonical, is not `/`, the home directory, or an ancestor of either, holds none of ikeda's state
+	 * directory and pi's agent and temp directories, and is not and does not lie in a protected path. Then
+	 * `validateWidening`'s checks and size limit, and the named script read for the judge. Throws a WidenRefusal (a
+	 * ProfileError).
+	 */
+	async planWiden(request: Pick<WidenRequest, "paths" | "script">): Promise<{
+		paths: string[];
+		script: ScriptSnapshot | undefined;
+	}> {
+		const { deps } = this;
+		if (request.script !== undefined) {
+			const policy = await this.fsPolicy();
+			for (const candidate of unique([request.script, canonicalPath(request.script)])) {
+				const denial = readDenial(candidate, policy);
+				if (denial !== undefined)
+					throw new WidenRefusal(`the script ${candidate} may not be read (${denial}), so no one is shown it`);
+			}
+		}
+		const guarded = [deps.stateDir, deps.piAgentDir, deps.piTmpDir, deps.piTmpRoot];
+		const guard = {
+			home: deps.home,
+			guarded: unique([...guarded, ...guarded.map(canonicalPath)]),
+			caseInsensitive: this.caseInsensitive,
+		};
+		const ctx = await this.laneContext();
+		for (const path of request.paths)
+			for (const candidate of unique([path, canonicalPath(path)])) {
+				const why = widenPathRefusal(candidate, guard);
+				if (why !== undefined) throw new WidenRefusal(why);
+				const entry = protectedContaining(candidate, ctx);
+				if (entry !== undefined)
+					throw new WidenRefusal(
+						`${candidate} ${candidate === entry ? "is" : "lies in"} the protected path ${entry}, which is never widened`,
+					);
+			}
+		const paths = await this.validateWidening(request.paths);
+		const script = request.script === undefined ? undefined : readScript(request.script);
+		return { paths, script };
+	}
+
+	/** Writes a judged script's pinned copy (`writePinnedScript`) in this session's directory for them. Returns its path. */
+	pinScript(script: ScriptSnapshot): string {
+		return writePinnedScript(canonicalPath(this.pinnedScriptDir), script);
+	}
+
+	/**
+	 * For a file-tool write or edit: undefined when the canonical target lies under a writable root, where the session's
+	 * worker writes it. Otherwise the canonical target (`file`, the only path an allow grants) and the directory to widen
+	 * for its one-off worker (`paths`), checked as `planWiden` checks one before the judge. A target with a human lane is
+	 * refused with a pointer to that lane. Throws a LaneRefusal or a WidenRefusal.
+	 */
+	async fileWidening(target: string): Promise<{ file: string; paths: string[] } | undefined> {
+		const canonical = canonicalPath(target);
+		const roots = unique([...this.roots, ...this.roots.map(canonicalPath)]);
+		if (roots.some((root) => within(canonical, root))) return undefined;
+		const ctx = await this.laneContext();
+		for (const candidate of unique([target, canonical]))
+			if (canUseProtectedLane(candidate, ctx).allowed)
+				throw new LaneRefusal(
+					`${candidate} is a protected path, which only the human approves: use sandbox_escalate with kind "protected"`,
+				);
+		const { paths } = await this.planWiden({ paths: [posix.dirname(canonical)], script: undefined });
+		return { file: canonical, paths };
+	}
+
+	/**
+	 * One file-tool write or edit in a one-off file worker whose profile and policy add `plan.paths` (checked again here)
+	 * as writable roots, and whose policy lets it write `plan.file` and nothing else (`FsPolicy.exactWritePath`), holding
+	 * the exclusivity lock alone (for `owner`, the tool call id), between the post-command scan's snapshot and its review.
+	 * The worker is stopped after the one call. `recheck` runs once the lock is held and again once the worker has
+	 * started, with no wait between it and the call's request going out (`FileWorker.call` `beforeSend`), and refuses the
+	 * call when it throws (an approval the mode or a close made stale while the call waited). A closed session refuses it
+	 * there too.
+	 */
+	async widenedFileCall(
+		tool: Extract<ToolName, "write" | "edit">,
+		params: Record<string, unknown>,
+		cwd: string,
+		plan: { file: string; paths: readonly string[] },
+		options: CallOptions = {},
+		recheck?: () => void,
+		owner?: string,
+	): Promise<unknown> {
+		const { signal } = options;
+		return this.exclusivity.exclusive(
+			async () => {
+				recheck?.();
+				const checked = await this.validateWidening(plan.paths);
+				const id = `widened-file-${randomBytes(8).toString("hex")}`;
+				await this.scan.begin(id, checked, signal);
+				const worker = this.newFileWorker({
+					profile: async () => {
+						const profile = await this.profile("widened", checked, signal);
+						this.scan.covered(id, profile.denyWrite);
+						return profile;
+					},
+					policy: async () => ({ ...(await this.fsPolicy(checked)), exactWritePath: plan.file }),
+					agentDir: posix.join(this.paths.sessionTmp, id),
+				});
+				this.oneOffWorkers.add(worker);
+				let started = false;
+				try {
+					await worker.start();
+					started = true;
+					// The start took a while: the approval and the session are checked again as the call goes out.
+					return await worker.call(tool, params, cwd, options, () => {
+						recheck?.();
+						this.runner.refuseIfClosed();
+					});
+				} finally {
+					await worker.stop().catch(() => undefined);
+					this.oneOffWorkers.delete(worker);
+					if (started) await this.scan.end(id, true);
+					else this.scan.cancel(id);
+				}
+			},
+			signal,
+			owner,
+		);
 	}
 
 	/**
@@ -956,12 +1140,19 @@ export class SandboxSession {
 			addonDir: this.addonDir,
 			markers: this.markers,
 			pythonTree: this.python && "tree" in this.python ? this.python.tree : undefined,
+			scripts: unique([this.paths.scripts, canonicalPath(this.paths.scripts)]),
 		});
-		// ikeda's own directories: other sessions', the anchor, and the macos command markers. A widening may not reach
-		// them either.
+		// ikeda's own directories: other sessions', the anchor, the macos command markers, and the judged scripts' pinned
+		// copies. A widening may not reach them either.
 		return {
 			...denies,
-			writeList: unique([...denies.writeList, this.paths.sessions, this.paths.anchors, this.paths.markers]),
+			writeList: unique([
+				...denies.writeList,
+				this.paths.sessions,
+				this.paths.anchors,
+				this.paths.markers,
+				this.paths.scripts,
+			]),
 		};
 	}
 
@@ -1280,7 +1471,13 @@ export class SandboxSession {
 		if (swept.length > 0) return swept;
 		const runtimeDir = sessionRuntimeDir(this.paths.sessionTmp);
 		this.madeSessionDir = true;
-		for (const dir of [this.paths.sessionTmp, runtimeDir, this.paths.userCache, this.paths.userState])
+		for (const dir of [
+			this.paths.sessionTmp,
+			runtimeDir,
+			this.paths.userCache,
+			this.paths.userState,
+			this.pinnedScriptDir,
+		])
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 		// The write-denied cache configuration exists, empty when the human has none. srt's placeholder for an absent
 		// deny is its first missing component (a whole cache directory when that is absent) bound to /dev/null, which
@@ -1408,7 +1605,11 @@ export class SandboxSession {
 	stopProcesses(): Promise<void> {
 		this.stoppingProcesses ??= (async () => {
 			this.runner.close();
-			await Promise.allSettled([this.runner.drain(), this.files.close()]);
+			await Promise.allSettled([
+				this.runner.drain(),
+				this.files.close(),
+				...[...this.oneOffWorkers].map((worker) => worker.close()),
+			]);
 			await this.killer.stop();
 		})();
 		return this.stoppingProcesses;
@@ -1490,7 +1691,7 @@ export class SandboxSession {
 		await this.scan.stop();
 		try {
 			// Resolves once the worker's kill has finished, whoever started it (`FileWorker.close`).
-			await this.files.stop();
+			await Promise.all([this.files.stop(), ...[...this.oneOffWorkers].map((worker) => worker.stop())]);
 			await this.deps.backend.stop();
 			// srt's reset removed its placeholders, so the record of them goes too.
 			try {
@@ -1509,6 +1710,7 @@ export class SandboxSession {
 		if (this.madeSessionDir) {
 			this.madeSessionDir = false;
 			fs.remove(this.paths.sessionDir);
+			fs.remove(this.pinnedScriptDir);
 		}
 		const ownTmp = options.quit ? ownPiTmpDir(this.deps.piTmpRoot, this.deps.piTmpDir) : undefined;
 		if (ownTmp) fs.remove(ownTmp);
@@ -1555,6 +1757,15 @@ export class SandboxSession {
 				sessions: this.paths.sessions,
 				anchors: this.paths.anchors,
 				own: this.paths.sessionDir,
+				list: (dir) => fs.list(dir),
+				liveCwds,
+				liveTmpDirs,
+			}),
+			// Dead sessions' pinned script copies. A live session works in its anchor.
+			...staleSessionDirs({
+				sessions: this.paths.scripts,
+				anchors: this.paths.anchors,
+				own: this.pinnedScriptDir,
 				list: (dir) => fs.list(dir),
 				liveCwds,
 				liveTmpDirs,

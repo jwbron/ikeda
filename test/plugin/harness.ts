@@ -11,6 +11,7 @@ import {
 	DefaultResourceLoader,
 	type ExtensionFactory,
 	type ExtensionUIContext,
+	type ExtensionUIDialogOptions,
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
@@ -30,6 +31,8 @@ export interface UiRecord {
 	statuses: Map<string, string | undefined>;
 	notices: string[];
 	prompts: string[];
+	/** The options each `confirm` and `select` was opened with, in order. */
+	dialogOptions: Array<ExtensionUIDialogOptions | undefined>;
 }
 
 /** UI methods pi's runner may call. Each does nothing, except the recorders set in recordingUi. */
@@ -67,7 +70,7 @@ const UI_METHODS = [
  * A UI context that records statuses and notices and does nothing else. It is a plain object because pi's runner
  * copies the context with object spread.
  */
-function recordingUi(record: UiRecord, inputs: string[], confirms: Confirm[]): ExtensionUIContext {
+function recordingUi(record: UiRecord, inputs: string[], confirms: Confirm[], selects: string[]): ExtensionUIContext {
 	const ui: Record<string, unknown> = Object.fromEntries(UI_METHODS.map((name) => [name, () => undefined]));
 	ui.setStatus = (key: string, text: string | undefined) => record.statuses.set(key, text);
 	ui.notify = (message: string) => record.notices.push(message);
@@ -75,10 +78,16 @@ function recordingUi(record: UiRecord, inputs: string[], confirms: Confirm[]): E
 		record.prompts.push(title);
 		return inputs.shift();
 	};
-	ui.confirm = async (title: string, message: string) => {
+	ui.confirm = async (title: string, message: string, opts?: ExtensionUIDialogOptions) => {
 		record.prompts.push(`${title}\n${message}`);
+		record.dialogOptions.push(opts);
 		const answer = confirms.shift() ?? false;
 		return typeof answer === "function" ? answer() : answer;
+	};
+	ui.select = async (title: string, options: string[], opts?: ExtensionUIDialogOptions) => {
+		record.prompts.push(`${title}\n${options.join("\n")}`);
+		record.dialogOptions.push(opts);
+		return selects.shift();
 	};
 	ui.getEditorText = () => "";
 	return ui as unknown as ExtensionUIContext;
@@ -92,6 +101,11 @@ export interface HarnessOptions {
 	 * TMPDIR (the temp root).
 	 */
 	env?: Record<string, string | undefined>;
+	/**
+	 * Makes ikeda a child of a session tree (`isRootProcess` false): `IKEDA_TREE_TOKEN` is set to this, but not as an
+	 * enumerable name, since the startup environment check refuses the token until children are supported (P8).
+	 */
+	childTreeToken?: string;
 	/** Files written under the temp home, by path relative to it (for example `.config/ikeda/policy.jsonc`). */
 	homeFiles?: Record<string, string>;
 	/** Symlinks created under the temp home, by path relative to it, pointing at the given target. */
@@ -122,6 +136,12 @@ export interface HarnessOptions {
 	 * past the last answer is refused.
 	 */
 	confirms?: Confirm[];
+	/** Answers for `ctx.ui.select`, in order. A select past the last answer is dismissed (undefined). */
+	selects?: string[];
+	/** The judge's model call (`IkedaDeps.judgeModel`), so no live model is called. */
+	judgeModel?: IkedaDeps["judgeModel"];
+	/** ikeda's clock. Default: `Date.now`. */
+	now?: () => number;
 	/** Binds no UI context, so `ctx.hasUI` is false, as in print and rpc mode without a UI. */
 	noUi?: boolean;
 	/** Other extensions, loaded ahead of ikeda as top-level extensions load ahead of a package. */
@@ -182,6 +202,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 	// Homebrew puts rg and fd under /opt/homebrew/bin (arm64) or /usr/local/bin (intel), outside a plain PATH.
 	const plainPath = process.platform === "darwin" ? "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" : "/usr/bin:/bin";
 	const env = options.env ?? { PATH: plainPath, HOME: home, TMPDIR: root };
+	if (options.childTreeToken !== undefined)
+		Object.defineProperty(env, "IKEDA_TREE_TOKEN", { value: options.childTreeToken, enumerable: false });
 	const sandbox = options.sandbox;
 	const deps: IkedaDeps = {
 		piVersion: options.piVersion ?? PINNED,
@@ -196,12 +218,13 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		exists,
 		readyFs: nodeReadyFs,
 		auditFs: nodeAuditFs,
-		now: Date.now,
+		now: options.now ?? Date.now,
 		launcherPath: join(repoRoot, "launcher/ikeda-pi.sh"),
 		// pi names an unnamed inline extension by its place in the list, from 1.
 		extensionPath: `<inline:${(options.extensions?.length ?? 0) + 1}>`,
 		findOnPath: (name) => findOnPath(name, "/usr/bin:/bin"),
 		isExecutable,
+		...(options.judgeModel ? { judgeModel: options.judgeModel } : {}),
 		...(sandbox
 			? { sandbox: (request: SandboxRequest) => sandbox(request, { home, cwd, stateDir, agentDir, env }) }
 			: {}),
@@ -246,9 +269,18 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		sessionManager: SessionManager.inMemory(cwd),
 		tools: options.tools ?? ["bash"],
 	});
-	const ui: UiRecord = { statuses: new Map(), notices: [], prompts: [] };
+	const ui: UiRecord = { statuses: new Map(), notices: [], prompts: [], dialogOptions: [] };
 	await session.bindExtensions(
-		options.noUi ? {} : { uiContext: recordingUi(ui, [...(options.inputs ?? [])], [...(options.confirms ?? [])]) },
+		options.noUi
+			? {}
+			: {
+					uiContext: recordingUi(
+						ui,
+						[...(options.inputs ?? [])],
+						[...(options.confirms ?? [])],
+						[...(options.selects ?? [])],
+					),
+				},
 	);
 	if (!runtime) throw new Error("ikeda did not load");
 	await runtime.ready;

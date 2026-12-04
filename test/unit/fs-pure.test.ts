@@ -63,6 +63,14 @@ describe("writeDenial", () => {
 	it("refuses the root itself", () => {
 		expect(writeDenial("/h/p", policy)).toMatch(/writable root itself/);
 	});
+	it("allows only the exact approved path when the policy names one, never a sibling", () => {
+		const exact = { ...policy, exactWritePath: "/h/p/src/new.ts" };
+		expect(writeDenial("/h/p/src/new.ts", exact)).toBeUndefined();
+		expect(writeDenial("/h/p/src/other.ts", exact)).toMatch(/not the one file this write was approved for/);
+		expect(writeDenial("/h/p/src/NEW.ts", { ...exact, caseInsensitive: true })).toMatch(/not the one file/);
+		// The other checks still apply to the exact path itself.
+		expect(writeDenial("/h/p/AGENTS.md", { ...policy, exactWritePath: "/h/p/AGENTS.md" })).toMatch(/protected name/);
+	});
 	it("refuses a write deny and a path under it", () => {
 		expect(writeDenial("/h/p/.git/config", policy)).toMatch(/write-protected/);
 	});

@@ -207,6 +207,7 @@ describe("the sandbox root", () => {
 			anchor: `${home}/.ikeda-sandbox/anchor/s1`,
 			markers: `${home}/.ikeda-sandbox/markers`,
 			markerDir: `${home}/.ikeda-sandbox/markers/s1`,
+			scripts: `${home}/.ikeda-sandbox/scripts`,
 		});
 	});
 });

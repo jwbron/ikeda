@@ -16,11 +16,28 @@
 //
 // Changes only move one way: counters only grow, a first contact is recorded once, and private-data state only turns
 // on, so a child cannot hand budget back to itself or clear what the tree has seen.
+//
+// The root's authority lives here too (docs/plan.md P4, design "The judge"), so children read it rather than take it
+// from their own `input` events, which carry their task: the mode the human chose (`/ikeda mode`), the human's typed
+// messages with pastes removed (`judge/typed.ts`), and the verified `ask_user_question` answers. Only the root changes
+// them, through its own methods (`setMode`, `recordTyped`, `recordAskUserAnswers`): a child's `set` and `add` refuse
+// these keys, and the two lists only take new entries. So does the watermark of model denials the human acknowledged
+// (`JUDGE_DENIALS_ACKNOWLEDGED`), which only the root's `acknowledgeJudgeDenials` moves. They are bounded: each typed message is cut at
+// `MAX_AUTHORITY_ENTRY_BYTES` of JSON (an answer's question and answer at half that each, its call id at
+// `MAX_ANSWER_ID_BYTES`), so the newest entry always fits, and each list keeps its newest `MAX_AUTHORITY_ENTRIES` whose
+// JSON fits in `MAX_AUTHORITY_BYTES`, the oldest dropped first. So a child's `get` of either list always fits in one
+// answer of at most `MAX_RESPONSE_BYTES`, which the service checks again on every answer it sends, a refusal included,
+// and the client checks however the answer's line arrives.
+//
+// A session record written before P4 (version 1 without the mode, typed text, or answers) loads with no typed text, no
+// answers, and no mode, which the root sets at startup.
 import { createHash, randomBytes } from "node:crypto";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { posix } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
+import { type AskUserAnswer, AskUserAnswerSchema, truncateUtf8, utf8Length } from "../judge/prompt.ts";
+import { type Mode, ModeSchema } from "../policy/schema.ts";
 
 const count = Type.Integer({ minimum: 0 });
 
@@ -31,17 +48,29 @@ export const TreeStateSchema = Type.Object(
 		privateData: Type.Boolean(),
 		reverts: count,
 		escalations: Type.Record(Type.String(), count),
+		/**
+		 * The mode the root runs in, which only the root changes (`/ikeda mode`). Absent only in a record from before P4
+		 * until the root sets it at startup.
+		 */
+		mode: Type.Optional(ModeSchema),
+		/** The human's typed messages in the root, oldest first, each with its pastes replaced (`judge/typed.ts`). */
+		typedText: Type.Array(Type.String()),
+		/** The verified `ask_user_question` answers in the root (`judge/typed.ts` `extractAskUserAuthority`). */
+		askUserAnswers: Type.Array(AskUserAnswerSchema),
 	},
 	{ additionalProperties: false },
 );
 export type TreeState = Static<typeof TreeStateSchema>;
 
-export const emptyTreeState = (): TreeState => ({
+export const emptyTreeState = (mode: Mode = "auto"): TreeState => ({
 	budgets: {},
 	firstContact: {},
 	privateData: false,
 	reverts: 0,
 	escalations: {},
+	mode,
+	typedText: [],
+	askUserAnswers: [],
 });
 
 export const TreeRequest = Type.Object(
@@ -75,6 +104,94 @@ export const SessionRecordSchema = Type.Object(
 );
 export type SessionRecord = Static<typeof SessionRecordSchema>;
 
+/** A session record from before P4: version 1 without the root's authority. Loaded by `migrateSessionRecord`. */
+const LegacyTreeStateSchema = Type.Object(
+	{
+		budgets: TreeStateSchema.properties.budgets,
+		firstContact: TreeStateSchema.properties.firstContact,
+		privateData: TreeStateSchema.properties.privateData,
+		reverts: TreeStateSchema.properties.reverts,
+		escalations: TreeStateSchema.properties.escalations,
+		mode: Type.Optional(ModeSchema),
+		typedText: Type.Optional(TreeStateSchema.properties.typedText),
+		askUserAnswers: Type.Optional(TreeStateSchema.properties.askUserAnswers),
+	},
+	{ additionalProperties: false },
+);
+const LegacySessionRecordSchema = Type.Object(
+	{ version: Type.Literal(1), tree: LegacyTreeStateSchema, tokens: Type.Array(TokenRecord) },
+	{ additionalProperties: false },
+);
+
+/**
+ * A parsed session record as this version holds it: a pre-P4 record gets no typed text and no answers, and keeps its
+ * mode absent, and the authority lists are bounded (`boundAuthority`). Throws when it matches neither schema.
+ */
+export function migrateSessionRecord(parsed: unknown): SessionRecord {
+	if (!Value.Check(LegacySessionRecordSchema, parsed)) throw new Error("it does not match its schema");
+	const { typedText = [], askUserAnswers = [], ...rest } = parsed.tree;
+	const tree: TreeState = { ...rest, typedText, askUserAnswers };
+	boundAuthority(tree);
+	const record: SessionRecord = { version: 1, tree, tokens: parsed.tokens };
+	if (!Value.Check(SessionRecordSchema, record)) throw new Error("it does not match its schema");
+	return record;
+}
+
+/** The largest answer the service sends and the client reads, its newline excluded. */
+export const MAX_RESPONSE_BYTES = 64 * 1024;
+/** The most bytes the JSON of the typed-text list, or of the answer list, takes, well under `MAX_RESPONSE_BYTES`. */
+export const MAX_AUTHORITY_BYTES = 48 * 1024;
+/** The most entries the typed-text list, or the answer list, holds. */
+export const MAX_AUTHORITY_ENTRIES = 256;
+/**
+ * The longest typed message the tree holds, in UTF-8 bytes of its JSON (escapes included). A longer one is cut, and
+ * says how much was left out.
+ */
+export const MAX_AUTHORITY_ENTRY_BYTES = 8 * 1024;
+/** The longest `ask_user_question` call id the tree holds, in UTF-8 bytes of its JSON. */
+export const MAX_ANSWER_ID_BYTES = 256;
+
+const jsonBytes = (value: unknown): number => utf8Length(JSON.stringify(value));
+
+/** `text` cut (`truncateUtf8`) so that its JSON takes at most `maxBytes`, escapes included. */
+export function cutToJsonBytes(text: string, maxBytes: number): string {
+	let cut = truncateUtf8(text, maxBytes);
+	// Each pass shrinks the cut in proportion to its overshoot, and by at least 64 bytes, so this ends.
+	for (let budget = maxBytes; jsonBytes(cut) > maxBytes && budget > 0; ) {
+		budget = Math.max(0, Math.floor((budget * maxBytes) / jsonBytes(cut)) - 64);
+		cut = truncateUtf8(text, budget);
+	}
+	return cut;
+}
+
+/** One answer within its bounds: its call id, question, and answer cut. */
+const boundAnswer = (answer: AskUserAnswer): AskUserAnswer => ({
+	toolCallId: cutToJsonBytes(answer.toolCallId, MAX_ANSWER_ID_BYTES),
+	question: cutToJsonBytes(answer.question, MAX_AUTHORITY_ENTRY_BYTES / 2),
+	answer: cutToJsonBytes(answer.answer, MAX_AUTHORITY_ENTRY_BYTES / 2),
+});
+
+/** The newest entries of `list` within `MAX_AUTHORITY_ENTRIES` and, as JSON, `MAX_AUTHORITY_BYTES`. */
+function newestWithin<T>(list: readonly T[]): T[] {
+	const kept = list.slice(-MAX_AUTHORITY_ENTRIES);
+	// The list's JSON is its entries', each followed by a comma or the closing bracket, after the opening one.
+	let bytes = 1;
+	let from = kept.length;
+	while (from > 0) {
+		const more = jsonBytes(kept[from - 1]) + 1;
+		if (bytes + more > MAX_AUTHORITY_BYTES) break;
+		bytes += more;
+		from--;
+	}
+	return kept.slice(from);
+}
+
+/** Bounds the root's authority in `state` in place: each entry cut, each list's newest entries within the limits. */
+export function boundAuthority(state: TreeState): void {
+	state.typedText = newestWithin(state.typedText.map((text) => cutToJsonBytes(text, MAX_AUTHORITY_ENTRY_BYTES)));
+	state.askUserAnswers = newestWithin(state.askUserAnswers.map(boundAnswer));
+}
+
 /** The largest single addition, so a counter stays a safe integer. */
 export const MAX_ADD = 2 ** 32;
 /** A request line longer than this is refused. */
@@ -84,9 +201,22 @@ export const REQUEST_TIMEOUT_MS = 5000;
 /** The most connections the service holds at once. Each serves one request. */
 export const MAX_CONNECTIONS = 64;
 
+/** The tree's model denials (`judge/judge.ts`), which every process counts up. */
+export const JUDGE_DENIALS = "escalations.judgeDenials";
+/**
+ * The watermark of `JUDGE_DENIALS` the human last acknowledged by answering an escalation dialog. Only the root moves
+ * it (`TreeService.acknowledgeJudgeDenials`): a child's `add` refuses it, so no child can silence the session limit.
+ */
+export const JUDGE_DENIALS_ACKNOWLEDGED = "escalations.judgeDenialsAcknowledged";
+/** Counter keys only the root changes, through its own methods. */
+const ROOT_ONLY_COUNTERS: ReadonlySet<string> = new Set([JUDGE_DENIALS_ACKNOWLEDGED]);
+
 const COUNTERS = /^(budgets|escalations)\.(.+)$/;
-/** A budget, escalation, or host name: no prototype names, no spaces, no control characters. */
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,252}$/;
+/**
+ * A budget, escalation, or host name: no prototype names (the first character is a letter or digit), no spaces, no
+ * control characters. An underscore may follow the first character, as in a tool's budget (`tool:web_search`).
+ */
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/_-]{0,252}$/;
 
 const own = <T>(map: Record<string, T>, name: string): T | undefined =>
 	Object.hasOwn(map, name) ? map[name] : undefined;
@@ -109,6 +239,9 @@ const contactOf = (key: string): string | undefined => {
 export function readKey(state: TreeState, key: string): unknown {
 	if (key === "privateData") return state.privateData;
 	if (key === "reverts") return state.reverts;
+	if (key === "mode") return state.mode ?? null;
+	if (key === "typedText") return [...state.typedText];
+	if (key === "askUserAnswers") return state.askUserAnswers.map((answer) => ({ ...answer }));
 	const counter = counterOf(state, key);
 	if (counter) return own(counter.map, counter.name) ?? 0;
 	const host = contactOf(key);
@@ -225,15 +358,59 @@ export class TreeService {
 	 * and only then becomes the state, so a failed write leaves the state as the record has it.
 	 */
 	add(key: string, amount: number): number {
+		if (ROOT_ONLY_COUNTERS.has(key)) throw new Error(`${key} is changed by the root only`);
 		const next = structuredClone(this.state);
 		const total = addKey(next, key, amount);
 		this.commit(next, this.tokens);
 		return total;
 	}
 
+	/**
+	 * Moves the acknowledged watermark (`JUDGE_DENIALS_ACKNOWLEDGED`) up to the tree's model denials, after the human
+	 * answered an escalation dialog. It never moves down. Root only.
+	 */
+	acknowledgeJudgeDenials(): void {
+		const denials = own(this.state.escalations, JUDGE_DENIALS.slice("escalations.".length)) ?? 0;
+		const name = JUDGE_DENIALS_ACKNOWLEDGED.slice("escalations.".length);
+		if (denials <= (own(this.state.escalations, name) ?? 0)) return;
+		const next = structuredClone(this.state);
+		next.escalations[name] = denials;
+		this.commit(next, this.tokens);
+	}
+
 	set(key: string, value: unknown): void {
 		const next = structuredClone(this.state);
 		setKey(next, key, value);
+		this.commit(next, this.tokens);
+	}
+
+	/** The root's mode, changed by the human (`/ikeda mode`) or set from the policy at startup. Root only. */
+	setMode(mode: Mode): void {
+		if (!Value.Check(ModeSchema, mode)) throw new Error(`${String(mode)} is not a mode`);
+		const next = structuredClone(this.state);
+		next.mode = mode;
+		this.commit(next, this.tokens);
+	}
+
+	/**
+	 * Appends one typed message of the human's, pastes already replaced (`judge/typed.ts`), within the authority bounds
+	 * (`boundAuthority`). Root only.
+	 */
+	recordTyped(text: string): void {
+		const next = structuredClone(this.state);
+		next.typedText.push(text);
+		boundAuthority(next);
+		this.commit(next, this.tokens);
+	}
+
+	/** Appends verified `ask_user_question` answers whose call id is not recorded yet, within the bounds. Root only. */
+	recordAskUserAnswers(answers: readonly AskUserAnswer[]): void {
+		const seen = new Set(this.state.askUserAnswers.map((answer) => answer.toolCallId));
+		const fresh = answers.map(boundAnswer).filter((answer) => !seen.has(answer.toolCallId));
+		if (fresh.length === 0) return;
+		const next = structuredClone(this.state);
+		next.askUserAnswers.push(...fresh);
+		boundAuthority(next);
 		this.commit(next, this.tokens);
 	}
 
@@ -263,7 +440,10 @@ export class TreeService {
 		this.commit(this.state, next);
 	}
 
-	/** Loads the session record if there is one. A record that does not parse throws, and is left as it is. */
+	/**
+	 * Loads the session record if there is one, a pre-P4 one migrated (`migrateSessionRecord`). A record that does not
+	 * parse throws, and is left as it is.
+	 */
 	load(): void {
 		const text = this.deps.fs.read(this.recordPath);
 		if (text !== undefined) {
@@ -273,10 +453,14 @@ export class TreeService {
 			} catch {
 				throw new Error(`the session record ${this.recordPath} is not JSON`);
 			}
-			if (!Value.Check(SessionRecordSchema, parsed))
+			let record: SessionRecord;
+			try {
+				record = migrateSessionRecord(parsed);
+			} catch {
 				throw new Error(`the session record ${this.recordPath} does not match its schema`);
-			this.state = parsed.tree;
-			this.tokens = new Map(parsed.tokens.map((record) => [record.hash, record]));
+			}
+			this.state = record.tree;
+			this.tokens = new Map(record.tokens.map((token) => [token.hash, token]));
 		}
 	}
 
@@ -369,8 +553,18 @@ export class TreeService {
 		socket.on("error", () => socket.destroy());
 	}
 
-	/** One request's answer. Every request is recorded, refusals with their reason. */
+	/**
+	 * One request's answer, at most `MAX_RESPONSE_BYTES` of JSON whatever it is: one that would be longer, a refusal
+	 * whose reason quotes a long key included, is replaced by a short refusal. Every request is recorded, refusals with
+	 * their reason.
+	 */
 	answer(raw: string): TreeResponse {
+		const response = this.answerUnbounded(raw);
+		if (jsonBytes(response) <= MAX_RESPONSE_BYTES) return response;
+		return { id: response.id, ok: false, error: `the answer is over ${MAX_RESPONSE_BYTES} bytes` };
+	}
+
+	private answerUnbounded(raw: string): TreeResponse {
 		const refuse = (id: number, error: string, entry: TreeRecordEntry): TreeResponse => {
 			this.record({ ...entry, refused: error });
 			return { id, ok: false, error };
@@ -392,8 +586,11 @@ export class TreeService {
 		if (!this.deps.alive(request.pid)) return refuse(request.id, "the token's process is gone", entry);
 		try {
 			const result = this.apply(request, token.child);
+			const response: TreeResponse = { id: request.id, ok: true, result };
+			if (jsonBytes(response) > MAX_RESPONSE_BYTES)
+				return refuse(request.id, `the answer is over ${MAX_RESPONSE_BYTES} bytes`, entry);
 			this.record(entry);
-			return { id: request.id, ok: true, result };
+			return response;
 		} catch (error) {
 			return refuse(request.id, error instanceof Error ? error.message : String(error), entry);
 		}
@@ -402,6 +599,8 @@ export class TreeService {
 	private apply(request: TreeRequest, child: string): unknown {
 		if (request.method === "hello") return { child };
 		if (request.key === undefined) throw new Error("missing key");
+		if (request.method !== "get" && ROOT_ONLY_COUNTERS.has(request.key))
+			throw new Error(`${request.key} is changed by the root only`);
 		if (request.method === "get") return readKey(this.state, request.key);
 		if (request.method === "add") return this.add(request.key, request.value as number);
 		this.set(request.key, request.value);
@@ -429,7 +628,8 @@ export interface TreeClient {
 
 /**
  * One request over its own connection. Rejects with the service's refusal, when the connection ends or fails before a
- * whole answer, and when no answer came within `timeoutMs` of the call, however the connection behaves meanwhile.
+ * whole answer, when the answer's line is over `MAX_RESPONSE_BYTES` (whether its newline came yet or not), and when no
+ * answer came within `timeoutMs` of the call, however the connection behaves meanwhile.
  */
 export function treeCall(socketPath: string, request: TreeRequest, timeoutMs = REQUEST_TIMEOUT_MS): Promise<unknown> {
 	return new Promise((resolve, reject) => {
@@ -450,13 +650,12 @@ export function treeCall(socketPath: string, request: TreeRequest, timeoutMs = R
 		socket.on("data", (chunk: string) => {
 			buffer += chunk;
 			const end = buffer.indexOf("\n");
-			if (end < 0) {
-				if (Buffer.byteLength(buffer) > MAX_REQUEST_BYTES) fail("tree: malformed response");
-				return;
-			}
+			const line = end < 0 ? buffer : buffer.slice(0, end);
+			if (Buffer.byteLength(line) > MAX_RESPONSE_BYTES) return fail("tree: the answer is too large");
+			if (end < 0) return;
 			let response: unknown;
 			try {
-				response = JSON.parse(buffer.slice(0, end));
+				response = JSON.parse(line);
 			} catch {
 				return fail("tree: malformed response");
 			}

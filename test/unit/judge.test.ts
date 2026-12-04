@@ -599,6 +599,25 @@ describe("JudgeEngine escalation", () => {
 		expect(h.engine.escalation()).toBe("session");
 	});
 
+	it("compares the session limit with the tree's denials past the watermark when it is given them", async () => {
+		let treeDenials: number | undefined = 19;
+		const h = harness({ sessionDenials: () => treeDenials });
+		expect(h.engine.escalation()).toBeUndefined();
+		treeDenials = 20;
+		expect(h.engine.escalation()).toBe("session");
+		// The engine's own count is not what decides while the tree answers.
+		h.engine.acknowledgeEscalation();
+		expect(h.engine.escalation()).toBe("session");
+		treeDenials = 0;
+		expect(h.engine.escalation()).toBeUndefined();
+		// Without the tree, its own count decides.
+		treeDenials = undefined;
+		h.script(DENY);
+		await h.engine.judge(request());
+		expect(h.engine.state().sessionDenials).toBe(1);
+		expect(h.engine.escalation()).toBeUndefined();
+	});
+
 	it("escalates after 5 minutes of degraded, and the human's continue restarts the clock", async () => {
 		const h = harness();
 		await fail(h, 5);

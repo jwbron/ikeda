@@ -32,7 +32,7 @@ export const AddonHashes = Type.Record(Type.String(), Type.String({ pattern: "^[
 
 /** The sha256 of each addon binary, by file name, as reviewed with this source. hashes.json must agree. */
 export const ADDON_SHA256: Readonly<Record<string, string>> = {
-	"macos-openat-arm64.node": "b699d6024ae78ccedf4c0814512d433ee16c54627fa1b429c8456182089e05ba",
+	"macos-openat-arm64.node": "64542851331dea67af6afe7af2d408b6501c09729b6e4ca3bcefa42907fea08a",
 };
 
 export interface MacosOpenAt {
@@ -40,8 +40,11 @@ export interface MacosOpenAt {
 	openAt(dirFd: number, name: string, flags: number, mode?: number): number;
 	/** mkdirat(2) of one path component relative to `dirFd`. */
 	mkdirAt(dirFd: number, name: string, mode?: number): void;
-	/** The entry names of the directory open at `dirFd`, without `.` and `..`, sorted by byte order. */
-	readdirAt(dirFd: number): string[];
+	/**
+	 * The entry names of the directory open at `dirFd`, without `.` and `..`, sorted by byte order. With `maxEntries`
+	 * (a whole number, 0 or more), the read stops at that many names, the first in the directory's own order.
+	 */
+	readdirAt(dirFd: number, maxEntries?: number): string[];
 	/** unlinkat(2) of one path component relative to `dirFd`. `flags` is 0 or `AT_REMOVEDIR`. */
 	unlinkAt(dirFd: number, name: string, flags?: number): void;
 	/** renameat(2) of one path component relative to `oldDirFd` to one relative to `newDirFd`. */

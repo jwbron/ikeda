@@ -1,10 +1,20 @@
 // The session-tree service's rules (docs/plan.md P2c `state/tree.ts`) without a socket: the one-way state changes, the
-// token and pid checks on every request, and the session record it persists to and loads from.
+// token and pid checks on every request, and the session record it persists to and loads from. From P4: the root's
+// mode, typed text, and verified `ask_user_question` answers, which only the root changes and children only read.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	addKey,
+	cutToJsonBytes,
 	emptyTreeState,
+	JUDGE_DENIALS,
+	JUDGE_DENIALS_ACKNOWLEDGED,
 	MAX_ADD,
+	MAX_ANSWER_ID_BYTES,
+	MAX_AUTHORITY_BYTES,
+	MAX_AUTHORITY_ENTRIES,
+	MAX_AUTHORITY_ENTRY_BYTES,
+	MAX_RESPONSE_BYTES,
 	readKey,
 	sessionRecordPath,
 	setKey,
@@ -75,11 +85,159 @@ describe("tree state", () => {
 
 	it("refuses keys outside the schema and prototype names", () => {
 		const state = emptyTreeState();
-		for (const key of ["mode", "budgets.", "budgets.__proto__", "budgets.a b", "firstContact."])
+		for (const key of ["bogus", "budgets.", "budgets.__proto__", "budgets._x", "budgets.a b", "firstContact."])
 			expect(() => readKey(state, key), key).toThrow();
 		expect(readKey(state, "budgets.constructor")).toBe(0);
 		expect(addKey(state, "budgets.constructor", 1)).toBe(1);
 		expect(Object.getPrototypeOf(state.budgets)).toBe(Object.prototype);
+	});
+
+	it("names a tool budget with an underscore after its first character", () => {
+		const state = emptyTreeState();
+		expect(addKey(state, "budgets.tool:web_search", 12)).toBe(12);
+		expect(readKey(state, "budgets.tool:web_search")).toBe(12);
+	});
+});
+
+describe("the root's authority in the tree", () => {
+	const answer = (id: string) => ({ toolCallId: id, question: `{"q":"${id}"}`, answer: `{"a":"${id}"}` });
+
+	it("holds the mode, typed text, and answers, read by key", conformance, () => {
+		const state = emptyTreeState("strict");
+		expect(readKey(state, "mode")).toBe("strict");
+		expect(readKey(state, "typedText")).toEqual([]);
+		expect(readKey(state, "askUserAnswers")).toEqual([]);
+		expect(emptyTreeState().mode).toBe("auto");
+	});
+
+	it("is changed by the root only, through its own methods, and persisted", conformance, () => {
+		const fs = memoryFs();
+		const tree = service(fs);
+		tree.setMode("sandbox-only");
+		tree.recordTyped("run the tests");
+		tree.recordTyped("[pasted block omitted] fix this");
+		tree.recordAskUserAnswers([answer("q1")]);
+		tree.recordAskUserAnswers([answer("q1"), answer("q2")]);
+		expect(() => tree.setMode("off" as never)).toThrow(/not a mode/);
+		const second = service(fs);
+		second.load();
+		expect(second.snapshot()).toMatchObject({
+			mode: "sandbox-only",
+			typedText: ["run the tests", "[pasted block omitted] fix this"],
+			askUserAnswers: [answer("q1"), answer("q2")],
+		});
+	});
+
+	it("is read by a child and never changed by one", conformance, () => {
+		const tree = service(memoryFs());
+		tree.recordTyped("typed by the human");
+		tree.setMode("strict");
+		const token = tree.issue("child-a");
+		tree.attach(token, 77);
+		expect(ask(tree, { token, pid: 77, method: "get", key: "typedText" })).toMatchObject({
+			ok: true,
+			result: ["typed by the human"],
+		});
+		expect(ask(tree, { token, pid: 77, method: "get", key: "mode" })).toMatchObject({ ok: true, result: "strict" });
+		for (const [method, key, value] of [
+			["set", "mode", "auto"],
+			["set", "typedText", ["planted"]],
+			["set", "askUserAnswers", [answer("x")]],
+			["add", "typedText", 1],
+			["add", "mode", 1],
+		] as const)
+			expect(ask(tree, { token, pid: 77, method, key, value }), `${method} ${key}`).toMatchObject({ ok: false });
+		expect(tree.snapshot()).toMatchObject({ mode: "strict", typedText: ["typed by the human"], askUserAnswers: [] });
+	});
+
+	it(
+		"moves the acknowledged judge-denial watermark through the root's own method only, never a child's",
+		conformance,
+		() => {
+			const tree = service(memoryFs());
+			tree.add(JUDGE_DENIALS, 5);
+			const token = tree.issue("child-a");
+			tree.attach(token, 77);
+			for (const [method, value] of [
+				["add", 1],
+				["add", 5],
+				["set", 5],
+			] as const)
+				expect(
+					ask(tree, { token, pid: 77, method, key: JUDGE_DENIALS_ACKNOWLEDGED, value }),
+					`${method} ${value}`,
+				).toMatchObject({ ok: false, error: `${JUDGE_DENIALS_ACKNOWLEDGED} is changed by the root only` });
+			expect(() => tree.add(JUDGE_DENIALS_ACKNOWLEDGED, 1)).toThrow(/root only/);
+			expect(tree.snapshot().escalations).toEqual({ judgeDenials: 5 });
+			// A child still counts its own denials and reads the watermark.
+			expect(ask(tree, { token, pid: 77, method: "add", key: JUDGE_DENIALS, value: 1 })).toMatchObject({
+				ok: true,
+				result: 6,
+			});
+			tree.acknowledgeJudgeDenials();
+			expect(ask(tree, { token, pid: 77, method: "get", key: JUDGE_DENIALS_ACKNOWLEDGED })).toMatchObject({
+				ok: true,
+				result: 6,
+			});
+			expect(tree.snapshot().escalations).toEqual({ judgeDenials: 6, judgeDenialsAcknowledged: 6 });
+		},
+	);
+
+	it("cuts each entry to its bound in JSON bytes, escapes included, and says how much was left out", () => {
+		const json = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+		expect(cutToJsonBytes("short", 100)).toBe("short");
+		for (const text of ["a".repeat(20_000), "\u0001".repeat(20_000), "é".repeat(20_000), "\n".repeat(20_000)]) {
+			const cut = cutToJsonBytes(text, MAX_AUTHORITY_ENTRY_BYTES);
+			expect(json(cut)).toBeLessThanOrEqual(MAX_AUTHORITY_ENTRY_BYTES);
+			expect(cut).toMatch(/\[truncated: \d+ bytes omitted\]$/);
+		}
+		const tree = service(memoryFs());
+		tree.recordTyped("\u0001".repeat(20_000));
+		tree.recordAskUserAnswers([{ toolCallId: "i".repeat(1000), question: "q".repeat(9000), answer: "a".repeat(9000) }]);
+		const [typed] = tree.snapshot().typedText;
+		const [answer] = tree.snapshot().askUserAnswers;
+		expect(json(typed)).toBeLessThanOrEqual(MAX_AUTHORITY_ENTRY_BYTES);
+		expect(json(answer?.toolCallId)).toBeLessThanOrEqual(MAX_ANSWER_ID_BYTES);
+		expect(json(answer?.question)).toBeLessThanOrEqual(MAX_AUTHORITY_ENTRY_BYTES / 2);
+		expect(json(answer?.answer)).toBeLessThanOrEqual(MAX_AUTHORITY_ENTRY_BYTES / 2);
+	});
+
+	it("keeps the newest entries within the count and byte bounds, so a child's get always fits", conformance, () => {
+		const tree = service(memoryFs());
+		for (let i = 0; i < MAX_AUTHORITY_ENTRIES + 10; i++) tree.recordTyped(`message ${i}`);
+		expect(tree.snapshot().typedText).toHaveLength(MAX_AUTHORITY_ENTRIES);
+		expect(tree.snapshot().typedText.at(0)).toBe("message 10");
+		for (let i = 0; i < 30; i++) tree.recordTyped(`big ${i} ${"x".repeat(7000)}`);
+		for (let i = 0; i < 30; i++)
+			tree.recordAskUserAnswers([{ toolCallId: `c${i}`, question: "q".repeat(3000), answer: "a".repeat(3000) }]);
+		const { typedText, askUserAnswers } = tree.snapshot();
+		expect(Buffer.byteLength(JSON.stringify(typedText))).toBeLessThanOrEqual(MAX_AUTHORITY_BYTES);
+		expect(Buffer.byteLength(JSON.stringify(askUserAnswers))).toBeLessThanOrEqual(MAX_AUTHORITY_BYTES);
+		expect(typedText.at(-1)?.startsWith("big 29 ")).toBe(true);
+		expect(askUserAnswers.at(-1)?.toolCallId).toBe("c29");
+		const token = tree.issue("child-a");
+		tree.attach(token, 77);
+		for (const key of ["typedText", "askUserAnswers"]) {
+			const response = ask(tree, { token, pid: 77, method: "get", key });
+			expect(response).toMatchObject({ ok: true });
+			expect(Buffer.byteLength(JSON.stringify(response))).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+		}
+		// A trimmed answer is not taken again by its call id, and a known one is not doubled.
+		tree.recordAskUserAnswers([{ toolCallId: "c29", question: "q", answer: "again" }]);
+		expect(tree.snapshot().askUserAnswers.filter((entry) => entry.toolCallId === "c29")).toHaveLength(1);
+	});
+
+	it("leaves the state as it was when the record cannot be written", () => {
+		const fs = memoryFs();
+		const tree = service(fs);
+		tree.recordTyped("first");
+		fs.writeAtomic = () => {
+			throw new Error("disk full");
+		};
+		expect(() => tree.recordTyped("second")).toThrow("disk full");
+		expect(() => tree.setMode("strict")).toThrow("disk full");
+		expect(() => tree.recordAskUserAnswers([answer("q")])).toThrow("disk full");
+		expect(tree.snapshot()).toMatchObject({ mode: "auto", typedText: ["first"], askUserAnswers: [] });
 	});
 });
 
@@ -225,6 +383,31 @@ describe("the session record", () => {
 		fs.files.set(sessionRecordPath("/state", "s1"), { text: '{"version":2}', mode: 0o600 });
 		expect(() => service(fs).load()).toThrow(/schema/);
 		expect(fs.files.get(sessionRecordPath("/state", "s1"))?.text).toBe('{"version":2}');
+	});
+
+	it("loads a version 1 record from before P4, with no typed text, no answers, and no mode", conformance, () => {
+		const fs = memoryFs();
+		const text = readFileSync(new URL("../fixtures/tree/session-v1-pre-p4.json", import.meta.url), "utf8");
+		fs.files.set(sessionRecordPath("/state", "s1"), { text, mode: 0o600 });
+		const tree = service(fs);
+		tree.load();
+		const state = tree.snapshot();
+		expect(state).toEqual({
+			budgets: { sessionBytes: 1200 },
+			firstContact: { "example.com": "allowed" },
+			privateData: true,
+			reverts: 2,
+			escalations: { judgeDenials: 4 },
+			typedText: [],
+			askUserAnswers: [],
+		});
+		expect(readKey(state, "mode")).toBeNull();
+		// The root sets the mode at startup, and the record is written in the current shape.
+		tree.setMode("strict");
+		const again = service(fs);
+		again.load();
+		expect(again.snapshot()).toMatchObject({ mode: "strict", typedText: [], askUserAnswers: [], reverts: 2 });
+		expect(JSON.parse(fs.files.get(sessionRecordPath("/state", "s1"))?.text ?? "{}").tokens).toHaveLength(1);
 	});
 
 	it("refuses a socket path over the platform's limit", async () => {

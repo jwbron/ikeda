@@ -78,6 +78,12 @@ export interface DenyContext {
 	 * reach it, and on macos write-denied in every profile like the markers. Undefined off macos or without a python3.
 	 */
 	pythonTree: string | undefined;
+	/**
+	 * The judged scripts' pinned copies directory (`SandboxPaths.scripts`), as named and canonical. Write-denied in every
+	 * profile whenever it exists, whatever the writable roots are, so no command can replace a pinned copy between its
+	 * check and its run (a root spelled `~/.ikeda-sandbox/**`, which srt reads as the directory, covers it too).
+	 */
+	scripts: readonly string[];
 }
 
 export interface Denies {
@@ -167,6 +173,7 @@ export function computeDenies(ctx: DenyContext): Denies {
 		...SRT_SHARED_TMP.filter((path) => darwin || ctx.exists(path)),
 		// A Seatbelt deny leaves no placeholder, so on macos the markers and the host python3 are denied wherever they are.
 		...(darwin ? [ctx.markers, ...(ctx.pythonTree ? [ctx.pythonTree] : [])] : []),
+		...ctx.scripts.filter((path) => ctx.exists(path)),
 	]);
 	const gitConfigs = unique([...ctx.index.gitConfigs, ...gitDirs.map((dir) => posix.join(dir, "config"))]).filter(
 		(path) => underWritable(path) && ctx.exists(path),

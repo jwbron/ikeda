@@ -4,8 +4,8 @@
 // A built-in name (`bash`, `powershell`, `read`, `write`, `edit`, `grep`, `find`, `ls`) owned by anything but ikeda
 // closes the session: a same-named tool from any top-level user or project extension loads ahead of a package and
 // wins, and it would run on the host (F-0.1 review). Every other tool ikeda does not own runs in pi's process outside
-// the sandbox, so it is refused unless the user policy declares it with a class, and until the judge (P4) and the
-// network plane (P5) arrive only `local` passes. In `sandbox-only` mode the refusal says that the mode denies it.
+// the sandbox, so it is refused unless the user policy declares it with a class. `local` passes here, and every other
+// class goes on to `gate/toolcall.ts`, which applies the class and the mode (P4).
 
 /** pi 1.7.0's built-in tool names on linux and macos (F-0.1). ikeda registers all eight. */
 export const BUILTIN_TOOLS = ["bash", "powershell", "read", "write", "edit", "grep", "find", "ls"] as const;
@@ -19,7 +19,12 @@ export interface ToolOwner {
 	sourceInfo: { path: string; source: string };
 }
 
-export type Verdict = { action: "allow" } | { action: "refuse"; reason: string } | { action: "close"; reason: string };
+export type Verdict =
+	| { action: "allow" }
+	| { action: "refuse"; reason: string }
+	| { action: "close"; reason: string }
+	/** A tool ikeda does not own, declared with a class `gate/toolcall.ts` decides. */
+	| { action: "classed"; toolClass: Exclude<ToolClass, "local"> };
 
 /** Whether a source path is ikeda's own extension. */
 export type IsOwn = (path: string) => boolean;
@@ -41,19 +46,12 @@ export function declaredClass(declared: Readonly<Record<string, unknown>>, name:
 	return value === "local" || value === "readOnly" || value === "judged" || value === "hostExec" ? value : undefined;
 }
 
-const LATER: Record<Exclude<ToolClass, "local">, string> = {
-	readOnly: "readOnly tools pass within their budget once the network plane arrives (P5)",
-	judged: "judged tools go to the judge once it arrives (P4)",
-	hostExec: "hostExec tools go to the human once the approval dialogs arrive (P4)",
-};
-
-/** The gate's verdict for one tool call. */
+/** The ownership verdict for one tool call. A declared class other than `local` goes on to `gate/toolcall.ts`. */
 export function decideToolCall(input: {
 	toolName: string;
 	tools: readonly ToolOwner[];
 	isOwn: IsOwn;
 	declared: Readonly<Record<string, unknown>>;
-	mode: GateMode;
 }): Verdict {
 	const problems = builtinProblems(input.tools, input.isOwn);
 	if (problems.length > 0) return { action: "close", reason: problems.join("; ") };
@@ -69,10 +67,5 @@ export function decideToolCall(input: {
 				"policy does not declare it. Only the human can declare a tool, in the policy's tools map.",
 		};
 	if (cls === "local") return { action: "allow" };
-	if (input.mode === "sandbox-only")
-		return {
-			action: "refuse",
-			reason: `ikeda refused ${tool.name}: it is declared ${cls}, and sandbox-only mode denies every judged action.`,
-		};
-	return { action: "refuse", reason: `ikeda refused ${tool.name}: it is declared ${cls}, and ${LATER[cls]}.` };
+	return { action: "classed", toolClass: cls };
 }

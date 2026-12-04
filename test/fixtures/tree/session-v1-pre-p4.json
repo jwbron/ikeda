@@ -1,0 +1,13 @@
+{
+	"version": 1,
+	"tree": {
+		"budgets": { "sessionBytes": 1200 },
+		"firstContact": { "example.com": "allowed" },
+		"privateData": true,
+		"reverts": 2,
+		"escalations": { "judgeDenials": 4 }
+	},
+	"tokens": [
+		{ "hash": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0", "child": "child-a", "pid": 4242 }
+	]
+}

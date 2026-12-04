@@ -6,7 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nodeStateFs } from "../../src/state/files.ts";
-import { createTreeClient, MAX_CONNECTIONS, MAX_REQUEST_BYTES, TreeService, treeCall } from "../../src/state/tree.ts";
+import {
+	createTreeClient,
+	MAX_AUTHORITY_BYTES,
+	MAX_CONNECTIONS,
+	MAX_REQUEST_BYTES,
+	MAX_RESPONSE_BYTES,
+	TreeService,
+	treeCall,
+} from "../../src/state/tree.ts";
 import { type FakeChild, startFakeChild } from "../fixtures/fake-child.ts";
 
 const conformance = { tags: ["conformance"], timeout: 30_000 };
@@ -162,7 +170,7 @@ describe("tree state", () => {
 });
 
 /** Writes `payload` on one connection and returns everything the service sent before it closed the connection. */
-function exchange(socketPath: string, payload: string): Promise<string> {
+function exchange(socketPath: string, payload: string | Buffer): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const socket = createConnection(socketPath);
 		let received = "";
@@ -195,6 +203,25 @@ describe("tree connections", () => {
 		expect(Buffer.byteLength(over)).toBeGreaterThan(MAX_REQUEST_BYTES);
 		expect(await exchange(service.socketPath, over)).toBe("");
 		expect(service.snapshot().reverts).toBe(1);
+	});
+
+	it("bound a refusal's answer to MAX_RESPONSE_BYTES too, however its reason grows", conformance, async () => {
+		const service = await startService();
+		const token = service.issue("self");
+		service.attach(token, process.pid);
+		// Each byte that is not UTF-8 reads as U+FFFD, three bytes, so a key within the request limit makes a refusal
+		// ("unknown key <key>") about three times as long, well past the answer limit.
+		const head = Buffer.from(JSON.stringify({ id: 7, token, pid: process.pid, method: "get" }).slice(0, -1));
+		const key = Buffer.concat([Buffer.from(',"key":"'), Buffer.alloc(60_000, 0x80), Buffer.from('"}\n')]);
+		const request = Buffer.concat([head, key]);
+		expect(request.length).toBeLessThan(MAX_REQUEST_BYTES);
+		const answer = await exchange(service.socketPath, request);
+		expect(answer.endsWith("\n")).toBe(true);
+		expect(Buffer.byteLength(answer) - 1).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+		expect(JSON.parse(answer)).toEqual({ id: 7, ok: false, error: `the answer is over ${MAX_RESPONSE_BYTES} bytes` });
+		// A short refusal still comes through whole.
+		const client = createTreeClient(service.socketPath, token, process.pid);
+		await expect(client.get("no.such.key")).rejects.toThrow("unknown key no.such.key");
 	});
 
 	it("serve only the first of two requests sent on one connection", conformance, async () => {
@@ -275,5 +302,61 @@ describe("the tree client", () => {
 			for (const socket of sockets) socket.destroy();
 			await new Promise<void>((resolve) => silent.close(() => resolve()));
 		}
+	});
+
+	it(
+		"rejects an answer over MAX_RESPONSE_BYTES, also when its newline arrives with the rest",
+		conformance,
+		async () => {
+			const path = join(dir, "big.sock");
+			const sockets = new Set<Socket>();
+			const big = JSON.stringify({ id: 1, ok: true, result: "x".repeat(MAX_RESPONSE_BYTES) });
+			let split = true;
+			const server = createServer((socket) => {
+				sockets.add(socket);
+				socket.once("data", () => {
+					if (!split) {
+						socket.write(`${big}\n`);
+						return;
+					}
+					// Within the limit before the newline, then the rest and the newline in one chunk.
+					socket.write(big.slice(0, MAX_RESPONSE_BYTES - 100));
+					setTimeout(() => socket.write(`${big.slice(MAX_RESPONSE_BYTES - 100)}\n`), 50);
+				});
+			});
+			await new Promise<void>((resolve) => server.listen(path, resolve));
+			try {
+				const request = { id: 1, token: "t", pid: process.pid, method: "hello" as const };
+				await expect(treeCall(path, request)).rejects.toThrow("tree: the answer is too large");
+				split = false;
+				await expect(treeCall(path, request)).rejects.toThrow("tree: the answer is too large");
+			} finally {
+				for (const socket of sockets) socket.destroy();
+				await new Promise<void>((resolve) => server.close(() => resolve()));
+			}
+		},
+	);
+
+	it("reads the root's full typed text and answers in one answer, however much was recorded", conformance, async () => {
+		const service = await startService();
+		for (let i = 0; i < 40; i++) service.recordTyped(`${i} ${"\u0001".repeat(9000)}`);
+		service.recordAskUserAnswers(
+			Array.from({ length: 40 }, (_, i) => ({
+				toolCallId: `call-${i}`,
+				question: "\u0002".repeat(5000),
+				answer: "\u0003".repeat(5000),
+			})),
+		);
+		const token = service.issue("self");
+		service.attach(token, process.pid);
+		const client = createTreeClient(service.socketPath, token, process.pid);
+		const typed = (await client.get("typedText")) as string[];
+		const answers = (await client.get("askUserAnswers")) as unknown[];
+		expect(typed.length).toBeGreaterThanOrEqual(5);
+		expect(answers.length).toBeGreaterThanOrEqual(5);
+		expect(typed).toEqual(service.snapshot().typedText);
+		expect(answers).toEqual(service.snapshot().askUserAnswers);
+		expect(Buffer.byteLength(JSON.stringify(typed))).toBeLessThanOrEqual(MAX_AUTHORITY_BYTES);
+		expect(typed.at(-1)?.startsWith("39 ")).toBe(true);
 	});
 });

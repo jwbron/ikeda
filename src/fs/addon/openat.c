@@ -199,15 +199,19 @@ static napi_value rename_at(napi_env env, napi_callback_info info) {
 
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-// readdirAt(dirFd): string[], sorted by byte order as node's readdir is. The listing reads its own descriptor, opened
-// as "." relative to dirFd, so it starts at the top every time and leaves the caller's descriptor and its offset alone.
+// readdirAt(dirFd, maxEntries?): string[], sorted by byte order as node's readdir is. The listing reads its own
+// descriptor, opened as "." relative to dirFd, so it starts at the top every time and leaves the caller's descriptor and
+// its offset alone. With maxEntries (a whole number, 0 or more) the read stops once it holds that many names, so a huge
+// directory is never read whole: the result is then the first maxEntries names in the directory's own order, sorted.
 static napi_value readdir_at(napi_env env, napi_callback_info info) {
-	size_t argc = 1, count = 0, capacity = 0;
-	napi_value argv[1], result, entry;
-	int32_t dir_fd;
+	size_t argc = 2, count = 0, capacity = 0;
+	napi_value argv[2], result, entry;
+	int32_t dir_fd, max_entries;
 	char **names = NULL;
 	CHECK(napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 	if (!dir_fd_arg(env, argv, argc, 0, &dir_fd)) return NULL;
+	// Absent or undefined: no limit (-1), which an argument can never be.
+	if (!int_arg(env, argv, argc, 1, -1, 0, INT32_MAX, &max_entries)) return NULL;
 	int fd = openat(dir_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (fd < 0) return throw_errno(env, errno, "scandir");
 	DIR *dir = fdopendir(fd);
@@ -218,6 +222,7 @@ static napi_value readdir_at(napi_env env, napi_callback_info info) {
 	}
 	int err = 0;
 	for (;;) {
+		if (max_entries >= 0 && count >= (size_t)max_entries) break;
 		errno = 0;
 		struct dirent *d = readdir(dir);
 		if (d == NULL) {

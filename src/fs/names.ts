@@ -83,10 +83,13 @@ function gitDenial(after: readonly string[]): string | undefined {
 }
 
 /**
- * Whether a canonical path is write-denied: outside every writable root, inside a write deny, holding a protected name
- * below its root, inside a protected part of a git directory, or read-denied (a write or edit of a secret).
+ * Whether a canonical path is write-denied: not the policy's `exactWritePath` when it has one, outside every writable
+ * root, inside a write deny, holding a protected name below its root, inside a protected part of a git directory, or
+ * read-denied (a write or edit of a secret). The exact path matches exactly, never folded.
  */
 export function writeDenial(path: string, policy: FsPolicy): string | undefined {
+	if (policy.exactWritePath !== undefined && path !== policy.exactWritePath)
+		return `${path} is not the one file this write was approved for (${policy.exactWritePath})`;
 	const fold = foldsCase(policy);
 	const folded = (part: string): string => (fold ? part.toLowerCase() : part);
 	const root = policy.writeRoots.filter((r) => within(path, r)).sort((a, b) => b.length - a.length)[0];

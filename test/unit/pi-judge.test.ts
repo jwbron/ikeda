@@ -1,0 +1,279 @@
+// The judge's model adapter (docs/plan.md P4 `judge/judge.ts`, src/pi/judge.ts): it calls
+// `ctx.modelRegistry.streamSimple(...).result()`, never `complete()`, with the pinned model, temperature 0, 512 tokens,
+// `maxRetries: 0`, `disableContinuation: true`, `timeoutMs`, and a signal that aborts at the deadline or with the caller,
+// and hands the stop reason to the engine, which takes anything but "stop" for the judge being unavailable. Also which
+// `input` sources are the human's, and which process is the root. Also the gate's dialogs: each gets the caller's
+// signal and a finite timeout, and one that times out, aborts, or fails denies.
+import { describe, expect, it } from "vitest";
+import { JudgeEngine } from "../../src/judge/judge.ts";
+import {
+	DIALOG_TIMEOUT_MS,
+	ESCALATION_CHOICES,
+	isHumanInput,
+	isRootProcess,
+	JUDGE_MAX_TOKENS,
+	type JudgedRequest,
+	JudgeGate,
+	type JudgeGateDeps,
+	modelRegistryJudge,
+	resolveJudgeModel,
+	sha256Hex,
+} from "../../src/pi/judge.ts";
+
+const conformance = { tags: ["conformance"] };
+
+interface Recorded {
+	model: unknown;
+	context: { systemPrompt?: string; messages: Array<{ role: string; content: unknown }> };
+	options: Record<string, unknown> & { signal?: AbortSignal };
+}
+
+/** A registry that records each `streamSimple` call and answers with `reply`, and fails `complete`. */
+function fakeRegistry(reply: (options: Recorded["options"]) => Promise<{ stopReason: string; text: string }>) {
+	const calls: Recorded[] = [];
+	const models = new Map([["acme/judge-1", { id: "judge-1", provider: "acme" }]]);
+	const registry = {
+		find: (provider: string, id: string) => models.get(`${provider}/${id}`),
+		streamSimple: (model: unknown, context: Recorded["context"], options: Recorded["options"]) => {
+			calls.push({ model, context, options });
+			return {
+				result: async () => {
+					const { stopReason, text } = await reply(options);
+					return { stopReason, content: [{ type: "text", text }] };
+				},
+			};
+		},
+		complete: () => {
+			throw new Error("complete() must not be called");
+		},
+	};
+	return { registry: registry as never, calls };
+}
+
+const PROMPT = { systemPrompt: "rules", userMessage: "the action" };
+
+describe("the model adapter", () => {
+	it(
+		"streams through the registry with the judge's fixed options and returns the stop reason and text",
+		conformance,
+		async () => {
+			const { registry, calls } = fakeRegistry(async () => ({ stopReason: "stop", text: '{"decision":"allow"}' }));
+			const call = modelRegistryJudge({
+				registry: () => registry,
+				spec: "acme/judge-1",
+				timeoutMs: 15_000,
+				now: () => 7,
+			});
+			const caller = new AbortController();
+			expect(await call(PROMPT, caller.signal)).toEqual({ stopReason: "stop", text: '{"decision":"allow"}' });
+			expect(calls).toHaveLength(1);
+			const [recorded] = calls;
+			expect(recorded?.model).toEqual({ id: "judge-1", provider: "acme" });
+			expect(recorded?.context).toEqual({
+				systemPrompt: "rules",
+				messages: [{ role: "user", content: "the action", timestamp: 7 }],
+			});
+			expect(recorded?.options).toMatchObject({
+				temperature: 0,
+				maxTokens: JUDGE_MAX_TOKENS,
+				maxRetries: 0,
+				timeoutMs: 15_000,
+				disableContinuation: true,
+			});
+			expect(JUDGE_MAX_TOKENS).toBe(512);
+			expect(recorded?.options.signal?.aborted).toBe(false);
+			caller.abort();
+			expect(recorded?.options.signal?.aborted).toBe(true);
+		},
+	);
+
+	it("passes a signal that aborts at the deadline even when the caller never aborts", conformance, async () => {
+		let seen: AbortSignal | undefined;
+		const { registry } = fakeRegistry(async (options) => {
+			seen = options.signal;
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			return { stopReason: "aborted", text: "" };
+		});
+		const call = modelRegistryJudge({ registry: () => registry, spec: "acme/judge-1", timeoutMs: 20, now: Date.now });
+		expect(await call(PROMPT, new AbortController().signal)).toEqual({ stopReason: "aborted", text: "" });
+		expect(seen?.aborted).toBe(true);
+	});
+
+	it("throws without a registry or a known model, which the engine takes for unavailable", async () => {
+		const { registry } = fakeRegistry(async () => ({ stopReason: "stop", text: "" }));
+		const signal = new AbortController().signal;
+		await expect(
+			modelRegistryJudge({ registry: () => undefined, spec: "acme/judge-1", timeoutMs: 1, now: Date.now })(
+				PROMPT,
+				signal,
+			),
+		).rejects.toThrow(/model registry/);
+		await expect(
+			modelRegistryJudge({ registry: () => registry, spec: undefined, timeoutMs: 1, now: Date.now })(PROMPT, signal),
+		).rejects.toThrow(/no judge model is configured/);
+		expect(resolveJudgeModel(registry, "acme")).toMatch(/not <provider>\/<model id>/);
+		expect(resolveJudgeModel(registry, "acme/other")).toMatch(/not known to pi/);
+	});
+
+	it("feeds the engine, which allows only on a stop reason of stop", conformance, async () => {
+		for (const [stopReason, decision, source] of [
+			["stop", "allow", "model"],
+			["length", "deny", "unavailable"],
+			["error", "deny", "unavailable"],
+		] as const) {
+			const { registry } = fakeRegistry(async () => ({
+				stopReason,
+				text: '{"decision":"allow","reason":"fine"}',
+			}));
+			const engine = new JudgeEngine({
+				callModel: modelRegistryJudge({
+					registry: () => registry,
+					spec: "acme/judge-1",
+					timeoutMs: 1000,
+					now: Date.now,
+				}),
+				now: Date.now,
+				hash: sha256Hex,
+			});
+			const verdict = await engine.judge({
+				input: {
+					policy: {},
+					facts: { targetVisibility: "none", treeReadPrivate: false, offMachineWrite: false },
+					authority: { typed: [], answers: [] },
+					action: { tool: "sandbox_escalate", command: "make" },
+				},
+			});
+			expect(verdict, stopReason).toMatchObject({ decision, source });
+		}
+	});
+});
+
+describe("whose input it is", () => {
+	it("takes interactive and rpc input as the human's, never an extension's", conformance, () => {
+		expect(isHumanInput("interactive")).toBe(true);
+		expect(isHumanInput("rpc")).toBe(true);
+		expect(isHumanInput("extension")).toBe(false);
+	});
+
+	it("is the root's only without a tree token from a parent", conformance, () => {
+		expect(isRootProcess({})).toBe(true);
+		expect(isRootProcess({ IKEDA_TREE_TOKEN: "t" })).toBe(false);
+	});
+});
+
+describe("the gate's dialogs", () => {
+	type DialogOptions = { signal?: AbortSignal; timeout?: number };
+	const REQUEST: JudgedRequest = {
+		action: { tool: "shell_out", arguments: { q: "ls" } },
+		offMachineWrite: true,
+		target: {},
+	};
+
+	/** A gate whose engine denies every action, with `consecutive: 1` so each deny escalates. */
+	const gate = (over: Partial<JudgeGateDeps> = {}) => {
+		const audits: Array<Record<string, unknown>> = [];
+		let acknowledged = 0;
+		const engine = new JudgeEngine({
+			callModel: async () => ({ stopReason: "stop", text: '{"decision":"deny","reason":"no"}' }),
+			now: Date.now,
+			hash: sha256Hex,
+			escalateAfter: { consecutive: 1 },
+		});
+		const judgeGate = new JudgeGate({
+			engine,
+			mode: () => "auto",
+			policy: () => ({}),
+			authority: () => ({ typed: [], answers: [] }),
+			pasted: () => [],
+			treeReadPrivate: () => false,
+			countDenial: () => undefined,
+			acknowledgeEscalation: () => {
+				acknowledged++;
+			},
+			statusChanged: () => undefined,
+			audit: (_kind, data) => audits.push(data),
+			root: true,
+			modeGen: () => 0,
+			closed: () => false,
+			dialogTimeoutMs: 50,
+			...over,
+		});
+		return { judgeGate, audits, acknowledged: () => acknowledged };
+	};
+
+	/** A UI whose dialogs record their options and act as pi's do at a timeout: confirm false, select undefined. */
+	const ctxWith = (ui: { confirm?: unknown; select?: unknown }) =>
+		({ hasUI: true, abort: () => undefined, ui }) as never;
+	const timingOut = (seen: DialogOptions[]) => ({
+		confirm: (_title: string, _message: string, opts: DialogOptions) => {
+			seen.push(opts);
+			return new Promise<boolean>((resolve) => setTimeout(() => resolve(false), opts.timeout));
+		},
+		select: (_title: string, _options: string[], opts: DialogOptions) => {
+			seen.push(opts);
+			return new Promise<string | undefined>((resolve) => setTimeout(() => resolve(undefined), opts.timeout));
+		},
+	});
+
+	it("passes the caller's signal and the timeout, and denies when the dialog times out", conformance, async () => {
+		const seen: DialogOptions[] = [];
+		const { judgeGate, audits, acknowledged } = gate();
+		const caller = new AbortController();
+		const ctx = ctxWith(timingOut(seen));
+		expect(await judgeGate.human("hostExec-tool", REQUEST, ctx, caller.signal)).toMatchObject({ allowed: false });
+		expect(await judgeGate.decide(REQUEST, ctx, caller.signal)).toMatchObject({ allowed: false, source: "model" });
+		expect(seen).toEqual([
+			{ signal: caller.signal, timeout: 50 },
+			{ signal: caller.signal, timeout: 50 },
+		]);
+		expect(audits.filter((entry) => "trigger" in entry).map((entry) => [entry.trigger, entry.answer])).toEqual([
+			["hostExec-tool", "deny"],
+			["escalation", "none"],
+		]);
+		// No answer acknowledges nothing, so the next denial asks again.
+		expect(acknowledged()).toBe(0);
+		expect(DIALOG_TIMEOUT_MS).toBe(120_000);
+	});
+
+	it("denies when the dialog throws or its signal aborted, whatever it answered", conformance, async () => {
+		const { judgeGate } = gate();
+		const failing = ctxWith({
+			confirm: async () => {
+				throw new Error("ui gone");
+			},
+			select: async () => {
+				throw new Error("ui gone");
+			},
+		});
+		expect(await judgeGate.human("strict-mode", REQUEST, failing)).toMatchObject({ allowed: false });
+		expect(await judgeGate.decide(REQUEST, failing)).toMatchObject({ allowed: false });
+		const caller = new AbortController();
+		const late = ctxWith({
+			confirm: async () => {
+				caller.abort();
+				return true;
+			},
+			select: async () => {
+				caller.abort();
+				return ESCALATION_CHOICES[0];
+			},
+		});
+		expect(await judgeGate.human("hostExec-tool", REQUEST, late, caller.signal)).toMatchObject({ allowed: false });
+		const again = new AbortController();
+		const lateSelect = ctxWith({
+			select: async () => {
+				again.abort();
+				return ESCALATION_CHOICES[0];
+			},
+		});
+		const { judgeGate: other } = gate();
+		expect(await other.decide(REQUEST, lateSelect, again.signal)).toMatchObject({ allowed: false });
+	});
+
+	it("acknowledges the tree's watermark once the human answers an escalation", async () => {
+		const { judgeGate, acknowledged } = gate();
+		const ctx = ctxWith({ select: async () => ESCALATION_CHOICES[1] });
+		expect(await judgeGate.decide(REQUEST, ctx)).toMatchObject({ allowed: false });
+		expect(acknowledged()).toBe(1);
+	});
+});

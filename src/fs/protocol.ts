@@ -24,6 +24,12 @@ export const FsPolicySchema = Type.Object({
 	 * this process's platform decides (`darwin`). The allow lists (`readAllow`, `writeRoots`) always match exactly.
 	 */
 	caseInsensitive: Type.Optional(Type.Boolean()),
+	/**
+	 * When set, the one canonical path this worker may write: every other path, a sibling in the same directory
+	 * included, is refused, as are the checks above for this one. A one-off widened worker gets the file the judge or the
+	 * human approved (`SandboxSession.widenedFileCall`).
+	 */
+	exactWritePath: Type.Optional(Type.String()),
 });
 export type FsPolicy = Static<typeof FsPolicySchema>;
 

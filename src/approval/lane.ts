@@ -2,7 +2,7 @@
 // write to a persistence surface with a lane (a protected working-tree name under a writable root, or an entry of the
 // home write list with a lane) goes to a dialog showing the exact diff or command, in every mode, and is refused when no
 // UI is present. Credential stores and secrets, `~/.ssh`, `~/.rustup`, pi's agent directory, ikeda's own state, config,
-// session, anchor, and marker directories, every `{ file }` credential source, every secret the index found (a symlink's
+// session, anchor, marker, and pinned-script directories, every `{ file }` credential source, every secret the index found (a symlink's
 // target included), the openat addon, the host python3's tree, the shared cache configuration, the policy's `denyRead`
 // and `denyWrite`, git directories, and `/`, the home directory, and their ancestors have no lane: those are refused
 // before any dialog or read. A path holding a glob character is refused too, since srt would expand it (or strip a
@@ -104,6 +104,7 @@ export function laneContext(input: LaneInput): LaneContext {
 		input.sandbox.sessions,
 		input.sandbox.anchors,
 		input.sandbox.markers,
+		input.sandbox.scripts,
 		input.markers,
 		input.addonDir,
 		...(input.pythonTree ? [input.pythonTree] : []),
@@ -132,6 +133,24 @@ function noLaneEntry(path: string, ctx: LaneContext): string | undefined {
 		// A writable root or the home directory inside the shared directory carves its own subtree out.
 		return ![...ctx.roots, ctx.home].some((root) => root !== entry && within(root, entry) && within(path, root));
 	});
+}
+
+/**
+ * The entry with no lane or with a lane (`homeLane`) that `path` is or lies in, or undefined: what a widening
+ * (`sandbox/escalate.ts`) may not make writable. A path that only holds such an entry is left to the widened profile's
+ * own checks (`sandbox/profiles.ts` `widenedProfile`), which refuse a write-list entry and keep the rest denied under it.
+ */
+export function protectedContaining(path: string, ctx: LaneContext): string | undefined {
+	const ci = ctx.caseInsensitive;
+	const hard = ctx.noLane.find((entry) => withinDeny(path, entry, ci));
+	if (hard !== undefined) return hard;
+	const soft = ctx.noLaneOutsideRoots.find(
+		(entry) =>
+			withinDeny(path, entry, ci) &&
+			![...ctx.roots, ctx.home].some((root) => root !== entry && within(root, entry) && within(path, root)),
+	);
+	if (soft !== undefined) return soft;
+	return ctx.homeLane.find((entry) => withinDeny(path, entry, ci));
 }
 
 /** Whether `path` is a protected working-tree name, or lies in one, below a writable root. */

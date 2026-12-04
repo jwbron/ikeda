@@ -47,7 +47,12 @@ async function mode(args: string, runtime: Runtime): Promise<string> {
 	if (!wanted) return `mode: ${runtime.mode()}`;
 	if (!isMode(wanted)) return `unknown mode ${wanted}, expected one of ${MODES.join(", ")}`;
 	const from = runtime.mode();
-	runtime.setMode(wanted);
+	try {
+		// Recorded in the session tree, where children (P8) read it, and shown in the footer.
+		runtime.setMode(wanted);
+	} catch (error) {
+		return `mode: still ${from}, the session tree did not take ${wanted}: ${error instanceof Error ? error.message : String(error)}`;
+	}
 	audit?.write("mode", { from, to: wanted, by: "human" });
 	return `mode: ${wanted}`;
 }

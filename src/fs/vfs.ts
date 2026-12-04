@@ -251,6 +251,11 @@ export class Vfs {
 				if (!sameId({ dev: st.dev, ino: st.ino }, ids1[comps.length - 1]))
 					throw new Refused(`${abs} changed between the check and the open`);
 				if (mode === "dir" ? !st.isDirectory() : !st.isFile()) throw new Refused(`${abs} is not a regular file`);
+				// An approval for one file: a hard link would carry the write to another name, which nothing approved.
+				if (mode === "write" && this.policy.exactWritePath !== undefined && st.nlink > 1n)
+					throw new Refused(
+						`${abs} has another hard link, so writing it would change a file this write was not approved for`,
+					);
 			}
 			if (this.pause) await this.pause("post");
 			const ids2 = await this.walk(walked, "w2");

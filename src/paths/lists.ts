@@ -28,6 +28,11 @@ export interface SandboxPaths {
 	markers: string;
 	/** This session's marker directory. */
 	markerDir: string;
+	/**
+	 * Where every session's judged scripts' pinned copies live (`sandbox/escalate.ts` `writePinnedScript`): readable,
+	 * write-denied in every profile (`DenyContext.scripts`), and with no human lane.
+	 */
+	scripts: string;
 }
 
 export const SANDBOX_ROOT = ".ikeda-sandbox";
@@ -47,6 +52,7 @@ export function sandboxPaths(home: string, sessionId: string): SandboxPaths {
 		anchor: posix.join(root, "anchor", sessionId),
 		markers: posix.join(root, "markers"),
 		markerDir: posix.join(root, "markers", sessionId),
+		scripts: posix.join(root, "scripts"),
 	};
 }
 

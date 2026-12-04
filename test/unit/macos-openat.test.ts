@@ -250,6 +250,35 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("maco
 		});
 	});
 
+	it("readdirAt with maxEntries stops reading at that many names, the first in the directory's own order", () => {
+		withDir((dirFd, dir) => {
+			for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(dir, `n${(i * 7919) % 1000}`), "");
+			const order: string[] = [];
+			const handle = fs.opendirSync(dir);
+			for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) order.push(entry.name);
+			handle.closeSync();
+			// Read in the directory's order and stopped, then sorted: never the whole listing sorted and cut.
+			expect(addon.readdirAt(dirFd, 3)).toEqual(order.slice(0, 3).sort());
+			expect(addon.readdirAt(dirFd, 0)).toEqual([]);
+			expect(addon.readdirAt(dirFd, 40)).toEqual(fs.readdirSync(dir));
+			expect(addon.readdirAt(dirFd, 1000)).toEqual(fs.readdirSync(dir));
+			expect(addon.readdirAt(dirFd, undefined)).toEqual(fs.readdirSync(dir));
+		});
+	});
+
+	it.each([
+		["a fraction", 2.5],
+		["a negative number", -1],
+		["NaN", Number.NaN],
+		["an infinity", Number.POSITIVE_INFINITY],
+		["a number past int32", 2 ** 31],
+		["a string", "3"],
+	])("readdirAt refuses %s as maxEntries", (_what, bad) => {
+		withDir((dirFd) => {
+			expect(() => addon.readdirAt(dirFd, bad as number)).toThrow(expect.objectContaining({ name: "TypeError" }));
+		});
+	});
+
 	it("readdirAt of an empty directory is an empty list", () => {
 		withDir((dirFd) => {
 			expect(addon.readdirAt(dirFd)).toEqual([]);
