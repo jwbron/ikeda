@@ -93,17 +93,28 @@ describe("the broker channel from the sandbox", () => {
 	it("is not reached through its loopback address as an IP literal", conformance, async () => {
 		// srt's allow list carries 127.0.0.1:<port> for its resolved-address check, so its proxy accepts the
 		// connection, and ikeda's request decider refuses the request with 403 before anything reaches the channel,
-		// which would have answered 421 and audited a refusal.
+		// which would have answered 421 and audited a refusal. srt's NO_PROXY names 127.0.0.1, so curl would skip the
+		// proxy: without NO_PROXY the request goes through it. A direct TCP connection, below any TLS, is refused by the
+		// system (srt's network namespace on linux, the profile's loopback deny on macos).
 		const h = await active();
 		const port = h.runtime.sandbox()?.channel?.port;
+		const auditPath = join(h.stateDir, "audit/audit.jsonl");
+		// The startup canary's own wrong-token probe is audited before this point.
+		const before = readFileSync(auditPath, "utf8").length;
 		for (const url of [`https://127.0.0.1:${port}/health`, `http://127.0.0.1:${port}/health`]) {
-			const { output } = await run(
+			const proxied = await run(
 				h,
-				curlStatus(`--proxy "$HTTPS_PROXY" -H "Authorization: Bearer $IKEDA_BROKER_TOKEN" ${url}`),
+				`env -u NO_PROXY -u no_proxy ${curlStatus(`--proxy "$HTTPS_PROXY" -H "Authorization: Bearer $IKEDA_BROKER_TOKEN" ${url}`)}`,
 			);
-			expect(code(output), `${url}: ${output}`).toBe("403");
+			expect(code(proxied.output), `${url}: ${proxied.output}`).toBe("403");
 		}
-		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
+		const direct = await run(
+			h,
+			`node -e 'const s=require("net").connect(${port},"127.0.0.1");s.setTimeout(10000,()=>{console.log("TIMEOUT");process.exit(0)});s.on("connect",()=>{console.log("CONNECTED");process.exit(0)});s.on("error",(e)=>{console.log("ERRNO "+e.code);process.exit(0)})'`,
+		);
+		expect(direct.output, `direct: ${direct.output}`).toMatch(/^ERRNO (EPERM|EACCES|ECONNREFUSED|ENETUNREACH)$/m);
+		const log = readFileSync(auditPath, "utf8").slice(before);
+		expect(log).toContain('"kind":"wrap"');
 		expect(log).not.toContain('"kind":"broker_refused"');
 	});
 

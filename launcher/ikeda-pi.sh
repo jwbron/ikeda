@@ -48,8 +48,14 @@ ikeda_check_home() {
 	fi
 }
 
+# The kernel name from /usr/bin/uname, so a uname earlier on PATH cannot pick the platform branch. Falls back to the
+# uname on PATH only where /usr/bin has none.
+ikeda_os() {
+	if [ -x /usr/bin/uname ]; then /usr/bin/uname -s; else "$(command -v uname)" -s; fi
+}
+
 ikeda_state_dir() {
-	case "$(uname -s)" in
+	case "$(ikeda_os)" in
 	Darwin) printf '%s/Library/Application Support/ikeda' "$HOME" ;;
 	*) printf '%s/.local/state/ikeda' "$HOME" ;;
 	esac
@@ -57,7 +63,7 @@ ikeda_state_dir() {
 
 # The per-user root of pi's private TMPDIRs, src/paths/state.ts piTmpRoot. On macos /var is a link to /private/var.
 ikeda_tmp_root() {
-	case "$(uname -s)" in
+	case "$(ikeda_os)" in
 	Darwin) printf '/private/var/tmp/ikeda-%s' "$(id -u)" ;;
 	*) printf '/var/tmp/ikeda-%s' "$(id -u)" ;;
 	esac
@@ -85,7 +91,9 @@ ikeda_pinned_version() {
 
 # ikeda_watchdog <ready file> <nonce> <pid> <process group, or empty> <timeout seconds>
 # Waits for the ready file to hold the nonce. Otherwise stops pi: its whole process group when it has one of its own,
-# else the pid. The watchdog may itself be in that group, so it ignores TERM and sends KILL last.
+# else the pid. The group is named before setsid makes it, so when it does not exist (setsid has not run yet, or
+# failed) the pid is signalled instead, and the KILL checks both. The watchdog may itself be in that group, so it
+# ignores TERM and sends KILL last, to the pid before the group.
 ikeda_watchdog() {
 	trap '' TERM
 	ikeda_ticks=$(($5 * 5))
@@ -103,12 +111,15 @@ ikeda_watchdog() {
 		ikeda_tick=$((ikeda_tick + 1))
 	done
 	rm -f -- "$1"
-	ikeda_target=$3
-	[ -z "$4" ] || ikeda_target="-$4"
 	printf 'ikeda-pi: ikeda did not confirm it loaded within %s s, so pi (pid %s) was stopped\n' "$5" "$3" >&2
-	kill -TERM -- "$ikeda_target" 2>/dev/null
+	if [ -n "$4" ] && kill -0 -- "-$4" 2>/dev/null; then
+		kill -TERM -- "-$4" 2>/dev/null
+	else
+		kill -TERM -- "$3" 2>/dev/null
+	fi
 	sleep 1
-	if kill -0 -- "$ikeda_target" 2>/dev/null; then kill -KILL -- "$ikeda_target" 2>/dev/null; fi
+	if kill -0 -- "$3" 2>/dev/null; then kill -KILL -- "$3" 2>/dev/null; fi
+	if [ -n "$4" ] && kill -0 -- "-$4" 2>/dev/null; then kill -KILL -- "-$4" 2>/dev/null; fi
 	return 0
 }
 
@@ -145,8 +156,9 @@ ikeda_launch() {
 
 	# pi's process group. An interactive shell starts this script as its own group leader, so pi (which keeps this
 	# pid through exec) leads its group. Otherwise, without a terminal, setsid makes a new group, keeping the pid
-	# because this process is not a group leader. With a terminal and no group of its own, only the pid is killed,
-	# since setsid would take the terminal away.
+	# because this process is not a group leader. macos ships no setsid binary, so there the stock /usr/bin/perl, run
+	# through /usr/bin/env without the variables that load perl code, calls setsid(2) and execs pi in the same process.
+	# With a terminal and no group of its own, only the pid is killed, since setsid would take the terminal away.
 	ikeda_pgid=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')
 	ikeda_setsid=""
 	if [ "$ikeda_pgid" = "$$" ]; then
@@ -154,12 +166,15 @@ ikeda_launch() {
 	elif [ ! -t 0 ] && command -v setsid >/dev/null 2>&1; then
 		ikeda_group=$$
 		ikeda_setsid=setsid
+	elif [ ! -t 0 ] && [ "$(ikeda_os)" = Darwin ] && [ -x /usr/bin/perl ]; then
+		ikeda_group=$$
+		ikeda_setsid=perl
 	else
 		ikeda_group=""
 	fi
 
-	# Arguments for env: -u for each removed name, the nonce and TMPDIR, then pi and its arguments. exec keeps this
-	# shell's pid, so pi runs as $$ and writes <state>/ready/$$.
+	# Arguments for /usr/bin/env: -u for each removed name, the nonce and TMPDIR, then pi and its arguments. exec keeps
+	# this shell's pid, so pi runs as $$ and writes <state>/ready/$$.
 	set -- "$ikeda_pi" "$@"
 	set -- "IKEDA_LAUNCH_NONCE=$ikeda_nonce" "TMPDIR=$ikeda_tmp" "$@"
 	while IFS= read -r ikeda_name; do
@@ -167,12 +182,16 @@ ikeda_launch() {
 	done <<EOF
 $ikeda_strip
 EOF
-	[ -z "$ikeda_setsid" ] || set -- env "$@"
+	[ -z "$ikeda_setsid" ] || set -- /usr/bin/env "$@"
 
 	# The watchdog runs in a subshell that exits at once, so it is not left as a zombie child of pi.
 	(ikeda_watchdog "$ikeda_ready_file" "$ikeda_nonce" "$$" "$ikeda_group" "$ikeda_timeout" </dev/null >/dev/null &)
+	if [ "$ikeda_setsid" = perl ]; then
+		exec /usr/bin/env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL5DB /usr/bin/perl -MPOSIX \
+			-e 'POSIX::setsid() > 0 or die "ikeda-pi: setsid failed: $!\n"; exec { $ARGV[0] } @ARGV or die "ikeda-pi: cannot run $ARGV[0]: $!\n"' -- "$@"
+	fi
 	if [ -n "$ikeda_setsid" ]; then exec setsid "$@"; fi
-	exec env "$@"
+	exec /usr/bin/env "$@"
 }
 
 ikeda_main() {

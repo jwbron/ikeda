@@ -7,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { localExec } from "../../src/pi/sandbox.ts";
 import { allowedNames } from "../../src/sandbox/bash.ts";
 import { nodeLookupProbe, PERL_SETSID, psProbe } from "../../src/sandbox/canary.ts";
+import { KILL_ATTEMPTS, killCommandTree } from "../../src/sandbox/cleanup.ts";
 import type { Profile } from "../../src/sandbox/profiles.ts";
 import { forceLoseSandboxManager, SrtBackend } from "../../src/sandbox/srt.ts";
+import { appliesOn } from "../fixtures/fake-home.ts";
 import { toolResults } from "../plugin/harness.ts";
 import {
 	childrenNamed,
@@ -83,11 +85,20 @@ describe("startup", () => {
 		expect(h.ui.statuses.get("ikeda")).toBe("ikeda: active");
 	});
 
-	it("closes when srt's seccomp helper is missing (simulated by config)", conformance, async () => {
+	// The same config closes the session on both platforms, for each platform's own reason. linux: srt skips its
+	// seccomp helper (apply-seccomp, which blocks unix sockets), and ikeda's start refuses a sandbox without it. macos:
+	// srt's profile allows every unix socket path, and ikeda's profile validation refuses that profile.
+	it("closes when srt is configured to allow every unix socket", conformance, async () => {
 		const h = await start({ backend: { network: { allowAllUnixSockets: true } } });
 		const state = h.runtime.state();
 		expect(state.status).toBe("closed");
-		expect("reason" in state ? state.reason : "").toMatch(/apply-seccomp/);
+		const reason = "reason" in state ? state.reason : "";
+		if (process.platform === "darwin") {
+			expect(reason).toMatch(/srt's macos profile failed ikeda's edit/);
+			expect(reason).toMatch(
+				/allows network beyond srt's proxy and the own port: \(allow network-\w+ \(\w+ unix-socket/,
+			);
+		} else expect(reason).toMatch(/apply-seccomp/);
 	});
 
 	it("reruns every startup check on /reload after a close", conformance, async () => {
@@ -201,7 +212,8 @@ describe("writes", () => {
 		const inside = join(h.project, "inside.txt");
 		const [out, inn] = await modelBash(h, `echo x > ${outside}`, `echo x > ${inside}`);
 		expect(out?.isError).toBe(true);
-		expect(out?.text).toMatch(/Read-only file system/);
+		// bwrap's read-only bind on linux, the Seatbelt write deny on macos.
+		expect(out?.text).toMatch(process.platform === "darwin" ? /Operation not permitted/ : /Read-only file system/);
 		expect(out?.text).toMatch(/partial effects/);
 		expect(inn?.isError).toBe(false);
 		expect(existsSync(outside)).toBe(false);
@@ -233,10 +245,9 @@ describe("writes", () => {
 describe("reads", () => {
 	it("hide every read-list fixture, app data included, and leave the rest readable", conformance, async () => {
 		const h = await active();
-		// ~/Library/Application Support is macos app data. On linux that path holds nothing an app put there.
-		const hidden = h.fake
-			.of("credential", "appData", "env", "pattern")
-			.filter((f) => process.platform === "darwin" || !f.path.startsWith("Library/Application Support/"));
+		// Each platform's read list holds its own app data trees: `~/.config/Slack` and the like on linux,
+		// `~/Library/Application Support` and the like on macos.
+		const hidden = h.fake.of("credential", "appData", "env", "pattern").filter((f) => appliesOn(f));
 		const visible = h.fake.of("dotfile", "exempt");
 		const script = [...hidden, ...visible]
 			.map(
@@ -362,14 +373,22 @@ describe("toolchains", () => {
 		},
 	);
 
-	it("a test suite binding 127.0.0.1:0 passes", conformance, async () => {
+	// linux: srt's network namespace has its own loopback, so a test suite's server binds and answers. macos: the
+	// profile keeps srt's allowLocalBinding false (L-096), so the bind fails with EPERM until background.ts.
+	it("a test suite binding 127.0.0.1:0 passes on linux and is refused on macos", conformance, async () => {
 		const h = await active();
 		const { exitCode, output } = await run(
 			h,
 			`node -e 'const n=require("net");const s=n.createServer(c=>c.end("hi")).listen(0,"127.0.0.1",()=>{n.connect(s.address().port,"127.0.0.1").on("data",d=>{console.log("bound-"+d);s.close()})})'`,
 		);
-		expect(output).toContain("bound-hi");
-		expect(exitCode).toBe(0);
+		if (process.platform === "darwin") {
+			expect(output).toMatch(/listen EPERM/);
+			expect(output).not.toContain("bound-hi");
+			expect(exitCode).not.toBe(0);
+		} else {
+			expect(output).toContain("bound-hi");
+			expect(exitCode).toBe(0);
+		}
 	});
 });
 
@@ -481,16 +500,50 @@ describe("cleanup", () => {
 	});
 
 	it("closes the session on a process that survives three kill attempts", conformance, async () => {
-		// The canary's own commands meet the unkillable process first, so the session never becomes active.
-		const h = await start({
-			session: {
-				processTable: { withMarker: () => [2 ** 22 + 1], kill: () => undefined, pause: async () => undefined },
+		// The platform's own killer runs the startup canary, its setsid probe included (on macos only the reaper can
+		// kill a setsid child). Once the session is active, the next command's kill goes through the marker sweep over a
+		// process table whose one process never dies.
+		const h = await active();
+		const session = h.runtime.sandbox();
+		if (!session) throw new Error("no sandbox");
+		const unkillable = 2 ** 22 + 1;
+		const kills: number[] = [];
+		const table = {
+			withMarker: () => [unkillable],
+			kill: (pid: number) => {
+				kills.push(pid);
 			},
-		});
+			pause: async () => undefined,
+		};
+		// Only the command's own kill meets the unkillable process. Later kills, the file worker's at the close among them,
+		// go to the platform's killer, so nothing sandboxed outlives the test.
+		const sweep = vi
+			.spyOn(session.killer, "killCommandTree")
+			.mockImplementationOnce((record) => killCommandTree(record, table));
+		const { id } = await run(h, "true");
+		expect(sweep).toHaveBeenCalled();
+		expect(kills).toEqual(Array.from({ length: KILL_ATTEMPTS }, () => unkillable));
 		const state = h.runtime.state();
 		expect(state.status).toBe("closed");
-		expect("reason" in state ? state.reason : "").toMatch(/survived three kill attempts/);
+		expect("reason" in state ? state.reason : "").toBe(`a sandboxed process of ${id} survived three kill attempts`);
 	});
+
+	// On macos a process table replaces the reaper, and the canary's setsid probe then fails for that reason first, so
+	// the startup case is linux's. The case above covers an active session on both platforms.
+	it.skipIf(process.platform !== "linux")(
+		"never becomes active when the canary's commands meet a process that survives three kill attempts",
+		conformance,
+		async () => {
+			const h = await start({
+				session: {
+					processTable: { withMarker: () => [2 ** 22 + 1], kill: () => undefined, pause: async () => undefined },
+				},
+			});
+			const state = h.runtime.state();
+			expect(state.status).toBe("closed");
+			expect("reason" in state ? state.reason : "").toMatch(/survived three kill attempts/);
+		},
+	);
 
 	it.skipIf(process.platform !== "linux")(
 		"leaves none of this process's socat bridges behind when the session ends",

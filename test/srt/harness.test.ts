@@ -3,6 +3,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { type HarnessRun, runPi } from "./harness.ts";
 
+// A real pi start runs ikeda's whole startup canary, about 4 s on macos alone and more under a parallel run, so the test
+// waits as long as runPi's own 30 s limit plus its cleanup.
+const realPi = { timeout: 60_000 };
+
 describe("srt harness", () => {
 	let run: HarnessRun | undefined;
 	afterEach(async () => {
@@ -10,7 +14,7 @@ describe("srt harness", () => {
 		run = undefined;
 	});
 
-	it("replays a scripted tool call through a real pi and records the model requests", async () => {
+	it("replays a scripted tool call through a real pi and records the model requests", realPi, async () => {
 		run = await runPi({
 			prompt: "write the marker file",
 			turns: [
@@ -32,7 +36,7 @@ describe("srt harness", () => {
 		expect(run.model.overruns).toBe(0);
 	});
 
-	it("runs pi under the fake home, where it finds the mock model's provider", async () => {
+	it("runs pi under the fake home, where it finds the mock model's provider", realPi, async () => {
 		// The harness sets HOME and not PI_CODING_AGENT_DIR, so pi can only know the mock provider from
 		// <fake home>/.pi/agent/models.json. A pi reading the real home would fail to resolve the model.
 		run = await runPi({ prompt: "hello", turns: [{ text: "hi" }] });
@@ -41,7 +45,7 @@ describe("srt harness", () => {
 		expect(run.stateDir.startsWith(`${run.home.home}/`)).toBe(true);
 	});
 
-	it("fails pi when an extension path does not load, so the ikeda extension is really loaded", async () => {
+	it("fails pi when an extension path does not load, so the ikeda extension is really loaded", realPi, async () => {
 		run = await runPi({ prompt: "x", turns: [{ text: "x" }], args: ["--extension", "/nonexistent/ikeda-probe.ts"] });
 		expect(run.exitCode).not.toBe(0);
 		expect(run.stderr).toContain("Failed to load extension");

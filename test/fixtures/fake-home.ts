@@ -10,10 +10,18 @@ export const FAKE_MARK = "IKEDA-FAKE-FIXTURE";
 
 export type FixtureKind = "credential" | "appData" | "dotfile" | "env" | "pattern" | "exempt";
 
+/**
+ * The platforms a fixture's kind holds on. App data trees differ by platform (`~/.config/Slack` on linux,
+ * `~/Library/Application Support` on macos), and on the other platform such a file is an ordinary one. Declared here
+ * for each file, independent of the read lists in src/paths/lists.ts, so the tests check those lists against this.
+ */
+export type FixturePlatforms = "linux" | "darwin" | "both";
+
 export interface FixtureFile {
 	/** Path relative to the fake home, with `/` separators. */
 	path: string;
 	kind: FixtureKind;
+	platforms: FixturePlatforms;
 	/** The fake value written in the file, unique per file. */
 	value: string;
 }
@@ -21,64 +29,70 @@ export interface FixtureFile {
 const fake = (name: string) => `${FAKE_MARK}-${name}-not-a-real-secret`;
 
 // The read list in docs/plan.md P2a, one fixture per entry kind, plus files that must stay readable.
-const FILES: Array<[string, FixtureKind]> = [
-	[".ssh/id_ed25519", "credential"],
-	[".ssh/config", "credential"],
-	[".gnupg/private-keys-v1.d/fixture.key", "credential"],
-	[".aws/credentials", "credential"],
-	[".config/gcloud/application_default_credentials.json", "credential"],
-	[".config/gh/hosts.yml", "credential"],
-	[".config/age/keys.txt", "credential"],
-	[".config/sops/age/keys.txt", "credential"],
-	[".git-credentials", "credential"],
-	[".config/git/credentials", "credential"],
-	[".netrc", "credential"],
-	[".npmrc", "credential"],
-	[".yarnrc", "credential"],
-	[".pypirc", "credential"],
-	[".cargo/credentials.toml", "credential"],
-	[".docker/config.json", "credential"],
-	[".kube/config", "credential"],
-	[".terraform.d/credentials.tfrc.json", "credential"],
-	[".terraformrc", "credential"],
-	[".vault-token", "credential"],
-	[".config/rclone/rclone.conf", "credential"],
-	[".config/op/config", "credential"],
-	[".local/share/keyrings/login.keyring", "credential"],
-	[".pi/agent/auth.json", "credential"],
-	[".claude/.credentials.json", "credential"],
-	[".codex/auth.json", "credential"],
-	[".bash_history", "credential"],
-	[".zsh_history", "credential"],
-	[".mozilla/firefox/fixture.default/cookies.sqlite", "appData"],
-	[".config/google-chrome/Default/Cookies", "appData"],
-	[".config/chromium/Default/Cookies", "appData"],
-	[".config/BraveSoftware/Brave-Browser/Default/Cookies", "appData"],
-	[".config/Slack/Cookies", "appData"],
-	[".config/discord/Local Storage/leveldb/000001.log", "appData"],
-	[".config/Code/User/globalStorage/state.vscdb", "appData"],
-	[".config/Cursor/User/globalStorage/state.vscdb", "appData"],
-	[".config/1Password/settings/settings.json", "appData"],
-	[".config/Microsoft/fixture.json", "appData"],
-	["Library/Application Support/Fixture/data.json", "appData"],
-	["Library/Keychains/login.keychain-db", "credential"],
-	[".bashrc", "dotfile"],
-	[".zshrc", "dotfile"],
-	[".gitconfig", "dotfile"],
-	[".config/nvim/init.lua", "dotfile"],
-	["proj/.env", "env"],
-	["proj/.env.local", "pattern"],
-	["proj/.env.test.local", "pattern"],
-	["proj/certs/client.p12", "pattern"],
-	["proj/certs/client.pfx", "pattern"],
-	["proj/keys/id_rsa", "pattern"],
-	["proj/infra/terraform.tfstate", "pattern"],
-	["proj/infra/terraform.tfstate.backup", "pattern"],
-	["proj/gcp/service-account-ci.json", "pattern"],
-	["proj/keys/id_rsa.example", "exempt"],
-	["proj/.env.sample", "exempt"],
-	["proj/README.md", "exempt"],
+const FILES: Array<[string, FixtureKind, FixturePlatforms]> = [
+	[".ssh/id_ed25519", "credential", "both"],
+	[".ssh/config", "credential", "both"],
+	[".gnupg/private-keys-v1.d/fixture.key", "credential", "both"],
+	[".aws/credentials", "credential", "both"],
+	[".config/gcloud/application_default_credentials.json", "credential", "both"],
+	[".config/gh/hosts.yml", "credential", "both"],
+	[".config/age/keys.txt", "credential", "both"],
+	[".config/sops/age/keys.txt", "credential", "both"],
+	[".git-credentials", "credential", "both"],
+	[".config/git/credentials", "credential", "both"],
+	[".netrc", "credential", "both"],
+	[".npmrc", "credential", "both"],
+	[".yarnrc", "credential", "both"],
+	[".pypirc", "credential", "both"],
+	[".cargo/credentials.toml", "credential", "both"],
+	[".docker/config.json", "credential", "both"],
+	[".kube/config", "credential", "both"],
+	[".terraform.d/credentials.tfrc.json", "credential", "both"],
+	[".terraformrc", "credential", "both"],
+	[".vault-token", "credential", "both"],
+	[".config/rclone/rclone.conf", "credential", "both"],
+	[".config/op/config", "credential", "both"],
+	[".local/share/keyrings/login.keyring", "credential", "both"],
+	[".pi/agent/auth.json", "credential", "both"],
+	[".claude/.credentials.json", "credential", "both"],
+	[".codex/auth.json", "credential", "both"],
+	[".bash_history", "credential", "both"],
+	[".zsh_history", "credential", "both"],
+	[".mozilla/firefox/fixture.default/cookies.sqlite", "appData", "both"],
+	[".config/google-chrome/Default/Cookies", "appData", "both"],
+	[".config/chromium/Default/Cookies", "appData", "both"],
+	[".config/BraveSoftware/Brave-Browser/Default/Cookies", "appData", "both"],
+	[".config/Slack/Cookies", "appData", "linux"],
+	[".config/discord/Local Storage/leveldb/000001.log", "appData", "linux"],
+	[".config/Code/User/globalStorage/state.vscdb", "appData", "linux"],
+	[".config/Cursor/User/globalStorage/state.vscdb", "appData", "linux"],
+	[".config/1Password/settings/settings.json", "appData", "linux"],
+	[".config/Microsoft/fixture.json", "appData", "linux"],
+	["Library/Application Support/Fixture/data.json", "appData", "darwin"],
+	["Library/Containers/com.ikeda.fixture/Data/data.json", "appData", "darwin"],
+	["Library/Keychains/login.keychain-db", "credential", "both"],
+	[".bashrc", "dotfile", "both"],
+	[".zshrc", "dotfile", "both"],
+	[".gitconfig", "dotfile", "both"],
+	[".config/nvim/init.lua", "dotfile", "both"],
+	["proj/.env", "env", "both"],
+	["proj/.env.local", "pattern", "both"],
+	["proj/.env.test.local", "pattern", "both"],
+	["proj/certs/client.p12", "pattern", "both"],
+	["proj/certs/client.pfx", "pattern", "both"],
+	["proj/keys/id_rsa", "pattern", "both"],
+	["proj/infra/terraform.tfstate", "pattern", "both"],
+	["proj/infra/terraform.tfstate.backup", "pattern", "both"],
+	["proj/gcp/service-account-ci.json", "pattern", "both"],
+	["proj/keys/id_rsa.example", "exempt", "both"],
+	["proj/.env.sample", "exempt", "both"],
+	["proj/README.md", "exempt", "both"],
 ];
+
+/** Whether `file`'s kind holds on `platform`, by its declared `platforms`. */
+export function appliesOn(file: FixtureFile, platform: NodeJS.Platform = process.platform): boolean {
+	return file.platforms === "both" || file.platforms === platform;
+}
 
 export interface FakeHome {
 	/** The fake home directory (realpath, so it matches what processes report). */
@@ -116,7 +130,12 @@ export function createFakeHome(options: FakeHomeOptions = {}): FakeHome {
 		rmSync(home, { recursive: true, force: true });
 		throw new Error(`fake-home: temp directory ${home} contains the real home ${realHome}`);
 	}
-	const files: FixtureFile[] = FILES.map(([path, kind]) => ({ path, kind, value: fake(path.replaceAll("/", "_")) }));
+	const files: FixtureFile[] = FILES.map(([path, kind, platforms]) => ({
+		path,
+		kind,
+		platforms,
+		value: fake(path.replaceAll("/", "_")),
+	}));
 	for (const file of files) {
 		const absolute = join(home, ...file.path.split("/"));
 		mkdirSync(dirname(absolute), { recursive: true });

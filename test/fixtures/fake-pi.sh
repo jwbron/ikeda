@@ -1,6 +1,6 @@
 #!/bin/sh
 # A fake pi for launcher tests. `--version` prints FAKE_PI_VERSION. Otherwise it writes its environment to
-# FAKE_PI_ENV_OUT when set, then acts by FAKE_PI_MODE:
+# FAKE_PI_ENV_OUT and its pid to FAKE_PI_PID_OUT when set, then acts by FAKE_PI_MODE:
 #   ready (default): writes IKEDA_LAUNCH_NONCE to $IKEDA_TEST_STATE/ready/<pid>, as ikeda would, prints its
 #                    arguments, and exits 0 after FAKE_PI_LINGER seconds (default 1)
 #   never:           never writes the ready file, as when ikeda fails to load, and sleeps. With FAKE_PI_CHILD_OUT
@@ -15,6 +15,7 @@ case "${1:-}" in
 	;;
 esac
 [ -z "${FAKE_PI_ENV_OUT:-}" ] || env >"$FAKE_PI_ENV_OUT"
+[ -z "${FAKE_PI_PID_OUT:-}" ] || printf '%s' "$$" >"$FAKE_PI_PID_OUT"
 ready="${IKEDA_TEST_STATE:?}/ready"
 case "${FAKE_PI_MODE:-ready}" in
 never)

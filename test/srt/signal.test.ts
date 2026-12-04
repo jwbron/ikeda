@@ -2,7 +2,7 @@
 // pi from node_modules with ikeda and a real srt, under a fake home outside `/tmp`, with stdin a pipe that never
 // closes. In print mode pi reads that pipe to its end before it registers its own handler, so ikeda's handler ends it.
 // In rpc mode pi's own does.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -29,9 +29,23 @@ const alive = (pid: number): boolean => {
 	}
 };
 
-/** Live processes, other than `except`, whose command line or environment names `path` (linux, from /proc). */
+/**
+ * Live processes, other than `except`, whose command line or environment names `path`: on linux from /proc, on macos
+ * from `ps -E`, which appends each process's environment to its command line.
+ */
 function processesNaming(path: string, except: number[]): Array<{ pid: number; cmd: string }> {
 	const found: Array<{ pid: number; cmd: string }> = [];
+	if (process.platform === "darwin") {
+		const listing = execFileSync("ps", ["-axwwEo", "pid=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+		for (const line of listing.split("\n")) {
+			const [, pidText, cmd] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
+			if (pidText === undefined || cmd === undefined) continue;
+			const pid = Number(pidText);
+			if (except.includes(pid) || pid === process.pid) continue;
+			if (cmd.includes(path)) found.push({ pid, cmd });
+		}
+		return found;
+	}
 	for (const entry of readdirSync("/proc")) {
 		if (!/^\d+$/.test(entry)) continue;
 		const pid = Number(entry);

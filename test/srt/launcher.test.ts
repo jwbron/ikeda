@@ -74,6 +74,22 @@ const alive = (pid: number): boolean => {
 	}
 };
 
+/** A PATH of one directory linking every command on this PATH except setsid, so the launcher finds no setsid. */
+function pathWithoutSetsid(): string {
+	const bin = join(root, "bin-without-setsid");
+	mkdirSync(bin);
+	const linked = new Set(["setsid"]);
+	for (const dir of (process.env.PATH ?? "/usr/bin:/bin").split(":")) {
+		if (!dir.startsWith("/") || !existsSync(dir)) continue;
+		for (const name of readdirSync(dir)) {
+			if (linked.has(name)) continue;
+			linked.add(name);
+			symlinkSync(join(dir, name), join(bin, name));
+		}
+	}
+	return bin;
+}
+
 /** Parses an `env` dump. */
 const parseEnv = (text: string) =>
 	new Map(
@@ -97,6 +113,44 @@ describe("launcher", () => {
 		const result = await launchDetached({ FAKE_PI_MODE: "never", FAKE_PI_CHILD_OUT: childOut });
 		expect(result.signal).toBe("SIGTERM");
 		expect(alive(Number(readFileSync(childOut, "utf8")))).toBe(false);
+	});
+
+	it("keeps pi's pid and stops it when setsid is not on PATH", () => {
+		// macos ships no setsid, so /usr/bin/perl makes the group there and the watchdog stops pi with its children. On
+		// linux the launcher has no fallback for a missing setsid, so pi has no group of its own and only its pid is
+		// stopped. PERL5OPT names a module that does not exist, so a perl that read it would die before starting pi.
+		const childOut = join(root, "child.pid");
+		const pidOut = join(root, "pi.pid");
+		const result = launch({
+			PATH: pathWithoutSetsid(),
+			FAKE_PI_MODE: "never",
+			FAKE_PI_CHILD_OUT: childOut,
+			FAKE_PI_PID_OUT: pidOut,
+			PERL5OPT: "-Mikeda::no::such::module",
+		});
+		const child = Number(readFileSync(childOut, "utf8"));
+		try {
+			expect(result.signal).toBe("SIGTERM");
+			expect(result.stderr).toContain("ikeda did not confirm it loaded within 1 s");
+			expect(Number(readFileSync(pidOut, "utf8"))).toBe(result.pid);
+			if (process.platform === "darwin") expect(alive(child)).toBe(false);
+		} finally {
+			if (process.platform !== "darwin" && alive(child)) process.kill(child, "SIGKILL");
+		}
+	});
+
+	it("the watchdog stops the pid when the process group it names was never made", () => {
+		// A background job of a shell without job control stays in the shell's group, so no group has its pid.
+		const result = spawnSync(
+			"sh",
+			[
+				"-c",
+				`IKEDA_LAUNCHER_LIB=1; . "${join(repoRoot, "launcher/ikeda-pi.sh")}"; sleep 30 & pid=$!; ikeda_watchdog "${join(root, "ready")}" nonce "$pid" "$pid" 1; wait "$pid"; echo "STATUS $?"`,
+			],
+			{ encoding: "utf8", timeout: 20000, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } },
+		);
+		expect(result.stderr).toContain("ikeda did not confirm it loaded within 1 s");
+		expect(result.stdout).toContain(`STATUS ${128 + 15}`);
 	});
 
 	it("kills a pi whose ready file holds the wrong value", () => {

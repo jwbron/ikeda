@@ -10,6 +10,7 @@ import {
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	rmSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -284,7 +285,15 @@ describe("cargo's .toml links", () => {
 			first,
 			'rm -f "$CARGO_HOME/config.toml" && echo "[build]" > "$CARGO_HOME/config.toml" && echo PLANTED',
 		);
-		expect(output).toContain("PLANTED");
+		if (process.platform === "darwin") {
+			// Seatbelt denies the unlink of the link itself, so the session cannot replace it. Something outside the
+			// sandbox can, so the host replaces it here, before the next start.
+			expect(output).toContain("Operation not permitted");
+			expect(output).not.toContain("PLANTED");
+			expect(readlinkSync(join(cargo, "config.toml"))).toBe("config");
+			rmSync(join(cargo, "config.toml"));
+			writeFileSync(join(cargo, "config.toml"), "[build]\n");
+		} else expect(output).toContain("PLANTED");
 		expect(lstatSync(join(cargo, "config.toml")).isFile()).toBe(true);
 		// The next session over the same home: /reload builds a new sandbox session and runs its start.
 		await first.session.reload();
@@ -294,6 +303,8 @@ describe("cargo's .toml links", () => {
 		expect(readlinkSync(join(cargo, "config.toml"))).toBe("config");
 		expect(readlinkSync(join(cargo, "credentials.toml"))).toBe("credentials");
 		expect(lstatSync(join(cargo, "config")).isFile()).toBe(true);
+		const log = readFileSync(join(first.stateDir, "audit/audit.jsonl"), "utf8");
+		expect(log).toContain(`"kind":"cache_link_restored","path":${JSON.stringify(join(cargo, "config.toml"))}`);
 	});
 });
 

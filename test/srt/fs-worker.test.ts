@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { FAKE_MARK } from "../fixtures/fake-home.ts";
+import { appliesOn, FAKE_MARK } from "../fixtures/fake-home.ts";
 import { EXPECTED_ERRORS, writeFixtureTree } from "../fixtures/fs-cases.ts";
 import { compareCases, ikedaTool, trees } from "../plugin/fs-conformance.ts";
 import { resetSrt, type SrtHarness, type SrtHarnessOptions, startSrtHarness } from "./sandbox-harness.ts";
@@ -44,9 +44,10 @@ describe("the file worker inside srt", () => {
 	it("starts, passes its canary, and runs inside the sandbox", conformance, async () => {
 		const h = await active();
 		const files = h.runtime.sandbox()?.files;
-		// Inside srt's pid namespace the worker's own pid is small, never the host pid of its process.
+		// Inside srt's pid namespace on linux the worker's own pid is small, never the host pid of its process. macos has
+		// no pid namespace, so there the two match, and the confinement checks below and in the canary apply.
 		expect(files?.running?.pid).toBeGreaterThan(0);
-		expect(files?.running?.pid).not.toBe(files?.running?.hostPid);
+		if (process.platform === "linux") expect(files?.running?.pid).not.toBe(files?.running?.hostPid);
 		const log = readFileSync(join(h.stateDir, "audit/audit.jsonl"), "utf8");
 		expect(log).toContain('"kind":"file_worker_started"');
 	});
@@ -78,10 +79,9 @@ describe("the file worker inside srt", () => {
 		await expect(call(h, "read", { path: "innocent.txt" })).rejects.toThrow(/ikeda refused/);
 		// A grep over the whole fake home shows no secret, credential, app data, or pattern fixture.
 		const found = text(await call(h, "grep", { pattern: FAKE_MARK, path: h.fake.home, limit: 1000 }));
-		// The macos `~/Library` trees are on the read list on macos only.
-		const secrets = h.fake
-			.of("credential", "appData", "env", "pattern")
-			.filter((file) => process.platform === "darwin" || !file.path.startsWith("Library/"));
+		// Each platform's read list holds its own app data trees: `~/.config/Slack` and the like on linux,
+		// `~/Library/Application Support` and the like on macos.
+		const secrets = h.fake.of("credential", "appData", "env", "pattern").filter((file) => appliesOn(file));
 		for (const file of secrets) expect(found).not.toContain(file.value);
 		expect(found).toContain(h.fake.of("dotfile")[0]?.value);
 	});
