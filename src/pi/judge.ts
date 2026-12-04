@@ -187,7 +187,10 @@ const auditAction = (request: JudgedRequest): Record<string, Json> => ({
 	...(request.target.paths !== undefined ? { target: request.target.paths.join(" ") } : {}),
 });
 
-/** The untrusted part of a dialog: the tool, its command or paths, and its arguments, each escaped and set apart. */
+/**
+ * The untrusted part of a dialog: the tool, its command or paths, its arguments, and every body it sends whole (a
+ * network request's, with its encoding), each escaped and set apart.
+ */
 function dialogBody(request: JudgedRequest): string {
 	const { action, target } = request;
 	const parts = [`The agent asks to run ${dialogText(action.tool)}.`];
@@ -199,7 +202,16 @@ function dialogBody(request: JudgedRequest): string {
 		parts.push("", quotedBlock(`Script ${action.script.path} (sha256 ${action.script.sha256})`, action.script.content));
 	if (action.arguments !== undefined)
 		parts.push("", quotedBlock("Arguments", JSON.stringify(action.arguments, null, 2) ?? ""));
+	const encoding = bodyEncodingLabel(action.arguments?.bodyEncoding);
+	for (const [index, body] of (action.bodies ?? []).entries())
+		parts.push("", quotedBlock(`Body ${index + 1} of ${action.bodies?.length ?? 0} (${encoding})`, body));
 	return parts.join("\n");
+}
+
+/** How a dialog names the encoding of an action's bodies: the network plane's `bodyEncoding`, or text. */
+function bodyEncodingLabel(encoding: unknown): string {
+	if (encoding === "base64") return "base64, not UTF-8 text";
+	return encoding === "utf8" || encoding === undefined ? "UTF-8 text" : "unknown encoding";
 }
 
 /** Every judged action goes through one gate per pi process. */

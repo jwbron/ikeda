@@ -184,7 +184,10 @@ describe("the broker channel and tree service at session start", () => {
 		const session = h.runtime.sandbox();
 		const channel = session?.channel;
 		expect(channel).toBeDefined();
-		expect(backend.started?.brokers).toEqual({ hosts: ["channel.ikeda.internal"], port: channel?.port });
+		expect(backend.started?.brokers).toEqual({
+			hosts: ["channel.ikeda.internal", "git.ikeda.internal", "gh.ikeda.internal"],
+			port: channel?.port,
+		});
 		expect(lstatSync(session?.tree.socketPath ?? "").isSocket()).toBe(true);
 		expect(existsSync(caKeyPath(h.stateDir))).toBe(true);
 		await h.session.prompt("run");

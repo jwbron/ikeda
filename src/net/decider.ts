@@ -10,7 +10,7 @@
 // a denied host is never resolved. An unavailable judge refuses without recording, so the host is judged again once
 // the judge is back. Concurrent first contacts with one host share one judge call. P3a serializes foreground commands
 // (L-117) and `background.ts` is deferred (L-128), so the active foreground command is the one that opened the
-// connection, and the judge is shown it (L-027).
+// connection, and the judge is shown it (L-027), as it was when srt called the callback, before anything was awaited.
 //
 // Requests. A live broker listener over https passes at once, its body unread, so the broker can stream it. Then IP
 // literals, `localhost`, other `ikeda.internal` names, denied domains, WebSocket upgrades (an `Upgrade` or any
@@ -25,16 +25,19 @@
 // query and headers), never from the tree's. The check and the charge of a GET are one atomic step of the tree service
 // (`chargeIfWithin`), so two processes, or the proxy and the foreign-tool gate, never both spend the same remaining
 // allowance. A judged allow past an allowance raises it by `BUDGET_GRANT_BYTES`. Every allowed request is charged to
-// the tree's counters (`state/tree.ts` `budgets.*`), which only grow. The judge is shown the headers as the client sent
+// the tree's counters (`state/tree.ts` `budgets.*`), which only grow. A judged request's charges and grants are one
+// atomic step as well, made right after the close is checked, so a close cannot land between two of its writes. The judge is shown the headers as the client sent
 // them (`info.rawHeaders`), a repeated header once per line.
 //
 // Effects are injected: the tree service (`TreeStore`, the shape of `state/tree.ts` `TreeClient`), the judge (which
-// applies the mode, and never caches a verdict for an off-machine write), the broker channel's live listeners, and the
-// active foreground command. Anything that throws refuses.
+// applies the mode, and never caches a verdict for an off-machine write), the broker channel's live listeners, the
+// active foreground command, and whether the session closed: once it has, every first contact and request is refused,
+// checked on entry and again before a verdict is recorded, a charge is made, or an allow is returned, so traffic stops
+// at the close and not only once the session's processes are gone. Anything that throws refuses.
 import { isIP } from "node:net";
 import { UNTRUSTED_FIELD_BYTES, utf8Length } from "../judge/prompt.ts";
 import type { AskAnswer, RequestDecision } from "../sandbox/network.ts";
-import type { BudgetCharge } from "../state/tree.ts";
+import { type BudgetCharge, readKey, type TreeService } from "../state/tree.ts";
 import { canonicalHost, hostKeyName, isDnsName, isLocalhostName, isReservedName, matchesDeniedDomain } from "./host.ts";
 
 /** The tree service as the network plane uses it: `state/tree.ts` `TreeClient`, or the root's own service. */
@@ -44,6 +47,16 @@ export interface TreeStore {
 	add(key: string, amount: number): Promise<number>;
 	/** Charges every counter together if each stays within its limit, and returns the keys that would not. Atomic. */
 	chargeIfWithin(charges: readonly BudgetCharge[]): Promise<string[]>;
+}
+
+/** The root's own tree service (`state/tree.ts` `TreeService`) as a `TreeStore`. */
+export function treeStoreOf(tree: Pick<TreeService, "snapshot" | "set" | "add" | "chargeIfWithin">): TreeStore {
+	return {
+		get: async (key) => readKey(tree.snapshot(), key),
+		set: async (key, value) => tree.set(key, value),
+		add: async (key, amount) => tree.add(key, amount),
+		chargeIfWithin: async (charges) => tree.chargeIfWithin(charges),
+	};
 }
 
 /** The user policy's `network` block, as far as the plane uses it. */
@@ -78,11 +91,14 @@ export type NetworkJudgeRequest =
 			origin: NetworkOrigin;
 	  };
 
-/** The judge's answer, as `judge/judge.ts` `JudgeDecision` gives it. */
+/**
+ * The judge's answer, as `judge/judge.ts` `JudgeDecision` gives it, or `policy` for a rule that decided without a model
+ * call. An `unavailable` deny is not recorded as a first contact, so the host is asked about again.
+ */
 export interface NetworkVerdict {
 	decision: "allow" | "deny";
 	reason: string;
-	source: "model" | "cache" | "unavailable";
+	source: "model" | "cache" | "policy" | "unavailable";
 }
 
 export type NetworkJudge = (request: NetworkJudgeRequest) => Promise<NetworkVerdict>;
@@ -100,6 +116,11 @@ export interface NetworkDeciderDeps {
 	brokers?: BrokerListeners;
 	/** The foreground command running now, which the judge is shown with a first contact. */
 	activeCommand?: () => string | undefined;
+	/**
+	 * Whether the session closed. From then every first contact and request is refused, a seen host and a GET within
+	 * the budgets included, and no verdict is recorded, even while the session's processes are still being stopped.
+	 */
+	closed: () => boolean;
 }
 
 /** What srt's proxy hands `filterRequest` beside the request (srt `RequestInfo`), as far as the plane uses it. */
@@ -190,6 +211,9 @@ const carriesCredentials = (headers: Iterable<[string, string]>): boolean => {
 	return false;
 };
 
+/** Why everything is refused once the session closed. */
+const SESSION_CLOSED = "the session is closed";
+
 const refuse = (host: string, why: string): { allow: false; reason: string } => ({
 	allow: false,
 	reason: `ikeda refused ${host}: ${why}`,
@@ -204,8 +228,21 @@ async function counter(tree: TreeStore, key: string): Promise<number> {
 	return value;
 }
 
-async function charge(tree: TreeStore, key: string, bytes: number): Promise<void> {
-	if (bytes > 0) await tree.add(key, bytes);
+/** The limit of a charge the judge allowed past its allowance, which only the counter's own bound stops. */
+export const UNLIMITED_CHARGE = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Commits a judged request's charges and grants in one atomic step of the tree service (`chargeIfWithin`), so a close
+ * between two writes cannot leave one committed without the other. Zero amounts are left out. Throws when a counter
+ * would pass its bound, which refuses the request.
+ */
+async function commitJudged(tree: TreeStore, amounts: readonly { key: string; amount: number }[]): Promise<void> {
+	const charges = amounts
+		.filter(({ amount }) => amount > 0)
+		.map(({ key, amount }) => ({ key, amount, limit: UNLIMITED_CHARGE }));
+	if (charges.length === 0) return;
+	const over = await tree.chargeIfWithin(charges);
+	if (over.length > 0) throw new Error(`the tree counters ${over.join(", ")} are full`);
 }
 
 /**
@@ -273,6 +310,13 @@ export class NetworkDecider {
 	 * which names the tool as `origin`. Never throws: anything that fails refuses.
 	 */
 	async ask(raw: string, port: number | undefined, origin?: NetworkOrigin): Promise<AskAnswer> {
+		if (this.deps.closed()) return refuse(raw, SESSION_CLOSED);
+		const answer = await this.askOpen(raw, port, origin ?? this.foreground());
+		return answer === true && this.deps.closed() ? refuse(raw, SESSION_CLOSED) : answer;
+	}
+
+	/** `ask` while the session is open, with the origin taken when it was called. */
+	private async askOpen(raw: string, port: number | undefined, origin: NetworkOrigin): Promise<AskAnswer> {
 		const host = canonicalHost(raw);
 		if (host === undefined || host.length === 0) return refuse(raw, "not a host name");
 		if (isIP(host) !== 0) return refuse(raw, "IP addresses are not reachable from the sandbox");
@@ -287,15 +331,19 @@ export class NetworkDecider {
 			return refuse(raw, "the policy denies this domain");
 		const joined = this.pending.get(host);
 		if (joined) return joined;
-		const contact = this.firstContact(host, port, origin ?? this.foreground()).finally(() => this.pending.delete(host));
+		const contact = this.firstContact(host, port, origin).finally(() => this.pending.delete(host));
 		this.pending.set(host, contact);
 		return contact;
 	}
 
 	/** srt's `filterRequest`. Never throws: anything that fails denies. */
 	async decide(request: NetworkRequest, info?: NetworkRequestInfo): Promise<RequestDecision> {
+		if (this.deps.closed()) return { action: "deny", reason: `ikeda refused the request: ${SESSION_CLOSED}` };
 		try {
-			return await this.decideUnguarded(request, info);
+			const decision = await this.decideUnguarded(request, info, this.foreground());
+			return decision.action === "allow" && this.deps.closed()
+				? { action: "deny", reason: `ikeda refused the request: ${SESSION_CLOSED}` }
+				: decision;
 		} catch (error) {
 			return {
 				action: "deny",
@@ -337,6 +385,8 @@ export class NetworkDecider {
 				origin,
 			});
 			if (verdict.source === "unavailable") return { allow: false, reason: verdict.reason };
+			// A verdict that arrives after the close is not recorded: nothing decides for the closed session any more.
+			if (this.deps.closed()) return refuse(host, SESSION_CLOSED);
 			const value = verdict.decision === "allow" ? "allowed" : "denied";
 			try {
 				await this.deps.tree.set(key, value);
@@ -359,6 +409,7 @@ export class NetworkDecider {
 	private async decideUnguarded(
 		request: NetworkRequest,
 		info: NetworkRequestInfo | undefined,
+		origin: NetworkOrigin,
 	): Promise<RequestDecision> {
 		const deny = (reason: string): RequestDecision => ({ action: "deny", reason });
 		let url: URL;
@@ -398,7 +449,7 @@ export class NetworkDecider {
 			}
 			if (hidden) return deny(`ikeda refused ${method} ${shown}: it carries a body the decider cannot see`);
 		}
-		const contact = await this.ask(host, port);
+		const contact = await this.ask(host, port, origin);
 		if (contact !== true) return deny(contact.reason);
 
 		const target = info?.requestTarget ?? `${url.pathname}${url.search}`;
@@ -422,11 +473,14 @@ export class NetworkDecider {
 				...shownBody,
 				why: [`every ${method} is judged`, ...why],
 				offMachineWrite: true,
-				origin: this.foreground(),
+				origin,
 			});
 			if (verdict.decision !== "allow") return deny(verdict.reason);
-			await charge(this.deps.tree, hostBytesKey(host), bytes);
-			await charge(this.deps.tree, SESSION_BYTES_KEY, bytes);
+			if (this.deps.closed()) return deny(`ikeda refused ${method} ${shown}: ${SESSION_CLOSED}`);
+			await commitJudged(this.deps.tree, [
+				{ key: hostBytesKey(host), amount: bytes },
+				{ key: SESSION_BYTES_KEY, amount: bytes },
+			]);
 			return { action: "allow" };
 		}
 
@@ -434,19 +488,23 @@ export class NetworkDecider {
 			why.push("it carries credentials (an authorization, proxy-authorization, or cookie header)");
 		const bytes = clientChosenBytes({ host, target, headers, bodyBytes: 0 });
 		const charges = await this.budgetCharges(host, bytes, this.plainRegistryGet(host, url.search, headers));
+		if (this.deps.closed()) return deny(`ikeda refused ${method} ${shown}: ${SESSION_CLOSED}`);
 		const over = why.length > 0 ? await this.overLimits(charges) : await this.deps.tree.chargeIfWithin(charges);
 		if (why.length === 0 && over.length === 0) return { action: "allow" };
 		const overHost = over.includes(hostBytesKey(host));
 		const overSession = over.includes(SESSION_BYTES_KEY);
 		if (overHost) why.push(`it passes ${host}'s budget of client-chosen bytes`);
 		if (overSession) why.push("it passes the session's budget of client-chosen bytes");
-		const verdict = await this.judge({ ...base, why, offMachineWrite: false, origin: this.foreground() });
+		const verdict = await this.judge({ ...base, why, offMachineWrite: false, origin });
 		if (verdict.decision !== "allow") return deny(verdict.reason);
-		// The request's own bytes are charged before the grant is published, so no concurrent request spends the grant
-		// before them.
-		for (const { key, amount } of charges) await charge(this.deps.tree, key, amount);
-		if (overHost) await this.deps.tree.add(hostGrantKey(host), BUDGET_GRANT_BYTES);
-		if (overSession) await this.deps.tree.add(SESSION_GRANT_KEY, BUDGET_GRANT_BYTES);
+		if (this.deps.closed()) return deny(`ikeda refused ${method} ${shown}: ${SESSION_CLOSED}`);
+		// The request's own bytes and its grants in one atomic step, so no concurrent request spends the grant before the
+		// bytes are charged, and a close cannot land between them.
+		await commitJudged(this.deps.tree, [
+			...charges,
+			...(overHost ? [{ key: hostGrantKey(host), amount: BUDGET_GRANT_BYTES }] : []),
+			...(overSession ? [{ key: SESSION_GRANT_KEY, amount: BUDGET_GRANT_BYTES }] : []),
+		]);
 		return { action: "allow" };
 	}
 

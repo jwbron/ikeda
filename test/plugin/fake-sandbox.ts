@@ -123,6 +123,7 @@ export function fakeSandbox(
 				cwd: () => cwd,
 				close: request.close,
 				audit: request.audit,
+				networkJudge: request.networkJudge,
 				...(request.noticeReverts ? { reverted: request.noticeReverts } : {}),
 				processTable: { withMarker: () => [], kill: () => undefined, pause: async () => undefined },
 				skipCanary: true,

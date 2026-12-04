@@ -130,6 +130,7 @@ export async function startSrtHarness(options: SrtHarnessOptions = {}): Promise<
 			srtEnv: process.env,
 			close: request.close,
 			audit: request.audit,
+			networkJudge: request.networkJudge,
 			...(request.noticeReverts ? { reverted: request.noticeReverts } : {}),
 			...(typeof options.session === "function" ? options.session(where) : options.session),
 		});

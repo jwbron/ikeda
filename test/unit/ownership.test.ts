@@ -1,12 +1,18 @@
 // The ownership gate's verdicts (docs/plan.md P2c `gate/ownership.ts`): a built-in name owned by anything but ikeda
 // closes, a tool ikeda does not own is refused unless declared, `local` passes, and every other class goes on to
-// `gate/toolcall.ts` (P4).
+// `gate/toolcall.ts` (P4). `mcp:<server>` keys match only `builtin:mcp` tools by an exact namespace alias, the MCP
+// resource tools always need a declared server, and only ikeda's own `codemode` is callable, once declared (P5, L-130).
 import { describe, expect, it } from "vitest";
 import {
+	BUILTIN_CODEMODE_PATH,
 	BUILTIN_TOOLS,
 	builtinProblems,
+	CODEMODE_TOOL,
 	decideToolCall,
 	declaredClass,
+	MCP_RESOURCE_TOOLS,
+	MCP_SOURCE_PATH,
+	mcpServerOf,
 	type ToolOwner,
 } from "../../src/gate/ownership.ts";
 
@@ -80,5 +86,111 @@ describe("other tools", () => {
 		expect(declaredClass({}, "constructor")).toBeUndefined();
 		expect(declaredClass({ x: "local" }, "x")).toBe("local");
 		expect(declaredClass({ x: "admin" }, "x")).toBeUndefined();
+	});
+});
+
+const mcpTool = (name: string, aliases?: string[]): ToolOwner => ({
+	name,
+	sourceInfo: { path: MCP_SOURCE_PATH, source: "builtin" },
+	...(aliases === undefined ? {} : { namespace: { name: `mcp__${aliases[0] ?? "x"}`, aliases } }),
+});
+const call = (tool: ToolOwner, declared: Record<string, unknown>, args: unknown = {}) =>
+	decideToolCall({ toolName: tool.name, tools: [...ikedaTools, tool], isOwn, declared, args });
+
+describe("mcp:<server> keys", () => {
+	it("never match a tool by its own name, whoever registers it", conformance, () => {
+		const declared = { "mcp:docs": "local" };
+		const thirdParty = tool("mcp:docs", "/home/u/.pi/agent/extensions/x.ts");
+		expect(call(thirdParty, declared).action).toBe("refuse");
+		// Not even pi's MCP extension's: only a namespace alias names a server.
+		expect(call(mcpTool("mcp:docs"), declared).action).toBe("refuse");
+	});
+
+	it("match a builtin:mcp tool only by an exact alias of its namespace", conformance, () => {
+		expect(call(mcpTool("mcp__docs__search", ["docs"]), { "mcp:docs": "readOnly" })).toEqual({
+			action: "classed",
+			toolClass: "readOnly",
+		});
+		// The namespace name pi-mcp spells (`mcp__my_docs` for `my-docs`) is not an alias.
+		const byName: ToolOwner = { ...mcpTool("mcp__my_docs__x"), namespace: { name: "mcp__my_docs" } };
+		expect(call(byName, { "mcp:my-docs": "local" }).action).toBe("refuse");
+		expect(call(mcpTool("mcp__docs__x", ["Docs"]), { "mcp:docs": "local" }).action).toBe("refuse");
+		expect(mcpServerOf(mcpTool("mcp__docs__x", ["docs"]), {})).toBe("docs");
+		// Two aliases select no one server.
+		const both = mcpTool("mcp__docs__x", ["docs", "wiki"]);
+		expect(mcpServerOf(both, {})).toBeUndefined();
+		expect(call(both, { "mcp:docs": "local", "mcp:wiki": "local" }).action).toBe("refuse");
+	});
+});
+
+describe("a builtin:mcp tool declared by its own name", () => {
+	it("selects its server by its one alias, whatever the policy declares", conformance, () => {
+		const search = mcpTool("mcp__docs__search", ["docs"]);
+		expect(mcpServerOf(search, {})).toBe("docs");
+		expect(call(search, { mcp__docs__search: "readOnly" })).toEqual({ action: "classed", toolClass: "readOnly" });
+		// Its own name's class wins over the server's entry.
+		expect(call(search, { mcp__docs__search: "judged", "mcp:docs": "local" })).toEqual({
+			action: "classed",
+			toolClass: "judged",
+		});
+	});
+
+	it("is refused when its namespace does not hold exactly one server name", conformance, () => {
+		const declared = { mcp__docs__search: "readOnly" };
+		for (const aliases of [undefined, [], ["docs", "wiki"], ["docs", "docs"], [""], [" docs"], ["docs\t"]]) {
+			const search = mcpTool("mcp__docs__search", aliases);
+			expect(mcpServerOf(search, {}), JSON.stringify(aliases)).toBeUndefined();
+			expect(call(search, declared), JSON.stringify(aliases)).toMatchObject({
+				action: "refuse",
+				reason: expect.stringContaining("does not name exactly one MCP server"),
+			});
+		}
+	});
+});
+
+describe("the MCP resource tools", () => {
+	it("always need a non-blank server the policy declares as mcp:<server>", conformance, () => {
+		for (const name of MCP_RESOURCE_TOOLS) {
+			const resource = mcpTool(name);
+			const declared = { [name]: "local", "mcp:docs": "readOnly" };
+			expect(call(resource, declared, { server: "docs" }), name).toEqual({ action: "allow" });
+			expect(call(resource, { "mcp:docs": "readOnly" }, { server: "docs" }), name).toEqual({
+				action: "classed",
+				toolClass: "readOnly",
+			});
+			for (const args of [{}, { server: "" }, { server: "   " }, { server: "wiki" }, { server: ["docs"] }])
+				expect(call(resource, declared, args).action, `${name} ${JSON.stringify(args)}`).toBe("refuse");
+			expect(mcpServerOf(resource, { server: "  " })).toBeUndefined();
+		}
+	});
+
+	it("refuse a server with leading or trailing whitespace before any policy lookup", conformance, () => {
+		for (const name of MCP_RESOURCE_TOOLS) {
+			const resource = mcpTool(name);
+			// Even a policy entry spelled with the same padding does not match it.
+			const declared = { "mcp: docs": "local", "mcp:docs\t": "local", "mcp:docs": "local" };
+			for (const server of [" docs", "docs\t", " docs "]) {
+				expect(mcpServerOf(resource, { server }), `${name} ${JSON.stringify(server)}`).toBeUndefined();
+				expect(call(resource, declared, { server }), `${name} ${JSON.stringify(server)}`).toMatchObject({
+					action: "refuse",
+					reason: expect.stringContaining("which is not a server name"),
+				});
+			}
+			expect(call(resource, declared, { server: "docs" }), name).toEqual({ action: "allow" });
+		}
+	});
+});
+
+describe("codemode", () => {
+	it("is callable only as ikeda's own, once declared", conformance, () => {
+		const declared = { codemode: "local" };
+		expect(call(tool(CODEMODE_TOOL), declared)).toEqual({ action: "allow" });
+		expect(call(tool(CODEMODE_TOOL), {}).action).toBe("refuse");
+		const thirdParty = tool(CODEMODE_TOOL, "/home/u/.pi/agent/extensions/codemode.ts");
+		expect(call(thirdParty, declared)).toMatchObject({
+			action: "refuse",
+			reason: expect.stringContaining("only ikeda's own codemode"),
+		});
+		expect(call(tool(CODEMODE_TOOL, BUILTIN_CODEMODE_PATH, "builtin"), declared).action).toBe("refuse");
 	});
 });

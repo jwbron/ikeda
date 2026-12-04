@@ -6,15 +6,16 @@
 //
 // Every request must carry this process's capability token (`Authorization: Bearer <token>`), which ikeda puts in the
 // bash sandbox's environment as IKEDA_BROKER_TOKEN. Any other token, or none, is refused with 403 before routing. A
-// name that is not one of the channel's is refused with 421. In P2c the channel serves only `GET /health`.
+// name that is not one of the channel's is refused with 421. The channel answers for `channel`, `git`, and `gh`
+// (P5), and serves only `GET /health` on each until the git broker (P6) and the gh broker (P7a) add theirs.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import { makeLeaf, type Pem, RESERVED_DOMAIN } from "./x509.ts";
 
-/** The names served in P2c. Brokers add theirs (`git`, `gh`, ...) from P6. */
-export const CHANNEL_NAMES = ["channel"] as const;
+/** The names the channel answers for: its own, and the git (P6) and gh (P7a) brokers'. */
+export const CHANNEL_NAMES = ["channel", "git", "gh"] as const;
 /** Leaf certificates last this long, cut to the CA's end. Minted per channel start, key in memory only. */
 export const LEAF_DAYS = 30;
 

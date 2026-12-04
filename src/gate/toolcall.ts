@@ -71,7 +71,7 @@ export interface ToolCallInput {
 }
 
 /** The budget from the policy's `tools.readOnlyBytes`, 0 when it is missing or not a whole number. */
-function readOnlyBudget(declared: Readonly<Record<string, unknown>>): number {
+export function readOnlyBudget(declared: Readonly<Record<string, unknown>>): number {
 	const value = Object.hasOwn(declared, "readOnlyBytes") ? declared.readOnlyBytes : undefined;
 	return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 }

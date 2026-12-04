@@ -4,13 +4,22 @@
 //
 // At start a missing `apply-seccomp` is fatal: srt reports it only as a dependency warning and then wraps without the
 // unix-socket block (F-0.1, G-0.10). `network.allowedDomains` is always set, since on linux srt creates the network
-// namespace only then (F-0.1 review). In P2a the allowed hosts are the registries and git hosts, for reads only
-// (`network.ts`). After start a probe wrap asserts that srt still adds the pid namespace, die-with-parent, the network
-// namespace, and the seccomp helper, since each is needed on some path and a future srt could make them optional
-// (G-0.9, G-0.10).
+// namespace only then (F-0.1 review). After start a probe wrap asserts that srt still adds the pid namespace,
+// die-with-parent, the network namespace, and the seccomp helper, since each is needed on some path and a future srt
+// could make them optional (G-0.9, G-0.10).
+//
+// The network (P5, design "Network"): with a network plane (`NetworkSettings.plane`), srt's ask callback and request
+// decider are `net/decider.ts`'s `NetworkDecider`, over the broker channel's live names, and srt's resolved-address
+// check also refuses ikeda's private and carrier-grade NAT ranges (`DENIED_RESOLVED_ADDRESSES`). Without one, the P2a
+// rules of `network.ts` apply: the registries and git hosts for reads only, every other host refused. Either way srt
+// terminates TLS, refuses opaque tunnels, refuses a Host or TLS server name that differs from the connect target, and
+// resolves through `brokerResolve`, which answers the broker channel's names with loopback and refuses any other name
+// whose DNS answer is loopback.
 import { lookup as dnsLookup } from "node:dns";
 import { dirname } from "node:path";
 import { type SandboxAskCallback, SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import { DENIED_RESOLVED_ADDRESSES } from "../net/addresses.ts";
+import { NetworkDecider, type NetworkDeciderDeps, type NetworkRequestInfo } from "../net/decider.ts";
 import type { ViolationLog } from "./denials.ts";
 import { editMacosWrap, parseMacosWrap } from "./macos-profile.ts";
 import { askHost, BrokerAccess, brokerDomains, brokerResolve, decideRequest, type Lookup } from "./network.ts";
@@ -49,7 +58,15 @@ export interface NetworkSettings {
 	 * request that names the IP literal itself is refused by the request decider (`decideRequest`).
 	 */
 	brokers?: { hosts: string[]; port: number };
+	/**
+	 * The open network (P5): what srt's ask callback and request decider (`NetworkDecider`) decide with, the broker
+	 * channel's live names aside. Without it, the P2a rules (`askHost`, `decideRequest`).
+	 */
+	plane?: NetworkPlane;
 }
+
+/** What the network decider needs from the session: the policy, the tree, the judge, and the foreground command. */
+export type NetworkPlane = Omit<NetworkDeciderDeps, "brokers">;
 
 /** The allow list srt starts with: the policy's hosts, and the broker channel's names and loopback port. */
 export function startDomains(network: NetworkSettings): string[] {
@@ -194,25 +211,31 @@ export class SrtBackend implements SandboxBackend {
 		if (problems.length > 0) throw new Error(problems.join("; "));
 		if (owner && owner !== this) await owner.stop();
 		owner = this;
-		const ask: SandboxAskCallback = async ({ host }) => {
-			const answer = askHost(host);
-			if (answer === true) return true;
-			return SandboxManager.askCallbackDenyReason === true ? answer : false;
-		};
 		this.brokers?.revoke();
 		const brokers = network.brokers ? new BrokerAccess(network.brokers.hosts, network.brokers.port) : undefined;
 		this.brokers = brokers;
+		const decider = network.plane
+			? new NetworkDecider({ ...network.plane, ...(brokers ? { brokers } : {}) })
+			: undefined;
+		const ask: SandboxAskCallback = async ({ host, port }) => {
+			const answer = decider ? await decider.ask(host, port) : askHost(host);
+			if (answer === true) return true;
+			return SandboxManager.askCallbackDenyReason === true ? answer : false;
+		};
 		const config = {
 			network: {
 				allowedDomains: startDomains(network),
 				deniedDomains: network.deniedDomains,
+				deniedResolvedAddresses: [...DENIED_RESOLVED_ADDRESSES],
 				allowAllUnixSockets: false,
 				allowLocalBinding: false,
 				tlsTerminate: {},
 				refuseOpaqueTunnels: true,
 				requireHostMatch: true,
-				filterRequest: async (request: Request) =>
-					decideRequest(request.method, request.url, brokers?.listeners() ?? []),
+				filterRequest: async (request: Request, info?: NetworkRequestInfo) =>
+					decider
+						? decider.decide(request, info)
+						: decideRequest(request.method, request.url, brokers?.listeners() ?? []),
 				// Not in srt's published types (G-0.7 review): srt 0.0.83 hands it to its resolved-address guard.
 				resolve: brokerResolve(() => brokers?.hosts() ?? [], hostLookup),
 				...this.options.testOverride?.network,

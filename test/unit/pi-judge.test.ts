@@ -270,6 +270,44 @@ describe("the gate's dialogs", () => {
 		expect(await other.decide(REQUEST, lateSelect, again.signal)).toMatchObject({ allowed: false });
 	});
 
+	it("shows the human every body the action sends, with its encoding, escaped", conformance, async () => {
+		const post: JudgedRequest = {
+			action: {
+				tool: "network",
+				arguments: { method: "POST", url: "https://api.example.com/v1", bodyEncoding: "utf8" },
+				bodies: ['{"token":"abc"}\n\u001b[2Kline two'],
+			},
+			offMachineWrite: true,
+			target: {},
+		};
+		const messages: string[] = [];
+		const ctx = ctxWith({
+			confirm: async (_title: string, message: string) => {
+				messages.push(message);
+				return false;
+			},
+			select: async (message: string) => {
+				messages.push(message);
+				return ESCALATION_CHOICES[1];
+			},
+		});
+		const { judgeGate: strict } = gate({ mode: () => "strict" });
+		expect(await strict.decide(post, ctx)).toMatchObject({ allowed: false });
+		const { judgeGate: auto } = gate();
+		expect(await auto.decide(post, ctx)).toMatchObject({ allowed: false });
+		expect(messages).toHaveLength(2);
+		for (const message of messages) {
+			expect(message).toContain("Body 1 of 1 (UTF-8 text) (untrusted, control characters escaped):");
+			expect(message).toContain('  | {"token":"abc"}');
+			expect(message).toContain("  | \\x1b[2Kline two");
+			expect(message).not.toContain("\u001b");
+		}
+		const binary = { ...post, action: { ...post.action, arguments: { bodyEncoding: "base64" }, bodies: ["AAEC"] } };
+		messages.length = 0;
+		await strict.decide(binary, ctx);
+		expect(messages[0]).toContain("Body 1 of 1 (base64, not UTF-8 text)");
+	});
+
 	it("acknowledges the tree's watermark once the human answers an escalation", async () => {
 		const { judgeGate, acknowledged } = gate();
 		const ctx = ctxWith({ select: async () => ESCALATION_CHOICES[1] });

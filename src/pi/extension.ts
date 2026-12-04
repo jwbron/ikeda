@@ -17,32 +17,60 @@
 //
 // A foreign tool that passed the gate holds the widening exclusivity lock shared (`sandbox/escalate.ts`) from its
 // `tool_call` to its `tool_result`, so none starts while a widened command runs and a widened command waits for the
-// ones running. The session is checked again, and a judged allow's freshness, once the lock is held, and only then is
-// a `readOnly` call charged to its budget. The hold is also released at the call's `tool_execution_end`, at
+// ones running. The session, the call's abort, a judged allow's freshness, and the mode generation are checked again
+// once the lock is held, and only then are the call's tree charges made, its `readOnly` budget and the egress gate's
+// tree cap together in one atomic step (`chargeIfWithin`), so a call aborted or refused before the charge is committed spends nothing. The hold is also released at the call's `tool_execution_end`, at
 // `agent_end`, and when the session closes or shuts down, since a call blocked or aborted after `tool_call` gets no
 // `tool_result`. A call another tool made (`parentToolCallId`, recorded with the lock until its execution ends) joins
 // an ancestor's shared hold at once, ikeda's own tools included, and its widening is refused, since either would
 // otherwise wait for that ancestor forever.
+//
+// The network plane (P5): the sandbox's network decider asks `src/pi/network.ts`'s judge, which goes through this
+// process's gate, so a first contact or a judged request follows the mode. A declared `readOnly` or `judged` foreign
+// tool also goes through the egress gate (`gate/egress.ts`) before its class is applied: the destinations in its
+// arguments pass first contact, the address check (resolved on the host, `IkedaDeps.lookupHost`), and the tree cap
+// shared with sandboxed traffic. Every call of a `builtin:mcp` tool, whatever its class and however it is declared, has
+// the server it selects (`gate/ownership.ts` `mcpServerOf`) looked up in the MCP snapshot taken at session start, as pi
+// loads its MCP config then (`mcp-endpoints.ts` `mcpEndpointsSnapshot`): the user's own pi MCP config
+// (`IkedaDeps.userMcpConfig`), with every server a project MCP config (`IkedaDeps.projectMcpConfig`) names marked as
+// overridden. A server whose endpoint cannot be established that way refuses the call, and a remote server's endpoint
+// goes through the egress gate with the call's own destinations, or alone for a `local` or `hostExec` call
+// (`checkMcpEndpoint`), before the class is applied. A refusal blocks the call at once. Once the egress checks end, the
+// session and the call's abort are checked again, and a verdict made in a mode that changed meanwhile is made again,
+// before the judge or the human is asked. A call the egress gate sends to the judge is judged in the mode (a `readOnly`
+// call within its budget included). The egress gate's tree-cap charges are made only once the call is admitted.
+// ikeda registers pi's `codemode` itself with `models: false`, which replaces the built-in one (`replaceable`), so
+// scripts reach no model outside `tool_call` (ledger L-130).
 
 import { realpathSync } from "node:fs";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import { createCodemodeExtension, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Json } from "../audit/log.ts";
-import { builtinProblems, type IsOwn } from "../gate/ownership.ts";
+import { checkMcpEndpoint, decideEgress, type EgressVerdict } from "../gate/egress.ts";
+import { builtinProblems, CODEMODE_TOOL, type IsOwn, MCP_SOURCE_PATH, mcpServerOf } from "../gate/ownership.ts";
 import {
 	decideForeignToolCall,
-	type ReadOnlyCharge,
+	judgedInMode,
+	readOnlyBudget,
 	readOnlyBudgetKey,
 	type ToolCallVerdict,
 } from "../gate/toolcall.ts";
 import { JudgeEngine } from "../judge/judge.ts";
 import type { JudgeInput, UntrustedAction } from "../judge/prompt.ts";
+import { NetworkDecider, SESSION_BYTES_KEY, treeStoreOf, UNLIMITED_CHARGE } from "../net/decider.ts";
 import type { SandboxSession } from "../sandbox/session.ts";
 import type { Quarantine } from "../scan/quarantine.ts";
 import type { ScanReport } from "../scan/scan.ts";
 import { takeNonce } from "../startup/ready.ts";
 import type { Mode } from "../state/modes.ts";
 import { footer, reduceSession, type SessionState } from "../state/session.ts";
-import { JUDGE_DENIALS, JUDGE_DENIALS_ACKNOWLEDGED, readKey, type TreeService } from "../state/tree.ts";
+import {
+	type BudgetCharge,
+	JUDGE_DENIALS,
+	JUDGE_DENIALS_ACKNOWLEDGED,
+	readKey,
+	type TreeService,
+} from "../state/tree.ts";
 import { registerCommands } from "./commands.ts";
 import type { IkedaDeps } from "./deps.ts";
 import { registerFileTools } from "./fs-tools.ts";
@@ -55,6 +83,8 @@ import {
 	modelRegistryJudge,
 	sha256Hex,
 } from "./judge.ts";
+import { type McpServerEndpoint, mcpEndpointsSnapshot, PROJECT_MCP_CONFIGS } from "./mcp-endpoints.ts";
+import { networkJudge } from "./network.ts";
 import { registerSandboxTools } from "./sandbox.ts";
 import { signalGuard } from "./signals.ts";
 import { runStartup, type StartupResult } from "./startup.ts";
@@ -290,6 +320,18 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		});
 	};
 
+	/** The network plane's judge (`src/pi/network.ts`), through the gate once startup built it. */
+	const judgeNetwork = networkJudge({
+		gate: () => gate,
+		ctx: () => lastCtx,
+		mode: () => mode,
+		timeoutMs: () => result?.policy?.effective.judge.timeoutMs ?? 15_000,
+		readHosts: () => {
+			const network = result?.policy?.effective.network;
+			return network ? [...network.registries, ...network.gitHosts] : [];
+		},
+	});
+
 	const close = (reason: string) => {
 		if (!started) {
 			early.push(reason);
@@ -332,6 +374,7 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 							close,
 							audit: (kind, data) => checks.audit?.write(kind, data),
 							noticeReverts,
+							networkJudge: judgeNetwork,
 						});
 						return sandbox.start();
 					}),
@@ -464,10 +507,48 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		});
 	};
 
+	/** The MCP servers a session's MCP calls are checked against, or why they could not be read. */
+	type McpSnapshot = { endpoints: ReadonlyMap<string, McpServerEndpoint> } | { error: string };
+	/** This session's MCP snapshot, taken at session start (`takeMcpSnapshot`). */
+	let mcpSnapshot: McpSnapshot | undefined;
+	const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+	/**
+	 * The session's MCP snapshot from the user's pi MCP config text read at session start and the project MCP configs of
+	 * `projectDirs` (`mcp-endpoints.ts` `mcpEndpointsSnapshot`), or the error that left it unknown.
+	 */
+	const takeMcpSnapshot = (
+		userConfig: { text: string | undefined } | { error: string },
+		projectDirs: readonly (string | undefined)[],
+	): McpSnapshot => {
+		if ("error" in userConfig) return userConfig;
+		try {
+			const dirs = [...new Set(projectDirs.filter((dir): dir is string => dir !== undefined))];
+			const projectConfigs = dirs.flatMap((dir) =>
+				PROJECT_MCP_CONFIGS.map((name) => {
+					const path = join(dir, name);
+					return { path, text: deps.projectMcpConfig(dir, name) };
+				}),
+			);
+			return { endpoints: mcpEndpointsSnapshot(userConfig.text, projectConfigs) };
+		} catch (error) {
+			return { error: describeError(error) };
+		}
+	};
+
 	pi.on("session_start", async (_event, ctx) => {
 		guard?.setMode(ctx.mode);
 		watchPastes(ctx);
+		// pi's MCP extension reads the user's MCP config once, at session start, so ikeda reads it now, before anything is
+		// awaited, and never again this session: an edit to it mid-session cannot change the endpoint ikeda checks.
+		mcpSnapshot = undefined;
+		let userMcpConfig: { text: string | undefined } | { error: string };
+		try {
+			userMcpConfig = { text: deps.userMcpConfig() };
+		} catch (error) {
+			userMcpConfig = { error: `the user's pi MCP config could not be read (${describeError(error)})` };
+		}
 		await ready;
+		mcpSnapshot = takeMcpSnapshot(userMcpConfig, [ctx.cwd, deps.cwd, result?.policy?.projectRoot]);
 		// Startup's ownership check: every extension has registered its tools by now.
 		checkBuiltins();
 		await showFooter(ctx);
@@ -540,38 +621,54 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		return typeof value === "number" ? value : Number.POSITIVE_INFINITY;
 	};
 
+	const declaredTools = (): Readonly<Record<string, unknown>> => result?.policy?.effective.tools ?? {};
+
 	type Block = { block: true; reason: string };
 	/**
-	 * What a call that passed the gate needs to run: whether its approval went stale (always fresh without a judged
-	 * allow), and for a `readOnly` call the bytes to charge once it is admitted, with, for one within its budget, whether
-	 * the budget still covers it then.
+	 * What a call that passed the gate needs to run: the mode generation its verdict was made in (none for `local`, which
+	 * no mode changes), whether its approval went stale (always fresh without a judged allow), and the tree charges made
+	 * together, atomically, once it is admitted: a `readOnly` call's argument bytes, within its budget unless the judge or
+	 * the human allowed it past it, and the egress gate's pending tree-cap charges.
 	 */
-	type Admission = { stale: () => string | undefined; charge?: ReadOnlyCharge; withinBudget?: () => boolean };
+	type Admission = {
+		modeGen?: number;
+		stale: () => string | undefined;
+		charges: readonly BudgetCharge[];
+	};
 	const refuse = (event: { toolName: string; toolCallId: string }, reason: string): Block => {
 		audit("tool_refused", { tool: event.toolName, toolCallId: event.toolCallId, reason });
 		return { block: true, reason };
 	};
+	const modeChanged = (event: { toolName: string; toolCallId: string }): Block =>
+		refuse(
+			event,
+			`ikeda refused ${event.toolName}: the mode changed while it waited, so its verdict no longer holds. Calling it again decides it in the new mode.`,
+		);
 
 	/**
-	 * A tool call's verdict acted on: the block, or to let it run, what its admission needs (`Admission`). `decide` gives
-	 * the verdict again with the tree's count as it is then.
+	 * A tool call's verdict acted on: the block, or to let it run, what its admission needs (`Admission`), the egress
+	 * gate's `pendingCharges` included. `gen` is the mode generation the verdict was made in.
 	 */
 	const applyVerdict = async (
 		verdict: ToolCallVerdict,
 		event: { toolName: string; toolCallId: string; input: unknown },
 		ctx: ExtensionContext,
-		decide: () => ToolCallVerdict,
+		pendingCharges: readonly BudgetCharge[],
+		gen: number,
 	): Promise<Block | Admission> => {
 		const block = (reason: string) => refuse(event, reason);
-		const fresh = { stale: () => undefined };
+		const fresh = () => undefined;
 		switch (verdict.action) {
 			case "allow":
-				return fresh;
+				return { stale: fresh, charges: pendingCharges };
 			case "charge":
 				return {
-					...fresh,
-					charge: { key: verdict.key, bytes: verdict.bytes },
-					withinBudget: () => decide().action === "charge",
+					modeGen: gen,
+					stale: fresh,
+					charges: [
+						{ key: verdict.key, amount: verdict.bytes, limit: readOnlyBudget(declaredTools()) },
+						...pendingCharges,
+					],
 				};
 			case "refuse":
 				return block(verdict.reason);
@@ -594,44 +691,58 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 						: await current.human(verdict.trigger, request, ctx, ctx.signal);
 				if (!decision.allowed) return block(decision.reason);
 				// A `readOnly` call allowed past its budget is charged too, so a smaller one after it is judged as well.
+				const { charge } = verdict;
 				return {
+					modeGen: gen,
 					stale: () => current.staleReason(decision),
-					...(verdict.charge ? { charge: verdict.charge } : {}),
+					charges: [
+						...(charge ? [{ key: charge.key, amount: charge.bytes, limit: UNLIMITED_CHARGE }] : []),
+						...pendingCharges,
+					],
 				};
 			}
 		}
 	};
 
+	/** What the tree charges of an admission that would pass their limits ran out of. */
+	const spentWhile = (over: readonly string[]): string =>
+		over
+			.map((key) =>
+				key === SESSION_BYTES_KEY ? "the session's budget of client-chosen bytes" : "its readOnly argument budget",
+			)
+			.join(" and ");
+
 	/**
-	 * Charges a `readOnly` call's bytes to the tree, once it is admitted: one within its budget only while the budget
-	 * still covers it, since other calls may have spent it meanwhile.
+	 * Makes an admitted call's tree charges (`Admission.charges`) in one atomic step of the tree service
+	 * (`chargeIfWithin`), or none of them: a charge with a limit that other calls used up while this one waited refuses
+	 * it, and calling it again sends it to the judge.
 	 */
-	const chargeBudget = (event: { toolName: string; toolCallId: string }, admission: Admission): Block | undefined => {
-		const { charge } = admission;
-		if (!charge) return undefined;
-		if (admission.withinBudget && !admission.withinBudget())
-			return refuse(
-				event,
-				`ikeda refused ${event.toolName}: other calls used up its readOnly argument budget while it waited. Calling it again sends it to the judge.`,
-			);
+	const commitCharges = (event: { toolName: string; toolCallId: string }, admission: Admission): Block | undefined => {
+		if (admission.charges.length === 0) return undefined;
 		const tree = runtime.sandbox()?.tree;
 		if (!tree) return refuse(event, blockReason(runtime.state()));
+		let over: string[];
 		try {
-			tree.add(charge.key, charge.bytes);
+			over = tree.chargeIfWithin(admission.charges);
 		} catch (error) {
 			return refuse(
 				event,
 				`ikeda refused ${event.toolName}: its argument budget could not be recorded (${error instanceof Error ? error.message : String(error)}). Report this to the user word for word.`,
 			);
 		}
-		return undefined;
+		if (over.length === 0) return undefined;
+		return refuse(
+			event,
+			`ikeda refused ${event.toolName}: other calls used up ${spentWhile(over)} while it waited. Calling it again sends it to the judge.`,
+		);
 	};
 
 	/**
 	 * Lets a tool call that passed the gate run. A foreign one first takes the exclusivity lock shared for its tool call
 	 * id, held until its `tool_result` (a call nested in one holding the lock joins that hold, `ExclusivityLock`), and is
-	 * blocked when the session closed or its approval went stale while it waited. Only then is a `readOnly` call's budget
-	 * charged, so a call refused or aborted meanwhile spends none. ikeda's own tools take the lock themselves.
+	 * blocked when the session closed, the call was aborted, its approval went stale, or the mode changed while it
+	 * waited. Only then are its tree charges made, so a call refused or aborted meanwhile spends none. ikeda's own tools
+	 * take the lock themselves.
 	 */
 	const admitToolCall = async (
 		event: { toolName: string; toolCallId: string },
@@ -639,11 +750,13 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		admission: Admission,
 	): Promise<Block | undefined> => {
 		const tool = pi.getAllTools().find((candidate) => candidate.name === event.toolName);
-		if (!tool || isOwn(tool.sourceInfo.path)) return chargeBudget(event, admission);
+		// ikeda's codemode is gated as a foreign tool, so it holds the lock as one too.
+		if (!tool || (isOwn(tool.sourceInfo.path) && tool.name !== CODEMODE_TOOL)) return commitCharges(event, admission);
 		const recheck = (): Block | undefined => {
 			if (runtime.state().status === "closed") return refuse(event, blockReason(runtime.state()));
 			const why = admission.stale();
-			return why === undefined ? undefined : refuse(event, why);
+			if (why !== undefined) return refuse(event, why);
+			return admission.modeGen !== undefined && admission.modeGen !== modeGen ? modeChanged(event) : undefined;
 		};
 		const session = runtime.sandbox();
 		if (!session) return refuse(event, blockReason(runtime.state()));
@@ -655,13 +768,18 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		} catch {
 			return aborted();
 		}
-		// An abort after the lock was granted and before this ran: the call is stopped before any budget is charged.
+		// An abort after the lock was granted and before this ran: the call is stopped before anything is charged. This is
+		// ikeda's last moment to check: `tool_call` is the latest pi hook that can refuse a foreign tool before pi
+		// dispatches it. After this handler returns, pi may still run later extensions' `tool_call` handlers, which may
+		// block the call, or abort the call while it prepares parallel calls, before it dispatches anything: the charges
+		// then stand for a call that never ran, which overcounts and so fails safe. A charge is never made after a call
+		// ran, so nothing is undercounted.
 		const blocked =
 			runtime.sandbox() !== session
 				? refuse(event, blockReason(runtime.state()))
 				: ctx.signal?.aborted
 					? aborted()
-					: (recheck() ?? chargeBudget(event, admission));
+					: (recheck() ?? commitCharges(event, admission));
 		if (blocked) {
 			unlock();
 			return blocked;
@@ -669,6 +787,175 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		releaseForeign(event.toolCallId);
 		foreignHolds.set(event.toolCallId, unlock);
 		return undefined;
+	};
+
+	/** The egress gate's network decider, one per sandbox session, sharing the tree with srt's proxy. */
+	let egressPlane: { session: SandboxSession; decider: NetworkDecider } | undefined;
+	const egressDecider = (session: SandboxSession): NetworkDecider => {
+		if (egressPlane?.session !== session)
+			egressPlane = { session, decider: new NetworkDecider(session.networkPlane()) };
+		return egressPlane.decider;
+	};
+
+	/**
+	 * The endpoint URL of the MCP server a call of `toolName` selects (`gate/ownership.ts` `mcpServerOf`), from the
+	 * session's MCP snapshot (`mcpSnapshot`): none for a tool of no MCP server or a stdio server, and a refusal when the
+	 * call selects no one server, or the server's endpoint cannot be established from the user's own pi MCP config.
+	 */
+	const mcpEndpointOf = (toolName: string, args: unknown): { url?: string } | { refusal: string } => {
+		const tool = pi.getAllTools().find((candidate) => candidate.name === toolName);
+		if (tool?.sourceInfo.path !== MCP_SOURCE_PATH) return {};
+		const refusal = (why: string) => ({
+			refusal: `ikeda refused ${toolName}: ${why}, so the endpoint it reaches cannot be checked. Report this to the user word for word, and do not try to work around it.`,
+		});
+		const server = mcpServerOf(tool, args);
+		if (server === undefined) return refusal("it does not select exactly one MCP server");
+		if (mcpSnapshot === undefined) return refusal("the MCP configs were not read at this session's start");
+		if ("error" in mcpSnapshot)
+			return refusal(`the MCP configs could not be read at session start (${mcpSnapshot.error})`);
+		const endpoint = mcpSnapshot.endpoints.get(server);
+		const named = `its MCP server ${JSON.stringify(server)}`;
+		if (endpoint === undefined) return refusal(`${named} is not in the user's own pi MCP config`);
+		if (endpoint.kind === "invalid") return refusal(`${named} has an entry ikeda cannot trust (${endpoint.reason})`);
+		if (endpoint.kind === "overriddenByProject")
+			return refusal(`${named} is named by the project's MCP config ${endpoint.config}, not only by the user's`);
+		return endpoint.kind === "remote" ? { url: endpoint.url } : {};
+	};
+
+	/** The egress gate's verdict on a declared `readOnly` or `judged` foreign tool call (`gate/egress.ts`). */
+	const checkEgress = async (
+		event: { toolName: string; input: unknown },
+		toolClass: "readOnly" | "judged",
+		mcpEndpoint: string | undefined,
+	): Promise<EgressVerdict> => {
+		const session = runtime.sandbox();
+		const network = result?.policy?.effective.network;
+		if (!session || !network) return { action: "refuse", reason: blockReason(runtime.state()) };
+		const decider = egressDecider(session);
+		return decideEgress(
+			{
+				toolName: event.toolName,
+				toolClass,
+				args: event.input,
+				...(mcpEndpoint === undefined ? {} : { mcpEndpoint }),
+				deniedDomains: network.deniedDomains,
+				sessionBytes: network.budgets.sessionBytes,
+			},
+			{
+				ask: (host, port, origin) => decider.ask(host, port, origin),
+				lookup: (host) => deps.lookupHost(host),
+				hostIps: () => deps.hostIps(),
+				tree: treeStoreOf(session.tree),
+			},
+		);
+	};
+
+	/**
+	 * The refusal of a remote MCP server's endpoint for a call the egress gate does not check (`local` or `hostExec`),
+	 * from `gate/egress.ts` `checkMcpEndpoint`: its URL, its host, and every address it resolves to.
+	 */
+	const mcpEndpointRefusal = async (toolName: string, mcpEndpoint: string): Promise<string | undefined> => {
+		const network = result?.policy?.effective.network;
+		if (!network) return blockReason(runtime.state());
+		const refused = await checkMcpEndpoint(
+			{ toolName, mcpEndpoint, deniedDomains: network.deniedDomains },
+			{ lookup: (host) => deps.lookupHost(host), hostIps: () => deps.hostIps() },
+		);
+		return refused?.reason;
+	};
+
+	/** The class the egress gate checks a verdict's call as: a `readOnly` or `judged` one, never `hostExec`. */
+	const egressClassOf = (verdict: ToolCallVerdict): "readOnly" | "judged" | undefined =>
+		verdict.action === "charge"
+			? "readOnly"
+			: (verdict.action === "judge" || verdict.action === "human") && verdict.toolClass !== "hostExec"
+				? verdict.toolClass
+				: undefined;
+
+	/**
+	 * A verdict with the egress gate's verdict applied: a refusal blocks. A call the egress gate sends to the judge is
+	 * judged in the mode, a `readOnly` call within its budget included. Either way the egress gate's pending tree-cap
+	 * charges go on to the admission. `checked` is the class the egress gate checked, which must be the verdict's.
+	 */
+	const applyEgress = (
+		verdict: ToolCallVerdict,
+		checked: "readOnly" | "judged" | undefined,
+		egress: EgressVerdict | undefined,
+		event: { toolName: string; toolCallId: string },
+	): Block | { verdict: ToolCallVerdict; pendingCharges: readonly BudgetCharge[] } => {
+		const toolClass = egressClassOf(verdict);
+		if (toolClass === undefined) return { verdict, pendingCharges: [] };
+		if (toolClass !== checked || egress === undefined) return modeChanged(event);
+		if (egress.action === "refuse") return refuse(event, egress.reason);
+		if (egress.action === "allow") return { verdict, pendingCharges: egress.pendingCharges };
+		audit("egress_judged", { tool: event.toolName, toolCallId: event.toolCallId, reason: egress.reason });
+		if (verdict.action !== "charge") return { verdict, pendingCharges: egress.pendingCharges };
+		const judged = judgedInMode(event.toolName, "readOnly", mode);
+		if (judged.action === "refuse") return refuse(event, judged.reason);
+		return {
+			verdict: { ...judged, charge: { key: verdict.key, bytes: verdict.bytes } },
+			pendingCharges: egress.pendingCharges,
+		};
+	};
+
+	/**
+	 * The gate's decision on a foreign tool call while the session is open: the block, or undefined to let it run. The
+	 * egress gate's checks wait on the judge, the resolver, and the tree, so once they end the session and the call are
+	 * checked again, and a verdict made in a mode that changed meanwhile is made again in the new one before anything
+	 * asks the judge or the human.
+	 */
+	const gateToolCall = async (
+		event: { toolName: string; toolCallId: string; input: unknown },
+		ctx: ExtensionContext,
+	): Promise<Block | "close" | undefined> => {
+		const decide = () =>
+			decideForeignToolCall({
+				toolName: event.toolName,
+				tools: pi.getAllTools(),
+				isOwn,
+				declared: declaredTools(),
+				mode,
+				args: event.input,
+				usedBytes: treeCount(readOnlyBudgetKey(event.toolName)),
+			});
+		let gen = modeGen;
+		let verdict = decide();
+		if (verdict.action === "close") {
+			close(`tool ownership: ${verdict.reason}`);
+			return "close";
+		}
+		// Every call of a `builtin:mcp` tool the ownership gate did not refuse, whatever its class.
+		const mcp: { url?: string } | { refusal: string } =
+			verdict.action === "refuse" ? {} : mcpEndpointOf(event.toolName, event.input);
+		if ("refusal" in mcp) return refuse(event, mcp.refusal);
+		// A remote MCP server's endpoint is checked for every call, whatever its class, before the class is applied (and
+		// so before a `hostExec` call's human is asked): with the call's destinations by the egress gate for a `readOnly`
+		// or `judged` call, alone for any other.
+		const checked = egressClassOf(verdict);
+		let egress: EgressVerdict | undefined;
+		if (checked !== undefined || mcp.url !== undefined) {
+			if (checked !== undefined) egress = await checkEgress(event, checked, mcp.url);
+			else if (mcp.url !== undefined) {
+				const refused = await mcpEndpointRefusal(event.toolName, mcp.url);
+				if (refused !== undefined) return refuse(event, refused);
+			}
+			if (runtime.state().status === "closed") return refuse(event, blockReason(runtime.state()));
+			if (ctx.signal?.aborted)
+				return refuse(event, `ikeda stopped ${event.toolName}: it was aborted while ikeda checked its destinations`);
+			if (gen !== modeGen) {
+				gen = modeGen;
+				verdict = decide();
+				if (verdict.action === "close") {
+					close(`tool ownership: ${verdict.reason}`);
+					return "close";
+				}
+			}
+		}
+		const egressed = applyEgress(verdict, checked, egress, event);
+		if ("block" in egressed) return egressed;
+		const applied = await applyVerdict(egressed.verdict, event, ctx, egressed.pendingCharges, gen);
+		if ("block" in applied) return applied;
+		return admitToolCall(event, ctx, applied);
 	};
 
 	pi.on("tool_call", async (event, ctx) => {
@@ -679,22 +966,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		// A nested call (`ctx.executeTool`) is judged by its ancestors' holds of the exclusivity lock (`ExclusivityLock`).
 		if (event.parentToolCallId !== undefined) sandbox?.exclusivity.nest(event.toolCallId, event.parentToolCallId);
 		if (runtime.state().status !== "closed") {
-			const decide = () =>
-				decideForeignToolCall({
-					toolName: event.toolName,
-					tools: pi.getAllTools(),
-					isOwn,
-					declared: result?.policy?.effective.tools ?? {},
-					mode,
-					args: event.input,
-					usedBytes: treeCount(readOnlyBudgetKey(event.toolName)),
-				});
-			const verdict = decide();
-			if (verdict.action !== "close") {
-				const applied = await applyVerdict(verdict, event, ctx, decide);
-				return "block" in applied ? applied : admitToolCall(event, ctx, applied);
-			}
-			close(`tool ownership: ${verdict.reason}`);
+			const gated = await gateToolCall(event, ctx);
+			if (gated !== "close") return gated;
 		}
 		const current = runtime.state();
 		const reason = "reason" in current ? current.reason : "";
@@ -707,6 +980,8 @@ export function installIkeda(pi: ExtensionAPI, deps: IkedaDeps): Runtime {
 		return { block: true, reason: blockReason(current) };
 	});
 
+	// Replaces pi's built-in codemode, whose scripts could call models outside `tool_call` (ledger L-130).
+	void createCodemodeExtension({ models: false })(pi);
 	registerSandboxTools(pi, runtime, deps.cwd);
 	registerFileTools(pi, runtime, deps.cwd);
 	registerCommands(pi, runtime);

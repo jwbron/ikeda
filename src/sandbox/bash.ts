@@ -256,6 +256,11 @@ export class SandboxRunner {
 	private readonly running = new Set<AbortController>();
 	/** Each started command until its scan ended, for `drain`. */
 	private readonly unfinished = new Set<Promise<void>>();
+	/**
+	 * The foreground commands handed to the shell whose processes are not all killed yet, by id: at most one, since the
+	 * scan admits one.
+	 */
+	private readonly foreground = new Map<string, string>();
 	private closed = false;
 
 	constructor(deps: RunnerDeps) {
@@ -267,9 +272,22 @@ export class SandboxRunner {
 		return this.running.size;
 	}
 
+	/**
+	 * The foreground command running now, which the network plane shows the judge with a first contact (L-027). A
+	 * background command never counts (deferred, L-128).
+	 */
+	activeCommand(): string | undefined {
+		return [...this.foreground.values()].at(-1);
+	}
+
 	/** Aborts every command, running or queued, which kills its tree (G-0.9). Used when the session closes. */
 	abortAll(): void {
 		for (const controller of this.running) controller.abort();
+	}
+
+	/** Whether the runner was closed, as the session's close and stop do first. */
+	isClosed(): boolean {
+		return this.closed;
 	}
 
 	/** Refuses every later command and aborts every started one. A command queued at the close never runs. */
@@ -440,13 +458,20 @@ export class SandboxRunner {
 			this.records.set(id, record);
 			marker = commandMarker;
 			spawned = true;
+			if (kind !== "background") this.foreground.set(id, command);
 			const result = await deps.localExec(wrapped, cwd, { ...options, signal, env: deps.env(marker) });
 			record.exitCode = result.exitCode;
 			return result;
 		} finally {
 			this.running.delete(own);
 			try {
-				const clean = release ? await this.finish(id, release, marker, record, kind) : true;
+				let clean = true;
+				try {
+					clean = release ? await this.finish(id, release, marker, record, kind) : true;
+				} finally {
+					// Only once its survivors were killed: until then one may still open a connection in its name.
+					this.foreground.delete(id);
+				}
 				if (scanning && !spawned) scan?.cancel(id);
 				else if (scanning) {
 					const report = await scan?.end(id, clean);

@@ -358,16 +358,27 @@ describe("the breaker and escalation", () => {
 });
 
 describe("foreign tools by class", () => {
+	// The egress gate (P5) judges a readOnly call whose destination it cannot find, so these calls name a host whose
+	// first contact the tree already allowed, resolving to a public address, and the egress gate lets them through to
+	// the budget. Each admitted call's bytes also count toward the tree cap (`budgets.netSession`), charged with its
+	// budget at admission.
+	const docs = "https://docs.example.com/";
+	const searchable = { lookupHost: async () => ["93.184.215.14"] };
+	const contacted = (h: Harness) => h.runtime.sandbox()?.tree.set("firstContact.docs.example.com", "allowed");
+	const bytes = (args: unknown) => Buffer.byteLength(JSON.stringify(args));
+
 	it("judges a readOnly tool past its budget, and charges the budget within it", conformance, async () => {
 		const stub = createJudgeStub([allow()]);
-		const first = { q: "aaaaaaaaaa" };
-		const second = { q: "b".repeat(30) };
+		const first = { q: `${docs}a` };
+		const second = { q: `${docs}${"b".repeat(30)}` };
 		const { h } = await start({
 			stub,
+			...searchable,
 			extensions: [foreignTools],
 			homeFiles: policy({ tools: { search: "readOnly", readOnlyBytes: 40 } }),
 			responses: [call("search", first), call("search", second), done()],
 		});
+		contacted(h);
 		await h.session.prompt("search");
 		expect(toolResults(h.session).map((result) => result.isError)).toEqual([false, false]);
 		expect(stub.asked).toHaveLength(1);
@@ -375,26 +386,31 @@ describe("foreign tools by class", () => {
 		expect(shown(stub, 0)).toContain("b".repeat(30));
 		// The judged call is charged too.
 		expect(h.runtime.sandbox()?.tree.snapshot().budgets).toEqual({
-			"tool:search": Buffer.byteLength(JSON.stringify(first)) + Buffer.byteLength(JSON.stringify(second)),
+			"tool:search": bytes(first) + bytes(second),
+			netSession: bytes(first) + bytes(second),
 		});
 	});
 
 	it("judges a smaller readOnly call after one the judge allowed past the budget", conformance, async () => {
 		const stub = createJudgeStub([allow("the big search is fine"), deny("not this one")]);
-		const big = { q: "b".repeat(50) };
-		const small = { q: "s" };
+		const big = { q: `${docs}${"b".repeat(50)}` };
+		const small = { q: `${docs}s` };
 		const { h } = await start({
 			stub,
+			...searchable,
 			extensions: [foreignTools],
 			homeFiles: policy({ tools: { search: "readOnly", readOnlyBytes: 40 } }),
 			responses: [call("search", big), call("search", small), done()],
 		});
+		contacted(h);
 		await h.session.prompt("search");
-		// Without the big call's charge, the small one (9 bytes) would fit the 40-byte budget and pass unjudged.
+		// Without the big call's charge, the small one (34 bytes) would fit the 40-byte budget and pass unjudged.
 		expect(stub.asked).toHaveLength(2);
 		expect(toolResults(h.session).map((result) => result.isError)).toEqual([false, true]);
+		// The denied call spends nothing: the egress gate's tree-cap charge is made only at admission.
 		expect(h.runtime.sandbox()?.tree.snapshot().budgets).toEqual({
-			"tool:search": Buffer.byteLength(JSON.stringify(big)),
+			"tool:search": bytes(big),
+			netSession: bytes(big),
 		});
 		stub.assertDone();
 	});
@@ -432,10 +448,12 @@ describe("foreign tools by class", () => {
 		conformance,
 		async () => {
 			const { h } = await start({
+				...searchable,
 				extensions: [foreignTools],
 				homeFiles: policy({ tools: { search: "readOnly", readOnlyBytes: 100 } }),
-				responses: [call("search", { q: "within the budget" }), done()],
+				responses: [call("search", { q: `${docs}within the budget` }), done()],
 			});
+			contacted(h);
 			const session = h.runtime.sandbox();
 			if (!session) throw new Error("no session");
 			const lock = session.exclusivity;
@@ -457,10 +475,35 @@ describe("foreign tools by class", () => {
 			expect(granted).toBe(true);
 			const [result] = toolResults(h.session);
 			expect(result?.isError).toBe(true);
+			// Neither the readOnly budget nor the egress gate's tree cap: both are charged only at admission.
 			expect(session.tree.snapshot().budgets).toEqual({});
 			expect(lock.state).toEqual({ shared: 0, exclusive: false, waiting: 0 });
 		},
 	);
+
+	it("refuses a call whose tree cap others spent while it waited, charging neither budget", conformance, async () => {
+		const { h } = await start({
+			...searchable,
+			extensions: [foreignTools],
+			homeFiles: policy({ tools: { search: "readOnly", readOnlyBytes: 100 } }),
+			responses: [call("search", { q: `${docs}within both budgets` }), done()],
+		});
+		contacted(h);
+		const session = h.runtime.sandbox();
+		if (!session) throw new Error("no session");
+		const hold = deferred();
+		const holder = session.exclusivity.exclusive(() => hold.promise);
+		const run = h.session.prompt("search");
+		await until(() => session.exclusivity.state.waiting === 1);
+		// Sandboxed traffic spends the whole 1 MB tree cap while the call waits for the lock.
+		session.tree.add("budgets.netSession", 1048576);
+		hold.resolve();
+		await Promise.all([holder, run]);
+		const [result] = toolResults(h.session);
+		expect(result?.isError).toBe(true);
+		expect(result?.text).toContain("other calls used up the session's budget of client-chosen bytes while it waited");
+		expect(session.tree.snapshot().budgets).toEqual({ netSession: 1048576 });
+	});
 
 	it("sends a hostExec tool to the human, and denies it without a UI", conformance, async () => {
 		const stub = createJudgeStub();

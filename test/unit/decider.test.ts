@@ -3,7 +3,8 @@
 // refuses IP literals, `localhost`, dead broker names, WebSocket upgrades, and unshown bodies, judges every non-GET
 // (HEAD included), every authenticated GET, and every URL over 2 KB, and lets unauthenticated GETs pass within the
 // per-host and per-tree budgets of client-chosen bytes, checked and charged in one atomic tree step, judging past them
-// and granting another 8 KB on a judged allow. Registries pass first contact like any host.
+// and granting another 8 KB on a judged allow. Registries pass first contact like any host. Once the session closed it
+// refuses everything, and the judge is shown the foreground command as it was when srt called.
 import { describe, expect, it } from "vitest";
 import { UNTRUSTED_FIELD_BYTES } from "../../src/judge/prompt.ts";
 import {
@@ -22,10 +23,12 @@ import {
 	SESSION_GRANT_KEY,
 	type TreeStore,
 } from "../../src/net/decider.ts";
-import { addKey, emptyTreeState, readKey, setKey, TreeService } from "../../src/state/tree.ts";
+import { addKey, type BudgetCharge, emptyTreeState, readKey, setKey, TreeService } from "../../src/state/tree.ts";
 import { MemoryTree } from "../fixtures/memory-tree.ts";
 
 const conformance = { tags: ["conformance"] };
+/** A session that never closes. */
+const open = () => false;
 
 const allow: NetworkVerdict = { decision: "allow", reason: "fine", source: "model" };
 const deny: NetworkVerdict = { decision: "deny", reason: "ikeda denied this action: no", source: "model" };
@@ -44,7 +47,7 @@ function setup(over: Partial<NetworkDeciderDeps> = {}, verdicts: NetworkVerdict[
 		calls.push(request);
 		return verdicts.shift() ?? allow;
 	};
-	const decider = new NetworkDecider({ policy, tree, judge, ...over });
+	const decider = new NetworkDecider({ policy, tree, judge, closed: open, ...over });
 	return { tree, calls, decider };
 }
 
@@ -144,6 +147,7 @@ describe("the ask callback", () => {
 	it("refuses without recording when the judge throws", async () => {
 		const tree = new MemoryTree();
 		const decider = new NetworkDecider({
+			closed: open,
 			policy,
 			tree,
 			judge: async () => {
@@ -166,6 +170,7 @@ describe("the ask callback", () => {
 	it("takes the recorded verdict when another process recorded first", async () => {
 		const tree = new MemoryTree();
 		const decider = new NetworkDecider({
+			closed: open,
 			policy,
 			tree,
 			judge: async () => {
@@ -181,7 +186,7 @@ describe("the ask callback", () => {
 		tree.get = async () => {
 			throw new Error("tree: no answer");
 		};
-		const decider = new NetworkDecider({ policy, tree, judge: async () => allow });
+		const decider = new NetworkDecider({ closed: open, policy, tree, judge: async () => allow });
 		expect(await decider.ask("example.com", 443)).toMatchObject({ allow: false });
 	});
 
@@ -190,6 +195,7 @@ describe("the ask callback", () => {
 		let release: (verdict: NetworkVerdict) => void = () => {};
 		let judged = 0;
 		const decider = new NetworkDecider({
+			closed: open,
 			policy,
 			tree,
 			judge: () => {
@@ -450,8 +456,8 @@ describe("the request decider", () => {
 			return allow;
 		};
 		const small = { ...policy, budgets: { hostBytes: 8192, sessionBytes: 3000 } };
-		const root = new NetworkDecider({ policy: small, tree, judge });
-		const child = new NetworkDecider({ policy: small, tree, judge });
+		const root = new NetworkDecider({ closed: open, policy: small, tree, judge });
+		const child = new NetworkDecider({ closed: open, policy: small, tree, judge });
 		seen(tree, "a.example");
 		seen(tree, "b.example");
 		expect(await root.decide(get(`https://a.example/${"a".repeat(1999)}`))).toEqual({ action: "allow" });
@@ -598,8 +604,8 @@ describe("the budgets across processes", () => {
 			return deny;
 		};
 		const small = { ...policy, budgets: { hostBytes: 8192, sessionBytes: 3000 } };
-		const root = new NetworkDecider({ policy: small, tree, judge });
-		const child = new NetworkDecider({ policy: small, tree, judge });
+		const root = new NetworkDecider({ closed: open, policy: small, tree, judge });
+		const child = new NetworkDecider({ closed: open, policy: small, tree, judge });
 		seen(tree, "a.example");
 		seen(tree, "b.example");
 		const decisions = await Promise.all([
@@ -621,20 +627,20 @@ describe("the budgets across processes", () => {
 		const concurrent: string[] = [];
 		let child: NetworkDecider | undefined;
 		class GrantHookTree extends MemoryTree {
-			override async add(key: string, amount: number): Promise<number> {
-				const total = await super.add(key, amount);
-				if (key === SESSION_GRANT_KEY && child) {
+			override async chargeIfWithin(charges: readonly BudgetCharge[]): Promise<string[]> {
+				const over = await super.chargeIfWithin(charges);
+				if (charges.some(({ key }) => key === SESSION_GRANT_KEY) && child) {
 					const other = child;
 					child = undefined;
 					for (let index = 0; index < 5; index++)
 						concurrent.push((await other.decide(get(`https://b.example/${"b".repeat(1999)}`))).action);
 				}
-				return total;
+				return over;
 			}
 		}
 		const tree = new GrantHookTree();
-		const root = new NetworkDecider({ policy: small, tree, judge });
-		child = new NetworkDecider({ policy: small, tree, judge });
+		const root = new NetworkDecider({ closed: open, policy: small, tree, judge });
+		child = new NetworkDecider({ closed: open, policy: small, tree, judge });
 		seen(tree, "a.example");
 		seen(tree, "b.example");
 		await tree.add(SESSION_BYTES_KEY, 2000);
@@ -686,6 +692,7 @@ describe("tree keys for hosts", () => {
 		const calls: NetworkJudgeRequest[] = [];
 		const small = { ...policy, budgets: { hostBytes: 10, sessionBytes: 1048576 } };
 		const decider = new NetworkDecider({
+			closed: open,
 			policy: small,
 			tree,
 			judge: async (request) => {
@@ -715,5 +722,98 @@ describe("tree keys for hosts", () => {
 			expect(tree.peek(hostBytesKey(host))).toBeGreaterThan(0);
 		}
 		expect(calls.map((call) => call.kind)).toEqual(["firstContact", "firstContact"]);
+	});
+});
+
+describe("the session's close", () => {
+	it("refuses a seen host and a GET within the budgets at once", conformance, async () => {
+		let closed = false;
+		const { decider, calls, tree } = setup({ closed: () => closed });
+		seen(tree, "example.com");
+		expect(await decider.decide(get("https://example.com/a"))).toEqual({ action: "allow" });
+		const charged = tree.peek(SESSION_BYTES_KEY);
+		closed = true;
+		expect(await decider.ask("example.com", 443)).toMatchObject({
+			allow: false,
+			reason: expect.stringContaining("closed"),
+		});
+		expect(await decider.decide(get("https://example.com/a"))).toMatchObject({ action: "deny" });
+		expect(await decider.decide(post("https://example.com/a", "x"))).toMatchObject({ action: "deny" });
+		expect(calls).toEqual([]);
+		expect(tree.peek(SESSION_BYTES_KEY)).toBe(charged);
+	});
+
+	it("records no first contact and charges nothing when it lands during a verdict", conformance, async () => {
+		let closed = false;
+		const closeDuring = async (): Promise<NetworkVerdict> => {
+			closed = true;
+			return allow;
+		};
+		const { decider, tree } = setup({ closed: () => closed, judge: closeDuring });
+		expect(await decider.ask("example.com", 443)).toMatchObject({ allow: false });
+		expect(tree.peek(firstContactKey("example.com"))).toBeNull();
+		closed = false;
+		seen(tree, "api.example.com");
+		expect(await decider.decide(post("https://api.example.com/v1", "body"))).toMatchObject({ action: "deny" });
+		expect(tree.peek(SESSION_BYTES_KEY)).toBe(0);
+		expect(tree.peek(hostBytesKey("api.example.com"))).toBe(0);
+	});
+
+	it("lets no write commit after it when it lands during a judged request's commit", conformance, async () => {
+		let closed = false;
+		const writes: string[][] = [];
+		/** Records each committed write, and closes the session during it. */
+		class CloseDuringCommit extends MemoryTree {
+			override async add(key: string, amount: number): Promise<number> {
+				writes.push([key]);
+				return super.add(key, amount);
+			}
+			override async chargeIfWithin(charges: readonly BudgetCharge[]): Promise<string[]> {
+				const over = await super.chargeIfWithin(charges);
+				if (over.length === 0) {
+					writes.push(charges.map(({ key }) => key));
+					closed = true;
+				}
+				return over;
+			}
+		}
+		const tree = new CloseDuringCommit();
+		const small = { ...policy, budgets: { hostBytes: 10, sessionBytes: 10 } };
+		const decider = new NetworkDecider({ closed: () => closed, policy: small, tree, judge: async () => allow });
+		seen(tree, "example.com");
+		const path = `/${"a".repeat(40)}`;
+		// Past both allowances, judged and allowed: its bytes and both grants are one write, and the close after it denies.
+		expect(await decider.decide(get(`https://example.com${path}`))).toMatchObject({ action: "deny" });
+		const bytes = tree.peek(SESSION_BYTES_KEY);
+		expect(bytes).toBeGreaterThan(10);
+		expect(writes).toEqual([
+			[hostBytesKey("example.com"), SESSION_BYTES_KEY, hostGrantKey("example.com"), SESSION_GRANT_KEY],
+		]);
+		expect(tree.peek(hostBytesKey("example.com"))).toBe(bytes);
+		expect(tree.peek(hostGrantKey("example.com"))).toBe(BUDGET_GRANT_BYTES);
+		expect(tree.peek(SESSION_GRANT_KEY)).toBe(BUDGET_GRANT_BYTES);
+
+		// A judged POST's two charges are one write as well.
+		closed = false;
+		writes.length = 0;
+		expect(await decider.decide(post("https://example.com/v1", "body"))).toMatchObject({ action: "deny" });
+		expect(writes).toEqual([[hostBytesKey("example.com"), SESSION_BYTES_KEY]]);
+	});
+});
+
+describe("the judged command", () => {
+	it("is the foreground command when srt called, not the one after an await", conformance, async () => {
+		let command = "curl https://example.com/";
+		const { decider, calls } = setup({ activeCommand: () => command });
+		const info = {
+			unshownBody: async () => {
+				command = "npm install";
+				return false;
+			},
+		};
+		expect(await decider.decide(get("https://example.com/"), info)).toEqual({ action: "allow" });
+		expect(calls).toEqual([
+			{ kind: "firstContact", host: "example.com", port: 443, origin: { command: "curl https://example.com/" } },
+		]);
 	});
 });

@@ -677,3 +677,25 @@ describe("the canary", () => {
 		expect(kept.filter((problem) => problem.includes("JAVA_TOOL_OPTIONS"))).toEqual([]);
 	});
 });
+
+describe("the active foreground command", () => {
+	it("stays the network plane's attribution until its survivors are killed", { tags: ["conformance"] }, async () => {
+		const seen: Array<string | undefined> = [];
+		const f: Fixture = fixture(
+			async () => {
+				seen.push(f.runner.activeCommand());
+				return { exitCode: 0 };
+			},
+			{
+				killTree: async () => {
+					seen.push(f.runner.activeCommand());
+					return true;
+				},
+			},
+		);
+		expect(f.runner.activeCommand()).toBeUndefined();
+		await f.runner.exec("a", "curl https://example.com/", "/p", opts);
+		expect(seen).toEqual(["curl https://example.com/", "curl https://example.com/"]);
+		expect(f.runner.activeCommand()).toBeUndefined();
+	});
+});

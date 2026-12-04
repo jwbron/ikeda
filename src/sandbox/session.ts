@@ -43,6 +43,7 @@ import { type CallOptions, FileWorker, type FileWorkerDeps } from "../fs/client.
 import { ADDON_DIR } from "../fs/macos-openat.ts";
 import { readDenial } from "../fs/names.ts";
 import type { FsPolicy, ToolName } from "../fs/protocol.ts";
+import { type NetworkJudge, treeStoreOf } from "../net/decider.ts";
 import { computeDenies } from "../paths/denies.ts";
 import { GIT_DIR_MARKERS, GIT_WORKTREE_MARKERS, gitDirKind, type HooksPathFs, openablePath } from "../paths/gitdirs.ts";
 import { SecretIndex, type WalkInput, type WalkResult, walkInWorker } from "../paths/index.ts";
@@ -140,7 +141,7 @@ import {
 	writableRoots,
 } from "./profiles.ts";
 import { ownPiTmpDir, stalePiTmpDirs, staleSessionDirs } from "./residue.ts";
-import { type SandboxBackend, srtSetNames, wrapProblems } from "./srt.ts";
+import { type NetworkPlane, type SandboxBackend, srtSetNames, wrapProblems } from "./srt.ts";
 
 export interface SandboxPolicy {
 	projectRoot: string;
@@ -153,6 +154,8 @@ export interface SandboxPolicy {
 	registries: readonly string[];
 	gitHosts: readonly string[];
 	deniedDomains: readonly string[];
+	/** The policy's `network.budgets`: client-chosen bytes per host and per session tree (`net/decider.ts`). */
+	networkBudgets: { hostBytes: number; sessionBytes: number };
 	credentialFiles: readonly string[];
 }
 
@@ -177,6 +180,11 @@ export interface SandboxSessionDeps {
 	srtEnv: Record<string, string | undefined>;
 	close: (reason: string) => void;
 	audit: (kind: string, data: Record<string, Json>) => void;
+	/**
+	 * The mode-aware judge of the network plane (`src/pi/network.ts`), read at each verdict. Without one every first
+	 * contact and judged request is refused as the judge being unavailable.
+	 */
+	networkJudge?: NetworkJudge;
 	/** Defaults: a worker-thread walk, node's file system, /proc, the node canary host. */
 	walk?: (input: WalkInput, signal?: AbortSignal) => Promise<WalkResult>;
 	/** The linux marker sweep's process table. Given, it is used on every platform (tests). */
@@ -1156,6 +1164,31 @@ export class SandboxSession {
 		};
 	}
 
+	/**
+	 * The network plane (`net/decider.ts`): the policy's network block, this root's tree service, the judge, the
+	 * foreground command, and whether the session closed (its runner closed, which every close and stop does first), so
+	 * the close stops all traffic at once. srt's proxy decides with it, and so does the foreign-tool egress gate
+	 * (`gate/egress.ts`).
+	 */
+	networkPlane(): NetworkPlane {
+		const { policy } = this.deps;
+		return {
+			policy: {
+				deniedDomains: policy.deniedDomains,
+				registries: policy.registries,
+				budgets: policy.networkBudgets,
+			},
+			tree: treeStoreOf(this.tree),
+			judge: async (request) => {
+				const judge = this.deps.networkJudge;
+				if (!judge) throw new Error("no network judge is configured");
+				return judge(request);
+			},
+			activeCommand: () => this.runner.activeCommand(),
+			closed: () => this.runner.isClosed(),
+		};
+	}
+
 	/** The broker channel's names on its port, once it listens. */
 	private brokerDomains(): string[] {
 		return this.channel ? brokerDomains(this.channel.hosts(), this.channel.port) : [];
@@ -1543,6 +1576,7 @@ export class SandboxSession {
 			allowedDomains: [...deps.policy.registries, ...deps.policy.gitHosts],
 			deniedDomains: [...deps.policy.deniedDomains],
 			brokers: { hosts: channel.hosts(), port: channel.port },
+			plane: this.networkPlane(),
 		});
 		this.watchForLoss();
 		this.index.start().catch(() => undefined);

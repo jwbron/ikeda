@@ -2,9 +2,16 @@
 // finds the URLs and host names in a `readOnly` or `judged` tool's arguments, refuses non-http schemes, IP literals,
 // `localhost`, broker names, and denied domains before anything else, judges first contact before resolving, resolves
 // on the host after the verdict and refuses any address `isDeniedAddress` refuses, applies the tree cap, judges a
-// `readOnly` call whose destination it cannot determine, and counts a declared remote MCP endpoint as named.
+// `readOnly` call whose destination it cannot determine, and counts a declared remote MCP endpoint as named. It charges
+// nothing itself: its verdict carries the pending tree-cap charges the caller commits atomically at admission.
 import { describe, expect, it } from "vitest";
-import { decideEgress, type EgressDeps, type EgressInput, extractDestinations } from "../../src/gate/egress.ts";
+import {
+	checkMcpEndpoint,
+	decideEgress,
+	type EgressDeps,
+	type EgressInput,
+	extractDestinations,
+} from "../../src/gate/egress.ts";
 import { argumentBytes } from "../../src/gate/toolcall.ts";
 import {
 	BUDGET_GRANT_BYTES,
@@ -14,10 +21,13 @@ import {
 	SESSION_BYTES_KEY,
 	SESSION_GRANT_KEY,
 	type TreeStore,
+	UNLIMITED_CHARGE,
 } from "../../src/net/decider.ts";
 import { MemoryTree } from "../fixtures/memory-tree.ts";
 
 const conformance = { tags: ["conformance"] };
+/** A session that never closes. */
+const open = () => false;
 
 const hosts = (args: unknown) =>
 	extractDestinations(args).destinations.map((destination) => `${destination.scheme}:${destination.host ?? "?"}`);
@@ -157,6 +167,7 @@ function setup(
 	const tree = new MemoryTree();
 	const recorded: Recorded = { events: [], judged: [] };
 	const decider = new NetworkDecider({
+		closed: open,
 		policy: { deniedDomains: ["evil.example"], registries: [], budgets: { hostBytes: 8192, sessionBytes: 1048576 } },
 		tree,
 		judge: async (request) => {
@@ -193,8 +204,12 @@ describe("decideEgress", () => {
 	it("judges a new host's first contact before resolving it, then allows", conformance, async () => {
 		const { decide, recorded, tree } = setup();
 		const args = { url: "https://news.example/today" };
-		expect(await decide(args)).toEqual({ action: "allow" });
-		expect(tree.peek(SESSION_BYTES_KEY)).toBe(argumentBytes(args));
+		// Nothing is charged here: the caller commits the pending charge once the call is admitted.
+		expect(await decide(args)).toEqual({
+			action: "allow",
+			pendingCharges: [{ key: SESSION_BYTES_KEY, amount: argumentBytes(args), limit: 1048576 }],
+		});
+		expect(tree.peek(SESSION_BYTES_KEY)).toBe(0);
 		expect(recorded.events).toEqual(["judge:news.example", "lookup:news.example"]);
 		expect(recorded.judged[0]).toEqual({
 			kind: "firstContact",
@@ -285,7 +300,7 @@ describe("decideEgress", () => {
 		const https = setup({ deniedDomains: ["*:443"] });
 		expect(await https.decide({ url: "https://news.example/" })).toMatchObject({ action: "refuse" });
 		expect(https.recorded.events).toEqual([]);
-		expect(await https.decide({ url: "http://news.example/" })).toEqual({ action: "allow" });
+		expect(await https.decide({ url: "http://news.example/" })).toMatchObject({ action: "allow" });
 	});
 
 	it("refuses a name that resolves to an address deniedDomains lists, on its port", conformance, async () => {
@@ -298,9 +313,9 @@ describe("decideEgress", () => {
 		const { decide } = setup({ deniedDomains }, { addresses });
 		expect(await decide({ url: "http://a.example/" })).toMatchObject({ action: "refuse" });
 		expect(await decide({ url: "https://b.example/" })).toMatchObject({ action: "refuse" });
-		expect(await decide({ url: "http://b.example/" })).toEqual({ action: "allow" });
+		expect(await decide({ url: "http://b.example/" })).toMatchObject({ action: "allow" });
 		expect(await decide({ url: "https://c.example/" })).toMatchObject({ action: "refuse" });
-		expect(await decide({ url: "http://c.example/" })).toEqual({ action: "allow" });
+		expect(await decide({ url: "http://c.example/" })).toMatchObject({ action: "allow" });
 	});
 
 	it("refuses a name whose public answer a zoned IPv6 deny entry names, zone ignored", conformance, async () => {
@@ -309,7 +324,7 @@ describe("decideEgress", () => {
 		const { decide } = setup({ deniedDomains }, { addresses });
 		expect(await decide({ url: "http://z.example/" })).toMatchObject({ action: "refuse" });
 		expect(await decide({ url: "https://p.example/" })).toMatchObject({ action: "refuse" });
-		expect(await decide({ url: "http://p.example/" })).toEqual({ action: "allow" });
+		expect(await decide({ url: "http://p.example/" })).toMatchObject({ action: "allow" });
 	});
 
 	it("refuses a name whose bracketed, zoned IPv6 answer an IPv6 deny entry names", conformance, async () => {
@@ -322,6 +337,7 @@ describe("decideEgress", () => {
 		const tree = new MemoryTree({ yieldReads: true });
 		const judged: NetworkJudgeRequest[] = [];
 		const decider = new NetworkDecider({
+			closed: open,
 			policy: { deniedDomains: [], registries: [], budgets: { hostBytes: 8192, sessionBytes: 3000 } },
 			tree,
 			judge: async (request) => {
@@ -345,11 +361,16 @@ describe("decideEgress", () => {
 			deniedDomains: [],
 			sessionBytes: 3000,
 		};
+		// The gate's allow is admitted only once its pending charge commits, atomically, as the caller does at admission.
+		const admitted = async (): Promise<boolean> => {
+			const gate = await decideEgress(input, deps);
+			return gate.action === "allow" && (await tree.chargeIfWithin(gate.pendingCharges)).length === 0;
+		};
 		const [proxy, gate] = await Promise.all([
 			decider.decide(new Request(`https://a.example/${"a".repeat(1999)}`)),
-			decideEgress(input, deps),
+			admitted(),
 		]);
-		expect([proxy.action === "allow", gate.action === "allow"].filter(Boolean)).toHaveLength(1);
+		expect([proxy.action === "allow", gate].filter(Boolean)).toHaveLength(1);
 		expect(tree.peek(SESSION_BYTES_KEY)).toBeLessThanOrEqual(3000);
 	});
 
@@ -425,12 +446,24 @@ describe("decideEgress", () => {
 		expect(await decide(args)).toEqual({
 			action: "judge",
 			reason: "the call passes the session's budget of client-chosen bytes",
-			charges: [
-				{ key: SESSION_BYTES_KEY, bytes: argumentBytes(args) },
-				{ key: SESSION_GRANT_KEY, bytes: BUDGET_GRANT_BYTES },
+			pendingCharges: [
+				{ key: SESSION_BYTES_KEY, amount: argumentBytes(args), limit: UNLIMITED_CHARGE },
+				{ key: SESSION_GRANT_KEY, amount: BUDGET_GRANT_BYTES, limit: UNLIMITED_CHARGE },
 			],
 		});
 		expect(tree.peek(SESSION_BYTES_KEY)).toBe(90);
+	});
+
+	it("charges nothing itself, a judged call within the cap keeping the cap as its limit", conformance, async () => {
+		const { decide, tree } = setup({ sessionBytes: 1000 });
+		await tree.add(SESSION_GRANT_KEY, 24);
+		const args = { query: "latest news" };
+		expect(await decide(args)).toEqual({
+			action: "judge",
+			reason: "destination could not be determined",
+			pendingCharges: [{ key: SESSION_BYTES_KEY, amount: argumentBytes(args), limit: 1024 }],
+		});
+		expect(tree.peek(SESSION_BYTES_KEY)).toBe(0);
 	});
 
 	it("refuses when the tree cannot be read", async () => {
@@ -446,4 +479,26 @@ describe("decideEgress", () => {
 			action: "refuse",
 		});
 	});
+});
+
+describe("checkMcpEndpoint", () => {
+	it(
+		"checks a local or hostExec server's endpoint alone: its URL, its host, and every address",
+		conformance,
+		async () => {
+			const { deps, recorded } = setup(
+				{},
+				{ addresses: { "mcp.example": ["93.184.216.34"], "meta.example": ["93.184.216.34", "169.254.169.254"] } },
+			);
+			const check = (mcpEndpoint: string) =>
+				checkMcpEndpoint({ toolName: "mcp__docs__search", mcpEndpoint, deniedDomains: ["evil.example"] }, deps);
+			expect(await check("https://mcp.example/mcp")).toBeUndefined();
+			expect((await check("https://meta.example/mcp"))?.reason).toContain("meta.example resolves to 169.254.169.254");
+			expect((await check("http://10.0.0.7/mcp"))?.reason).toContain("is an IP address");
+			expect((await check("https://evil.example/mcp"))?.reason).toContain("the policy denies evil.example");
+			expect((await check("not a url"))?.reason).toContain("is not a URL");
+			// Named by the user: resolved, never first contacted or judged.
+			expect(recorded.events).toEqual(["lookup:mcp.example", "lookup:meta.example"]);
+		},
+	);
 });

@@ -11,14 +11,16 @@
 // resolved on the host, every address it resolves to checked by `isDeniedAddress` (loopback, private, link-local,
 // metadata, the IPv6 forms that carry an IPv4 address, this host's own addresses) and against the IP literal entries of
 // `deniedDomains` (`matchesDeniedAddress`, on the destination's port). A declared remote MCP server's endpoint counts as
-// named by the user: it skips first contact but is checked and resolved like the rest. A `readOnly` call with no
-// destination the gate can find, or with an argument it cannot read (a URL-like token that does not parse, or whose
-// authority other parsers could read differently), is judged rather than passed. Last, the call's argument bytes count
-// toward the tree cap shared with sandboxed traffic: within it an allowed call is charged at once, in the same atomic
-// step as the check (`TreeStore.chargeIfWithin`), so the proxy and this gate never both spend the same remaining cap.
-// Past it the call is judged, and the `judge` verdict's `charges` (the bytes and another `BUDGET_GRANT_BYTES`) are
-// made by the caller once the judge allows it. A `judged` call that this gate allows and its own judge then denies has
-// still been charged, which only makes the cap tighter.
+// named by the user: it skips first contact but is checked and resolved like the rest. The endpoint of a `local` or
+// `hostExec` call, which this gate does not otherwise see, gets the same checks alone (`checkMcpEndpoint`). A
+// `readOnly` call with no destination the gate can find, or with an argument it cannot read (a URL-like token that does
+// not parse, or whose authority other parsers could read differently), is judged rather than passed. Last, the call's
+// argument bytes count toward the tree cap shared with sandboxed traffic. Nothing is charged here: the verdict carries `pendingCharges`,
+// which the caller checks and commits in one atomic step (`TreeStore.chargeIfWithin`) only once the call is admitted,
+// so a call refused, aborted, or denied meanwhile spends nothing, and the proxy and this gate never both spend the same
+// remaining cap. Within the cap the charge keeps the cap as its limit, so a call whose cap others spent while it waited
+// is refused at admission. Past it the call is judged, and its charges (the bytes and another `BUDGET_GRANT_BYTES`)
+// carry no limit, since the judge allowed it past the cap.
 //
 // The checks here are defense in depth, not a boundary. A foreign tool or MCP client runs unsandboxed in pi's process
 // and makes its own connections: its own `fetch` resolves the name again when it runs, may get a different answer, and
@@ -33,6 +35,7 @@ import {
 	SESSION_BYTES_KEY,
 	SESSION_GRANT_KEY,
 	type TreeStore,
+	UNLIMITED_CHARGE,
 } from "../net/decider.ts";
 import {
 	canonicalHost,
@@ -43,6 +46,7 @@ import {
 	matchesDeniedDomain,
 } from "../net/host.ts";
 import type { AskAnswer } from "../sandbox/network.ts";
+import type { BudgetCharge } from "../state/tree.ts";
 import { argumentBytes } from "./toolcall.ts";
 
 /** One destination found in a call's arguments. */
@@ -288,21 +292,19 @@ export interface EgressDeps {
 	tree: TreeStore;
 }
 
-/** Bytes the caller adds to a tree counter once the judge allows the call. */
-export interface TreeCharge {
-	key: string;
-	bytes: number;
-}
-
 export type EgressVerdict =
-	/** Allowed, and the call's bytes already charged to the tree cap with the check. */
-	| { action: "allow" }
-	| { action: "judge"; reason: string; charges: TreeCharge[] }
+	/** Allowed, once the caller commits `pendingCharges` atomically (`TreeStore.chargeIfWithin`) at admission. */
+	| { action: "allow"; pendingCharges: BudgetCharge[] }
+	/** Judged, and once allowed and admitted, `pendingCharges` committed as for an allow. */
+	| { action: "judge"; reason: string; pendingCharges: BudgetCharge[] }
 	| { action: "refuse"; reason: string };
 
 export const UNDETERMINED_REASON = "destination could not be determined";
 
-const refusal = (toolName: string, why: string): EgressVerdict => ({
+/** The gate's refusal of a call. */
+export type EgressRefusal = Extract<EgressVerdict, { action: "refuse" }>;
+
+const refusal = (toolName: string, why: string): EgressRefusal => ({
 	action: "refuse",
 	reason: `ikeda refused ${toolName}: ${why}. Report this to the user word for word, and do not try to work around it.`,
 });
@@ -336,6 +338,62 @@ async function counter(tree: TreeStore, key: string): Promise<number> {
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
 		throw new Error(`the tree counter ${key} is not a count`);
 	return value;
+}
+
+/**
+ * The refusal of a host that cannot be resolved, resolves to no address, or resolves to an address `isDeniedAddress`
+ * or the policy's `deniedDomains` (on one of `ports`) denies. Undefined when every address passes.
+ */
+async function addressRefusal(
+	toolName: string,
+	host: string,
+	ports: readonly (number | undefined)[],
+	deniedDomains: readonly string[],
+	lookup: EgressDeps["lookup"],
+	own: readonly string[],
+): Promise<EgressRefusal | undefined> {
+	let addresses: readonly string[];
+	try {
+		addresses = await lookup(host);
+	} catch (error) {
+		return refusal(
+			toolName,
+			`${host} could not be resolved (${error instanceof Error ? error.message : String(error)})`,
+		);
+	}
+	if (addresses.length === 0) return refusal(toolName, `${host} resolves to no address`);
+	for (const address of addresses) {
+		const denied = isDeniedAddress(address, own);
+		if (denied !== undefined) return refusal(toolName, `${host} resolves to ${address}, and ${denied}`);
+		if (ports.some((port) => matchesDeniedAddress(address, port, deniedDomains)))
+			return refusal(toolName, `${host} resolves to ${address}, which the policy denies`);
+	}
+	return undefined;
+}
+
+/**
+ * The refusal of a remote MCP server's endpoint for a call of any class, `local` and `hostExec` included, which
+ * `decideEgress` does not see: the endpoint must be an http or https URL of a host name that passes `precheck`, and
+ * every address it resolves to on the host must pass the address checks. Undefined when it passes. Nothing is judged,
+ * first contacted, or charged here: the user named the endpoint, and the call's class decides the rest.
+ */
+export async function checkMcpEndpoint(
+	input: { toolName: string; mcpEndpoint: string; deniedDomains: readonly string[] },
+	deps: Pick<EgressDeps, "lookup" | "hostIps">,
+): Promise<EgressRefusal | undefined> {
+	const { toolName, mcpEndpoint, deniedDomains } = input;
+	const endpoint = destinationOf(mcpEndpoint, false);
+	if (!endpoint) return refusal(toolName, `its MCP server endpoint ${mcpEndpoint} is not a URL`);
+	const result = precheck(endpoint, deniedDomains);
+	if (typeof result === "string") return refusal(toolName, result);
+	try {
+		return await addressRefusal(toolName, result.host, [endpoint.port], deniedDomains, deps.lookup, deps.hostIps());
+	} catch (error) {
+		return refusal(
+			toolName,
+			`its MCP server endpoint could not be checked (${error instanceof Error ? error.message : String(error)})`,
+		);
+	}
 }
 
 /** The gate's verdict on the network side of one `readOnly` or `judged` foreign tool call. */
@@ -372,42 +430,28 @@ export async function decideEgress(input: EgressInput, deps: EgressDeps): Promis
 		}
 		const own = deps.hostIps();
 		for (const { host, ports } of checked.values()) {
-			let addresses: readonly string[];
-			try {
-				addresses = await deps.lookup(host);
-			} catch (error) {
-				return refusal(
-					toolName,
-					`${host} could not be resolved (${error instanceof Error ? error.message : String(error)})`,
-				);
-			}
-			if (addresses.length === 0) return refusal(toolName, `${host} resolves to no address`);
-			for (const address of addresses) {
-				const denied = isDeniedAddress(address, own);
-				if (denied !== undefined) return refusal(toolName, `${host} resolves to ${address}, and ${denied}`);
-				if (ports.some((port) => matchesDeniedAddress(address, port, input.deniedDomains)))
-					return refusal(toolName, `${host} resolves to ${address}, which the policy denies`);
-			}
+			const refused = await addressRefusal(toolName, host, ports, input.deniedDomains, deps.lookup, own);
+			if (refused) return refused;
 		}
 
 		const bytes = argumentBytes(input.args);
 		if (!Number.isFinite(bytes)) return refusal(toolName, "its arguments cannot be measured");
 		const allowance = input.sessionBytes + (await counter(deps.tree, SESSION_GRANT_KEY));
 		const undetermined = input.toolClass === "readOnly" && (checked.size === 0 || !found.complete);
-		let pastCap: boolean;
-		if (undetermined) pastCap = (await counter(deps.tree, SESSION_BYTES_KEY)) + bytes > allowance;
-		else {
-			const over = await deps.tree.chargeIfWithin([{ key: SESSION_BYTES_KEY, amount: bytes, limit: allowance }]);
-			if (over.length === 0) return { action: "allow" };
-			pastCap = true;
-		}
+		const pastCap = (await counter(deps.tree, SESSION_BYTES_KEY)) + bytes > allowance;
+		if (!pastCap && !undetermined)
+			return { action: "allow", pendingCharges: [{ key: SESSION_BYTES_KEY, amount: bytes, limit: allowance }] };
 		const why = [
 			...(pastCap ? ["the call passes the session's budget of client-chosen bytes"] : []),
 			...(undetermined ? [UNDETERMINED_REASON] : []),
 		];
-		const charges: TreeCharge[] = bytes > 0 ? [{ key: SESSION_BYTES_KEY, bytes }] : [];
-		const grant = pastCap ? [{ key: SESSION_GRANT_KEY, bytes: BUDGET_GRANT_BYTES }] : [];
-		return { action: "judge", reason: why.join(", and "), charges: [...charges, ...grant] };
+		const pendingCharges: BudgetCharge[] = pastCap
+			? [
+					{ key: SESSION_BYTES_KEY, amount: bytes, limit: UNLIMITED_CHARGE },
+					{ key: SESSION_GRANT_KEY, amount: BUDGET_GRANT_BYTES, limit: UNLIMITED_CHARGE },
+				]
+			: [{ key: SESSION_BYTES_KEY, amount: bytes, limit: allowance }];
+		return { action: "judge", reason: why.join(", and "), pendingCharges };
 	} catch (error) {
 		return refusal(
 			toolName,

@@ -17,7 +17,16 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import type { IkedaDeps, SandboxRequest } from "../../src/pi/deps.ts";
-import { exists, findOnPath, isExecutable, nodeAuditFs, nodeReadyFs, readText } from "../../src/pi/deps.ts";
+import {
+	exists,
+	findOnPath,
+	isExecutable,
+	nodeAuditFs,
+	nodeReadyFs,
+	readProjectMcpConfig,
+	readText,
+	userMcpConfigText,
+} from "../../src/pi/deps.ts";
 import { installIkeda, type Runtime } from "../../src/pi/extension.ts";
 import type { SandboxSession } from "../../src/sandbox/session.ts";
 import { repoRoot } from "../unit/cli.ts";
@@ -146,7 +155,23 @@ export interface HarnessOptions {
 	noUi?: boolean;
 	/** Other extensions, loaded ahead of ikeda as top-level extensions load ahead of a package. */
 	extensions?: ExtensionFactory[];
+	/**
+	 * Built-in extensions by name, whose tools pi records as from `builtin:<name>`, standing in for pi's own (an MCP
+	 * extension's `builtin:mcp`, say).
+	 */
+	builtins?: Record<string, ExtensionFactory>;
+	/** The egress gate's host resolver (`IkedaDeps.lookupHost`). Default: every name fails with ENOTFOUND, offline. */
+	lookupHost?: IkedaDeps["lookupHost"];
+	/** This host's own addresses as the egress gate sees them (`IkedaDeps.hostIps`). Default: none. */
+	hostIps?: IkedaDeps["hostIps"];
+	/** The user's pi MCP config text (`IkedaDeps.userMcpConfig`). Default: `mcp.json` in the harness's agent dir. */
+	userMcpConfig?: IkedaDeps["userMcpConfig"];
 }
+
+/** A resolver that answers no name, so no test reaches the host's resolver. */
+const offlineLookup: IkedaDeps["lookupHost"] = async (host) => {
+	throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" });
+};
 
 /** One answer to `ctx.ui.confirm`: the answer, or a function run while the dialog is open that gives it. */
 export type Confirm = boolean | (() => boolean | Promise<boolean>);
@@ -224,6 +249,10 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		extensionPath: `<inline:${(options.extensions?.length ?? 0) + 1}>`,
 		findOnPath: (name) => findOnPath(name, "/usr/bin:/bin"),
 		isExecutable,
+		lookupHost: options.lookupHost ?? offlineLookup,
+		hostIps: options.hostIps ?? (() => []),
+		userMcpConfig: options.userMcpConfig ?? (() => userMcpConfigText(agentDir)),
+		projectMcpConfig: readProjectMcpConfig,
 		...(options.judgeModel ? { judgeModel: options.judgeModel } : {}),
 		...(sandbox
 			? { sandbox: (request: SandboxRequest) => sandbox(request, { home, cwd, stateDir, agentDir, env }) }
@@ -246,6 +275,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
 		agentDir,
 		settingsManager,
 		extensionFactories: [
+			...Object.entries(options.builtins ?? {}).map(([name, factory]) => ({ name, factory, builtin: true })),
 			...(options.extensions ?? []),
 			(pi) => {
 				runtime = installIkeda(pi, deps);
