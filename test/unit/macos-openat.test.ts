@@ -322,6 +322,103 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("maco
 		});
 	});
 
+	it("exports AT_REMOVEDIR as macos defines it", () => {
+		expect(addon.AT_REMOVEDIR).toBe(0x80);
+	});
+
+	it("unlinkAt removes a file relative to the descriptor, and an empty directory with AT_REMOVEDIR", () => {
+		withDir((dirFd, dir) => {
+			fs.writeFileSync(path.join(dir, "f"), "x");
+			fs.mkdirSync(path.join(dir, "d"));
+			addon.unlinkAt(dirFd, "f");
+			expect(fs.existsSync(path.join(dir, "f"))).toBe(false);
+			expect(() => addon.unlinkAt(dirFd, "d")).toThrow(expect.objectContaining({ code: "EPERM", syscall: "unlinkat" }));
+			addon.unlinkAt(dirFd, "d", addon.AT_REMOVEDIR);
+			expect(fs.existsSync(path.join(dir, "d"))).toBe(false);
+			expect(() => addon.unlinkAt(dirFd, "d", addon.AT_REMOVEDIR)).toThrow(
+				expect.objectContaining({ code: "ENOENT", errno: -2, syscall: "unlinkat" }),
+			);
+		});
+	});
+
+	it("unlinkAt removes a symlink itself, never its target", () => {
+		withDir((dirFd, dir) => {
+			fs.writeFileSync(path.join(dir, "target"), "keep");
+			fs.mkdirSync(path.join(dir, "real"));
+			fs.symlinkSync(path.join(dir, "target"), path.join(dir, "link"));
+			fs.symlinkSync(path.join(dir, "real"), path.join(dir, "dirlink"));
+			addon.unlinkAt(dirFd, "link");
+			expect(() => addon.unlinkAt(dirFd, "dirlink", addon.AT_REMOVEDIR)).toThrow(
+				expect.objectContaining({ code: "ENOTDIR", syscall: "unlinkat" }),
+			);
+			addon.unlinkAt(dirFd, "dirlink");
+			expect(fs.readdirSync(dir)).toEqual(["real", "target"]);
+			expect(fs.readFileSync(path.join(dir, "target"), "utf8")).toBe("keep");
+		});
+	});
+
+	it("unlinkAt refuses a non-empty directory and any flag but 0 or AT_REMOVEDIR", () => {
+		withDir((dirFd, dir) => {
+			fs.mkdirSync(path.join(dir, "d"));
+			fs.writeFileSync(path.join(dir, "d", "inner"), "");
+			expect(() => addon.unlinkAt(dirFd, "d", addon.AT_REMOVEDIR)).toThrow(
+				expect.objectContaining({ code: "ENOTEMPTY", syscall: "unlinkat" }),
+			);
+			expect(() => addon.unlinkAt(dirFd, "d", 0x40)).toThrow(
+				expect.objectContaining({ code: "EINVAL", syscall: "unlinkat" }),
+			);
+			expect(() => addon.unlinkAt(dirFd, "d", 0.5)).toThrow(expect.objectContaining({ name: "TypeError" }));
+			expect(fs.existsSync(path.join(dir, "d", "inner"))).toBe(true);
+		});
+	});
+
+	it("renameAt moves a name between two directory descriptors, a symlink as itself", () => {
+		withDir((fromFd, from) => {
+			withDir((toFd, to) => {
+				fs.writeFileSync(path.join(from, "f"), "moved");
+				fs.symlinkSync("/nowhere", path.join(from, "link"));
+				addon.renameAt(fromFd, "f", toFd, "g");
+				addon.renameAt(fromFd, "link", toFd, "link");
+				expect(fs.readdirSync(from)).toEqual([]);
+				expect(fs.readFileSync(path.join(to, "g"), "utf8")).toBe("moved");
+				expect(fs.readlinkSync(path.join(to, "link"))).toBe("/nowhere");
+				expect(() => addon.renameAt(fromFd, "f", toFd, "h")).toThrow(
+					expect.objectContaining({ code: "ENOENT", syscall: "renameat" }),
+				);
+			});
+		});
+	});
+
+	it.each(["a/b", "..", ".", "", "a\0b", "/abs"])(
+		"unlinkAt and renameAt refuse %j as more than one component",
+		(name) => {
+			withDir((dirFd, dir) => {
+				fs.writeFileSync(path.join(dir, "ok"), "");
+				expect(() => addon.unlinkAt(dirFd, name)).toThrow(
+					expect.objectContaining({ code: "EINVAL", message: "EINVAL: invalid argument, unlinkat" }),
+				);
+				const renameEinval = expect.objectContaining({ code: "EINVAL", syscall: "renameat" });
+				expect(() => addon.renameAt(dirFd, name, dirFd, "ok2")).toThrow(renameEinval);
+				expect(() => addon.renameAt(dirFd, "ok", dirFd, name)).toThrow(renameEinval);
+				expect(fs.readdirSync(dir)).toEqual(["ok"]);
+			});
+		},
+	);
+
+	it.each([
+		["a fraction", 3.5],
+		["a negative descriptor", -1],
+		["a string", "3"],
+	])("unlinkAt and renameAt refuse %s as a directory descriptor", (_what, bad) => {
+		withDir((dirFd) => {
+			const badFd = bad as number;
+			const typeError = expect.objectContaining({ name: "TypeError" });
+			expect(() => addon.unlinkAt(badFd, "x")).toThrow(typeError);
+			expect(() => addon.renameAt(badFd, "x", dirFd, "y")).toThrow(typeError);
+			expect(() => addon.renameAt(dirFd, "x", badFd, "y")).toThrow(typeError);
+		});
+	});
+
 	it("readdirAt of a descriptor that is not a directory throws ENOTDIR", () => {
 		withDir((_dirFd, dir) => {
 			fs.writeFileSync(path.join(dir, "f"), "");

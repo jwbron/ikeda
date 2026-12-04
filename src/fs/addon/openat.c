@@ -1,6 +1,8 @@
 // The macos half of the file worker's verified open (src/fs/vfs.ts, ledger L-065). macos has no /proc/self/fd, so
-// node cannot open a name relative to a directory descriptor. This addon exposes openat(2), mkdirat(2), and a readdir
-// of a descriptor, each limited to one path component relative to the descriptor. It uses only Node-API 8.
+// node cannot open a name relative to a directory descriptor. This addon exposes openat(2), mkdirat(2), unlinkat(2),
+// renameat(2), and a readdir of a descriptor, each limited to one path component relative to the descriptor. The
+// host-side scan (src/scan/hostfs.ts) uses unlinkat and renameat to remove and quarantine entries without a path
+// lookup a sandboxed process could redirect. It uses only Node-API 8.
 //
 // A failed call throws an Error carrying `errno` (negative, as node's fs errors do) and `syscall`.
 // src/fs/macos-openat.ts adds node's `code` and message, which node derives from libuv's tables. Every descriptor the
@@ -19,6 +21,7 @@
 #include <math.h>
 #include <node_api.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -101,9 +104,9 @@ static int required_int_arg(napi_env env, napi_value *argv, size_t argc, size_t 
 	return int_arg(env, argv, argc, i, 0, min, max, out);
 }
 
-// The directory descriptor, argument 0: required, and 0 or more.
-static int dir_fd_arg(napi_env env, napi_value *argv, size_t argc, int32_t *out) {
-	if (!int_arg(env, argv, argc, 0, -1, 0, INT32_MAX, out)) return 0;
+// A directory descriptor, argument i: required, and 0 or more.
+static int dir_fd_arg(napi_env env, napi_value *argv, size_t argc, size_t i, int32_t *out) {
+	if (!int_arg(env, argv, argc, i, -1, 0, INT32_MAX, out)) return 0;
 	if (*out < 0) {
 		napi_throw_type_error(env, NULL, "dirFd must be a descriptor");
 		return 0;
@@ -119,7 +122,7 @@ static napi_value open_at(napi_env env, napi_callback_info info) {
 	CHECK(napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 	// An absent flags is left to required_int_arg, which throws the same TypeError as an undefined one.
 	if (argc < 2) return throw_errno(env, EINVAL, "openat");
-	if (!dir_fd_arg(env, argv, argc, &dir_fd) || !required_int_arg(env, argv, argc, 2, 0, INT32_MAX, &flags) ||
+	if (!dir_fd_arg(env, argv, argc, 0, &dir_fd) || !required_int_arg(env, argv, argc, 2, 0, INT32_MAX, &flags) ||
 	    !int_arg(env, argv, argc, 3, 0, 0, 07777, &mode))
 		return NULL;
 	char *name = component(env, argv[1], "openat");
@@ -142,13 +145,55 @@ static napi_value mkdir_at(napi_env env, napi_callback_info info) {
 	int32_t dir_fd, mode;
 	CHECK(napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 	if (argc < 2) return throw_errno(env, EINVAL, "mkdirat");
-	if (!dir_fd_arg(env, argv, argc, &dir_fd) || !int_arg(env, argv, argc, 2, 0777, 0, 07777, &mode)) return NULL;
+	if (!dir_fd_arg(env, argv, argc, 0, &dir_fd) || !int_arg(env, argv, argc, 2, 0777, 0, 07777, &mode)) return NULL;
 	char *name = component(env, argv[1], "mkdirat");
 	if (name == NULL) return NULL;
 	int rc = mkdirat(dir_fd, name, (mode_t)mode);
 	int err = errno;
 	free(name);
 	if (rc != 0) return throw_errno(env, err, "mkdirat");
+	return NULL;
+}
+
+// unlinkAt(dirFd, name, flags = 0): undefined. flags is 0 (unlink a non-directory) or AT_REMOVEDIR (remove an empty
+// directory), and anything else throws EINVAL. unlinkat never follows a symlink named by `name`, it removes the link.
+static napi_value unlink_at(napi_env env, napi_callback_info info) {
+	size_t argc = 3;
+	napi_value argv[3];
+	int32_t dir_fd, flags;
+	CHECK(napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+	if (argc < 2) return throw_errno(env, EINVAL, "unlinkat");
+	if (!dir_fd_arg(env, argv, argc, 0, &dir_fd) || !int_arg(env, argv, argc, 2, 0, 0, INT32_MAX, &flags)) return NULL;
+	if (flags != 0 && flags != AT_REMOVEDIR) return throw_errno(env, EINVAL, "unlinkat");
+	char *name = component(env, argv[1], "unlinkat");
+	if (name == NULL) return NULL;
+	int rc = unlinkat(dir_fd, name, flags);
+	int err = errno;
+	free(name);
+	if (rc != 0) return throw_errno(env, err, "unlinkat");
+	return NULL;
+}
+
+// renameAt(oldDirFd, oldName, newDirFd, newName): undefined. renameat never follows a symlink named by either name.
+static napi_value rename_at(napi_env env, napi_callback_info info) {
+	size_t argc = 4;
+	napi_value argv[4];
+	int32_t old_dir_fd, new_dir_fd;
+	CHECK(napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+	if (argc < 4) return throw_errno(env, EINVAL, "renameat");
+	if (!dir_fd_arg(env, argv, argc, 0, &old_dir_fd) || !dir_fd_arg(env, argv, argc, 2, &new_dir_fd)) return NULL;
+	char *old_name = component(env, argv[1], "renameat");
+	if (old_name == NULL) return NULL;
+	char *new_name = component(env, argv[3], "renameat");
+	if (new_name == NULL) {
+		free(old_name);
+		return NULL;
+	}
+	int rc = renameat(old_dir_fd, old_name, new_dir_fd, new_name);
+	int err = errno;
+	free(old_name);
+	free(new_name);
+	if (rc != 0) return throw_errno(env, err, "renameat");
 	return NULL;
 }
 
@@ -162,7 +207,7 @@ static napi_value readdir_at(napi_env env, napi_callback_info info) {
 	int32_t dir_fd;
 	char **names = NULL;
 	CHECK(napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
-	if (!dir_fd_arg(env, argv, argc, &dir_fd)) return NULL;
+	if (!dir_fd_arg(env, argv, argc, 0, &dir_fd)) return NULL;
 	int fd = openat(dir_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (fd < 0) return throw_errno(env, errno, "scandir");
 	DIR *dir = fdopendir(fd);
@@ -223,7 +268,13 @@ NAPI_MODULE_INIT() {
 	CHECK(napi_set_named_property(env, exports, "mkdirAt", fn));
 	CHECK(napi_create_function(env, "readdirAt", NAPI_AUTO_LENGTH, readdir_at, NULL, &fn));
 	CHECK(napi_set_named_property(env, exports, "readdirAt", fn));
+	CHECK(napi_create_function(env, "unlinkAt", NAPI_AUTO_LENGTH, unlink_at, NULL, &fn));
+	CHECK(napi_set_named_property(env, exports, "unlinkAt", fn));
+	CHECK(napi_create_function(env, "renameAt", NAPI_AUTO_LENGTH, rename_at, NULL, &fn));
+	CHECK(napi_set_named_property(env, exports, "renameAt", fn));
 	CHECK(napi_create_int32(env, O_NOFOLLOW_ANY, &constant));
 	CHECK(napi_set_named_property(env, exports, "O_NOFOLLOW_ANY", constant));
+	CHECK(napi_create_int32(env, AT_REMOVEDIR, &constant));
+	CHECK(napi_set_named_property(env, exports, "AT_REMOVEDIR", constant));
 	return exports;
 }

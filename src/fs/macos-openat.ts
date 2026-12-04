@@ -1,5 +1,6 @@
 // The loader of the macos verified open (src/fs/addon/openat.c, ledger L-065). macos has no /proc/self/fd, so the file
-// worker opens a name relative to a verified parent descriptor through this addon instead.
+// worker opens a name relative to a verified parent descriptor through this addon instead, and the host-side scan
+// (src/scan/hostfs.ts) removes and renames names relative to verified descriptors through it.
 //
 // The addon is a prebuilt binary in src/fs/addon, one per arch. Before node loads it, this module checks that the
 // addon directory is a real directory and the binary and hashes.json regular files (none a symlink), that neither the
@@ -31,7 +32,7 @@ export const AddonHashes = Type.Record(Type.String(), Type.String({ pattern: "^[
 
 /** The sha256 of each addon binary, by file name, as reviewed with this source. hashes.json must agree. */
 export const ADDON_SHA256: Readonly<Record<string, string>> = {
-	"macos-openat-arm64.node": "656202f370ac6c660b1681fe4dd224e35a071a5bb6c7b1cc60cfb0d89a0bb233",
+	"macos-openat-arm64.node": "b699d6024ae78ccedf4c0814512d433ee16c54627fa1b429c8456182089e05ba",
 };
 
 export interface MacosOpenAt {
@@ -41,8 +42,14 @@ export interface MacosOpenAt {
 	mkdirAt(dirFd: number, name: string, mode?: number): void;
 	/** The entry names of the directory open at `dirFd`, without `.` and `..`, sorted by byte order. */
 	readdirAt(dirFd: number): string[];
+	/** unlinkat(2) of one path component relative to `dirFd`. `flags` is 0 or `AT_REMOVEDIR`. */
+	unlinkAt(dirFd: number, name: string, flags?: number): void;
+	/** renameat(2) of one path component relative to `oldDirFd` to one relative to `newDirFd`. */
+	renameAt(oldDirFd: number, oldName: string, newDirFd: number, newName: string): void;
 	/** macos's open flag that refuses a symlink in any component of the path. */
 	readonly O_NOFOLLOW_ANY: number;
+	/** unlinkat's flag that removes an empty directory. */
+	readonly AT_REMOVEDIR: number;
 }
 
 export const ADDON_DIR = fileURLToPath(new URL("./addon/", import.meta.url));
@@ -196,15 +203,28 @@ export function loadMacosOpenAt(
 	}
 	if (typeof raw !== "object" || raw === null) throw new Error("the macos openat addon exports nothing");
 	const addon = raw as Partial<MacosOpenAt>;
-	const { openAt, mkdirAt, readdirAt, O_NOFOLLOW_ANY } = addon;
+	const { openAt, mkdirAt, readdirAt, unlinkAt, renameAt, O_NOFOLLOW_ANY, AT_REMOVEDIR } = addon;
 	if (
 		typeof openAt !== "function" ||
 		typeof mkdirAt !== "function" ||
 		typeof readdirAt !== "function" ||
-		typeof O_NOFOLLOW_ANY !== "number"
+		typeof unlinkAt !== "function" ||
+		typeof renameAt !== "function" ||
+		typeof O_NOFOLLOW_ANY !== "number" ||
+		typeof AT_REMOVEDIR !== "number"
 	)
-		throw new Error("the macos openat addon does not export openAt, mkdirAt, readdirAt, and O_NOFOLLOW_ANY");
-	return { openAt: translated(openAt), mkdirAt: translated(mkdirAt), readdirAt: translated(readdirAt), O_NOFOLLOW_ANY };
+		throw new Error(
+			"the macos openat addon does not export openAt, mkdirAt, readdirAt, unlinkAt, renameAt, O_NOFOLLOW_ANY, and AT_REMOVEDIR",
+		);
+	return {
+		openAt: translated(openAt),
+		mkdirAt: translated(mkdirAt),
+		readdirAt: translated(readdirAt),
+		unlinkAt: translated(unlinkAt),
+		renameAt: translated(renameAt),
+		O_NOFOLLOW_ANY,
+		AT_REMOVEDIR,
+	};
 }
 
 let loaded: MacosOpenAt | undefined;
