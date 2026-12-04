@@ -48,23 +48,45 @@ ikeda targets a well-meaning agent that cuts corners and prompt injection arrivi
 
 ## Current state
 
-Core runtime phases P0 through P8 are complete and independently reviewed: sandboxed shell and file worker, post-command scan, human approval lane, LLM judge, open-network plane, `git` and `gh` brokers, and isolated subagents with shared session-tree state. P9 macOS completion is underway (`bea8849` added the macOS `setsid` launcher fallback and cross-platform `srt` test portability). On macOS, 2,423 unit and plugin tests (68 files), 164 real-`pi` RPC tests (12 files), 12 of 13 real-`srt` test files (including file-worker symlink races, brokers, network, scan, signals, and launcher), and 1,086 of 1,087 conformance tests pass against pinned `pi` 1.8.0 and `srt` 0.0.83.
-
-The single open macOS conformance failure under full parallel CPU load is the macOS process reaper test (`test/srt/macos-reaper.test.ts`), which passes solo but saw 2 survivor markers and 187 ms max latency under 25-file load.
+Core runtime phases P0 through P8 are complete and independently reviewed: sandboxed shell and file worker, post-command scan, human approval lane, LLM judge, open-network plane, `git` and `gh` brokers, and isolated subagents with shared session-tree state. P9 macOS completion is underway (`bea8849` added the macOS `setsid` launcher fallback and cross-platform `srt` test portability, and `0b23e6a` fixed the macOS 27.2.1 `execve` `SIGSTOP` drop in the macOS process reaper alongside the `gh-broker` parallel-load timeout flake). On macOS, 2,423 unit and plugin tests (68 files), 164 real-`pi` RPC tests (12 files), and all 13 real-`srt` test files pass solo against pinned `pi` 1.8.0 and `srt` 0.0.83. The macOS process reaper now achieves 100 of 100 clean kills with 0 survivors under full 25-file parallel load and passes 14 of 14 solo including the 150 ms budget (only the 150 ms wall-clock budget exceeds 150 ms under full 25-file CPU saturation).
 
 Still ahead before daily use (`unverified:`):
 
-- Hardening the macOS process reaper under heavy parallel load and running the full real-`srt` conformance suite on Linux.
-- Live LLM judge evaluations against the adversarial and benign benchmark suites.
+- Live interactive `launcher/ikeda-pi.sh` `pi` 1.8.0 integration smoke test on macOS.
+- Live LLM judge evaluations (`cloudflare-ai-gateway/claude-sonnet-5-5`) against the adversarial and benign benchmark suites.
 - Live GitHub broker checks against a scratch repository (`git push` and `gh pr create`).
-- Live interactive `launcher/ikeda-pi.sh` `pi` 1.8.0 smoke tests and dogfood sessions on both platforms.
+- Full Linux `npm run check:all && npm run check:pi` conformance suite and dogfood sessions on both platforms.
 
 Linux and macOS share the same security outcomes in the conformance suite. On macOS, `pip`, `brew`, Go module fetches under TLS termination, and sandboxed local port binding are unsupported in v0 (`uv` covers Python packages, and background servers return after v0).
 
+## Work Mac setup
+
+Setting up ikeda on a managed work Mac requires only Homebrew, no admin rights, and no personal secrets (using an employer-allowed model provider such as `cloudflare-ai-gateway/claude-sonnet-5-5`).
+
+Install the host prerequisites with Homebrew (plus Homebrew `python3` for the macOS process reaper):
+
+```sh
+brew install node ripgrep fd gitleaks curl python3
+```
+
+Install the pinned `pi` 1.8.0 binary into ikeda's macOS state directory so no package manager updates it behind ikeda's back:
+
+```sh
+npm install --global --prefix "$HOME/Library/Application Support/ikeda/pi/1.8.0" @earendil-works/pi-coding-agent@1.8.0
+```
+
+In this repository checkout, run `npm run setup` to install dependencies and git hooks, then alias `pi` in your shell startup file to ikeda's launcher:
+
+```sh
+alias pi='/path/to/ikeda/launcher/ikeda-pi.sh'
+```
+
+Disable any top-level user `pi` extension that overrides built-in tool names (such as a built-in tool renderer) so ikeda's tool-ownership gate passes at startup.
+
 ## Next steps
 
-- Harden the macOS process reaper under heavy load, run a live `launcher/ikeda-pi.sh` `pi` 1.8.0 integration smoke test on macOS, and run live judge model evaluations.
-- Run the full Linux `srt` conformance suite and live GitHub scratch-repository checks.
+- Run the live `launcher/ikeda-pi.sh` `pi` 1.8.0 integration smoke test on macOS and the live judge model evaluations (`cloudflare-ai-gateway/claude-sonnet-5-5`).
+- Run the live GitHub scratch-repository checks and the full Linux `npm run check:all && npm run check:pi` conformance suite.
 - Cut over from the previous setup on both machines, publish the `pi` upgrade runbook, and verify the first real `pi` pin bump.
 
 ## Documentation and contributing
